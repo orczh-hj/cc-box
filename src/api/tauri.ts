@@ -254,9 +254,10 @@ export const deleteHistorySession = (projectPath: string, sessionId: string): Pr
 export const searchSessionMessages = (
   projectPath: string,
   query: string,
-  limit?: number
+  limit?: number,
+  isRegex?: boolean
 ): Promise<SessionSearchResult[]> =>
-  invoke<SessionSearchResult[]>('search_session_messages', { projectPath, query, limit });
+  invoke<SessionSearchResult[]>('search_session_messages', { projectPath, query, limit, isRegex });
 
 // ============================================
 // Configuration

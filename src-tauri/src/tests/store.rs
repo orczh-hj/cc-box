@@ -3,7 +3,8 @@ use serde_json::json;
 use crate::store::{
     expand_env_vars, extract_md_description, extract_session_name, infer_server_type,
     merge_json_values, parse_agents_list_output, parse_mcp_server_entry, parse_skill_description,
-    parse_timestamp, search_session_messages_in_dirs, set_agent_enabled_in,
+    parse_timestamp, search_session_messages_in_dirs, search_session_messages_in_dirs_mode,
+    set_agent_enabled_in,
     set_mcp_server_enabled_in, set_skill_enabled_in, AgentInfo,
 };
 
@@ -640,10 +641,15 @@ fn ResolveMarketplace_NoKnownFile_001() {
 
 // ==================== search_session_messages_in_dirs ====================
 
-// 构造一行 JSONL 消息（user/assistant，content 为 string）
+// 构造一行 JSONL 消息（user/assistant，content 为 string）。
+// 带上 role：真实 transcript 的消息行一定有它，搜索按它筛消息行
 fn build_jsonl_line(msg_type: &str, content: &str) -> String {
-    let t = if msg_type == "user" { "user" } else { "assistant" };
-    format!(r#"{{"type":"{}","message":{{"content":"{}"}}}}"#, t, content)
+    format!(r#"{{"type":"{}","message":{{"role":"{}","content":"{}"}}}}"#, msg_type, msg_type, content)
+}
+
+// 构造一行 content 为块数组的消息（助手回复、带 tool_use/tool_result 块的消息都是这种形态）
+fn build_jsonl_blocks_line(msg_type: &str, blocks: &serde_json::Value) -> String {
+    json!({"type": msg_type, "message": {"role": msg_type, "content": blocks}}).to_string()
 }
 
 // 单文件单消息按 query 匹配，返回 snippet
@@ -771,21 +777,192 @@ fn SearchSession_NonJsonlIgnored_001() {
     assert_eq!(results.len(), 0);
 }
 
-// content 为 array（多模态）的消息目前不匹配（仅 string content 才匹配）
+// content 为块数组的消息（助手回复一律如此）必须可搜到
 #[test]
-fn SearchSession_ArrayContentSkipped_001() {
+fn SearchSession_ArrayContentMatched_001() {
     let dir = tempfile::tempdir().unwrap();
     let file_path = dir.path().join("multi-modal.jsonl");
     std::fs::write(
         &file_path,
-        r#"{"type":"user","message":{"content":[{"type":"text","text":"keyword in array"}]}}
-"#,
+        format!(
+            "{}\n{}\n",
+            build_jsonl_blocks_line("user", &json!([{"type": "text", "text": "fix login"}])),
+            build_jsonl_blocks_line("assistant", &json!([{"type": "text", "text": "Done, TOKEN_IN_REPLY."}])),
+        ),
     )
     .unwrap();
 
     let dirs = vec![dir.path().to_path_buf()];
+    let results = search_session_messages_in_dirs(&dirs, "/proj", "token_in_reply", 10);
+    assert_eq!(results.len(), 1, "assistant array-content message should match");
+    assert!(results[0].snippet.contains("TOKEN_IN_REPLY"));
+}
+
+// 关键词只出现在 tool_result / tool_use 里：不算命中（否则搜 Edit 会命中所有会话）
+#[test]
+fn SearchSession_ToolBlocksNotMatched_001() {
+    let dir = tempfile::tempdir().unwrap();
+    let file_path = dir.path().join("tools.jsonl");
+    std::fs::write(
+        &file_path,
+        format!(
+            "{}\n{}\n",
+            build_jsonl_blocks_line(
+                "assistant",
+                &json!([{"type": "tool_use", "name": "Edit", "input": {"file_path": "UNIQUE_FILE_X.ts"}}]),
+            ),
+            build_jsonl_blocks_line(
+                "user",
+                &json!([{"type": "tool_result", "content": "UNIQUE_FILE_X.ts written"}]),
+            ),
+        ),
+    )
+    .unwrap();
+
+    let dirs = vec![dir.path().to_path_buf()];
+    let results = search_session_messages_in_dirs(&dirs, "/proj", "UNIQUE_FILE_X", 10);
+    assert_eq!(results.len(), 0, "tool_use/tool_result blocks must not be searched");
+}
+
+// 首行 isSidechain:true 的子代理会话不进结果（与历史列表规则一致）
+#[test]
+fn SearchSession_SidechainSkipped_001() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("sub.jsonl"),
+        format!(
+            r#"{{"parentUuid":null,"isSidechain":true,"type":"user","message":{{"role":"user","content":"sidechain keyword"}}}}"#
+        ),
+    )
+    .unwrap();
+
+    let dirs = vec![dir.path().to_path_buf()];
+    let results = search_session_messages_in_dirs(&dirs, "/proj", "sidechain", 10);
+    assert_eq!(results.len(), 0, "sidechain sessions must be skipped");
+}
+
+// .txt 不是 transcript，读了也不会命中，应直接跳过
+#[test]
+fn SearchSession_TxtSkipped_001() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("notes.txt"), "keyword in txt").unwrap();
+
+    let dirs = vec![dir.path().to_path_buf()];
     let results = search_session_messages_in_dirs(&dirs, "/proj", "keyword", 10);
-    assert_eq!(results.len(), 0, "array content not yet supported");
+    assert_eq!(results.len(), 0, ".txt files must be skipped");
+}
+
+// 关键词含非 ASCII 的大小写字母时字节预筛不可靠（to_ascii_lowercase 不处理），须回退到 Unicode 小写比较
+#[test]
+fn SearchSession_NonAsciiCaseFallback_001() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("acc.jsonl"),
+        format!("{}\n", build_jsonl_line("user", "Voilà le RÉSUMÉ du jour")),
+    )
+    .unwrap();
+
+    let dirs = vec![dir.path().to_path_buf()];
+    let results = search_session_messages_in_dirs(&dirs, "/proj", "résumé", 10);
+    assert_eq!(results.len(), 1, "non-ASCII case-insensitive match should work");
+}
+
+// 中文关键词（非 ASCII 但无大小写）照常走预筛并命中
+#[test]
+fn SearchSession_ChineseKeyword_001() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("zh.jsonl"),
+        format!("{}\n", build_jsonl_line("assistant", "已经修好登录问题")),
+    )
+    .unwrap();
+
+    let dirs = vec![dir.path().to_path_buf()];
+    let results = search_session_messages_in_dirs(&dirs, "/proj", "登录", 10);
+    assert_eq!(results.len(), 1);
+    assert!(results[0].snippet.contains("登录"));
+}
+
+// 关键词含引号/反斜杠：JSON 原文里被转义，预筛不可靠，须回退且不 panic
+#[test]
+fn SearchSession_EscapedCharQuery_001() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("q.jsonl"),
+        // 解析后正文为：he said "hi"\n ok
+        format!(
+            r#"{{"type":"user","message":{{"role":"user","content":"he said \"hi\" ok"}}}}"#
+        ),
+    )
+    .unwrap();
+
+    let dirs = vec![dir.path().to_path_buf()];
+    let results = search_session_messages_in_dirs(&dirs, "/proj", "\"hi\"", 10);
+    assert_eq!(results.len(), 1, "query containing an escaped quote should match after JSON parse");
+}
+
+// 有 message 但没有 role 标记的行不是消息行，不参与匹配
+#[test]
+fn SearchSession_NoRoleLineIgnored_001() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("norole.jsonl"),
+        format!("{}\n", r#"{"type":"summary","summary":"NOROLE_KEYWORD","message":{"content":"x"}}"#),
+    )
+    .unwrap();
+
+    let dirs = vec![dir.path().to_path_buf()];
+    let results = search_session_messages_in_dirs(&dirs, "/proj", "NOROLE_KEYWORD", 10);
+    assert_eq!(results.len(), 0);
+}
+
+// 正则模式：alternation 命中多种写法，不区分大小写；片段为命中处附近文本
+#[test]
+fn SearchSession_RegexAlternation_001() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("re.jsonl"),
+        format!("{}\n", build_jsonl_line("assistant", "switched to ConPTY on windows")),
+    )
+    .unwrap();
+
+    let dirs = vec![dir.path().to_path_buf()];
+    let results = search_session_messages_in_dirs_mode(&dirs, "/proj", "conpty|winpty", 10, true);
+    assert_eq!(results.len(), 1);
+    assert!(results[0].snippet.contains("ConPTY"));
+}
+
+// 正则模式下字面量关键词里的特殊字符按模式解释：同一关键词，普通模式命中、正则模式不命中
+#[test]
+fn SearchSession_RegexVsLiteral_002() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("paren.jsonl"),
+        format!("{}\n", build_jsonl_line("user", "value is (x) here")),
+    )
+    .unwrap();
+
+    let dirs = vec![dir.path().to_path_buf()];
+    let literal = search_session_messages_in_dirs(&dirs, "/proj", "(x)", 10);
+    assert_eq!(literal.len(), 1, "literal mode matches the parentheses verbatim");
+    // 正则 (x) 匹配的是 "x"，而正文没有单独的 x
+    let regex = search_session_messages_in_dirs_mode(&dirs, "/proj", "y(x)", 10, true);
+    assert_eq!(regex.len(), 0, "regex mode interprets parentheses as a group");
+}
+
+// 非法正则：返回空结果，不 panic
+#[test]
+fn SearchSession_RegexInvalid_003() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("bad.jsonl"),
+        format!("{}\n", build_jsonl_line("user", "something")),
+    )
+    .unwrap();
+
+    let dirs = vec![dir.path().to_path_buf()];
+    let results = search_session_messages_in_dirs_mode(&dirs, "/proj", "(unclosed", 10, true);
+    assert!(results.is_empty());
 }
 
 // ==================== set_skill_enabled_in ====================

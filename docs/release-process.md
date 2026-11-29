@@ -209,7 +209,7 @@ cp scripts/oss-config.example.json scripts/oss-config.json
 
 ## 产品官网（ccbox.orczh.top）
 
-官网源码在 `website/`（独立 Vite 站点，见根 CLAUDE.md「产品官网」速查），部署在同一 OSS bucket 根路径，与版本发布互不依赖（页面动态 fetch `/cc-box/latest.json`，发版后官网自动更新）。速查见 CLAUDE.md，此处只记录 **OSS 侧配置与证书**。
+官网源码在 `website/`（独立 Vite 站点，正本见 [website.md](website.md)），部署在同一 OSS bucket 根路径，与版本发布互不依赖（页面动态 fetch `/cc-box/latest.json`，发版后官网自动更新）。此处只记录 **OSS 侧配置与证书**。
 
 ### OSS 控制台配置（一次性，已生效）
 

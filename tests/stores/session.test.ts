@@ -1,8 +1,8 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { useSessionStore } from '@/stores/session'
 import { useAppStore } from '@/stores/app'
-import { getSessions, ptyKill } from '@/api/tauri'
+import { getSessions, ptyKill, searchSessionMessages } from '@/api/tauri'
 import { randomUUID } from 'crypto'
 
 // crypto.randomUUID polyfill for jsdom
@@ -762,5 +762,84 @@ describe('removeHistorySession', () => {
     const store = useSessionStore()
     await expect(store.removeHistorySession('missing')).rejects.toThrow()
     expect(deleteHistorySession).not.toHaveBeenCalled()
+  })
+})
+
+// ==================== debouncedSearchMessages ====================
+
+describe('debouncedSearchMessages', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    setActivePinia(createPinia())
+    vi.mocked(searchSessionMessages).mockReset()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  // 先发的请求后回：结果不能覆盖后发请求的结果（过期响应丢弃）
+  it('Search_StaleResponseDropped_001', async () => {
+    const pending = new Map<string, (v: any[]) => void>()
+    vi.mocked(searchSessionMessages).mockImplementation(
+      (_p: string, q: string) => new Promise(resolve => { pending.set(q, resolve) }) as any,
+    )
+    const store = useSessionStore()
+    store.debouncedSearchMessages('/p', 'a')
+    await vi.advanceTimersByTimeAsync(400)
+    store.debouncedSearchMessages('/p', 'ab')
+    await vi.advanceTimersByTimeAsync(400)
+    expect(store.isSearching).toBe(true)
+
+    pending.get('ab')!([{ sessionId: 'new', name: 'N', projectPath: '/p', lastActiveAt: 2, snippet: 's' }])
+    await vi.advanceTimersByTimeAsync(0)
+    pending.get('a')!([{ sessionId: 'old', name: 'O', projectPath: '/p', lastActiveAt: 1, snippet: 's' }])
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(store.messageSearchResults.map(r => r.sessionId)).toEqual(['new'])
+    expect(store.isSearching).toBe(false)
+  })
+
+  // 单个字符即可触发搜索（单个汉字/字母也能搜），且上限为 50
+  it('Search_SingleChar_001', async () => {
+    vi.mocked(searchSessionMessages).mockResolvedValue([] as any)
+    const store = useSessionStore()
+    store.debouncedSearchMessages('/p', '锁')
+    await vi.advanceTimersByTimeAsync(400)
+    expect(searchSessionMessages).toHaveBeenCalledWith('/p', '锁', 50, false)
+  })
+
+  // 正则开关开启：isRegex=true 传给后端
+  it('Search_RegexFlagPassed_002', async () => {
+    vi.mocked(searchSessionMessages).mockResolvedValue([] as any)
+    const store = useSessionStore()
+    store.searchRegex = true
+    store.debouncedSearchMessages('/p', 'pty|conpty', true)
+    await vi.advanceTimersByTimeAsync(400)
+    expect(searchSessionMessages).toHaveBeenCalledWith('/p', 'pty|conpty', 50, true)
+  })
+
+  // 正则模式写法非法：不发请求，不进入搜索中状态
+  it('Search_InvalidRegex_NoRequest_003', async () => {
+    vi.mocked(searchSessionMessages).mockResolvedValue([] as any)
+    const store = useSessionStore()
+    store.debouncedSearchMessages('/p', '(unclosed', true)
+    expect(store.isSearching).toBe(false)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(searchSessionMessages).not.toHaveBeenCalled()
+    expect(store.messageSearchResults).toEqual([])
+  })
+
+  // 清空关键词：不发起搜索，结果与搜索中状态复位
+  it('Search_Clear_Resets_001', async () => {
+    const store = useSessionStore()
+    store.debouncedSearchMessages('/p', 'ab')
+    await vi.advanceTimersByTimeAsync(400)
+    store.debouncedSearchMessages('/p', '')
+    expect(store.isSearching).toBe(false)
+    expect(store.messageSearchResults).toEqual([])
+    vi.mocked(searchSessionMessages).mockClear()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(searchSessionMessages).not.toHaveBeenCalled()
   })
 })

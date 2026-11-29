@@ -457,6 +457,7 @@
   searchSessions: 'Search sessions...',
   searchResults: 'Search Results',
   clearSearch: 'Clear search',
+  regexSearch: 'Regex search',
   openTabs: 'Open Tabs',
   history: 'History',
   noSessionsFound: 'No sessions found',

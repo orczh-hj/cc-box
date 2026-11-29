@@ -768,13 +768,24 @@ pub(crate) fn extract_session_name(jsonl_path: &Path) -> String {
 /// CLI 同路径：首行含 "isSidechain":true 的会话不出现在列表
 /// （listSessionsImpl.ts 首行检查——子代理/sidechain 会话不进历史列表）
 pub(crate) fn head_first_line_is_sidechain(head: &str) -> bool {
-    let first_line = head.split('\n').next().unwrap_or("");
-    first_line.contains(r#""isSidechain":true"#) || first_line.contains(r#""isSidechain": true"#)
+    first_line_is_sidechain(head.as_bytes())
+}
+
+/// head_first_line_is_sidechain 的字节版（搜索路径持有整文件字节时复用，免转 String）
+pub(crate) fn first_line_is_sidechain(data: &[u8]) -> bool {
+    let first_line = data.split(|&b| b == b'\n').next().unwrap_or(&[]);
+    bytes_contains(first_line, br#""isSidechain":true"#)
+        || bytes_contains(first_line, br#""isSidechain": true"#)
+}
+
+/// 字节子串查找（等长切片比较编译为 memcmp；不为此引入 memchr）
+pub(crate) fn bytes_contains(hay: &[u8], needle: &[u8]) -> bool {
+    !needle.is_empty() && hay.windows(needle.len()).any(|w| w == needle)
 }
 
 /// 从 head/tail 窗口提取会话名（extract_session_name 的主体；调用方已持有
 /// 窗口时复用，避免二次读文件——sidechain 检查与名称提取共用一次 IO）
-fn session_name_from_windows(head: &str, tail: &str) -> String {
+pub(crate) fn session_name_from_windows(head: &str, tail: &str) -> String {
     if head.is_empty() && tail.is_empty() {
         return "Unnamed session".to_string();
     }
@@ -813,30 +824,40 @@ fn read_head_tail(path: &Path) -> (String, String) {
         return (String::new(), String::new());
     };
     let size = meta.len() as usize;
-    let head_len = LITE_READ_BUF_SIZE.min(size);
 
-    let mut buf = vec![0u8; head_len];
-    if f.read_exact(&mut buf).is_err() {
+    let mut head = vec![0u8; LITE_READ_BUF_SIZE.min(size)];
+    if f.read_exact(&mut head).is_err() {
         return (String::new(), String::new());
     }
-    let head = String::from_utf8_lossy(&buf).into_owned();
 
     let tail_offset = size.saturating_sub(LITE_READ_BUF_SIZE);
     let tail = if tail_offset > 0 {
         if f.seek(SeekFrom::Start(tail_offset as u64)).is_err() {
-            return (head, String::new());
+            return (String::from_utf8_lossy(&head).into_owned(), String::new());
         }
         let mut buf = vec![0u8; LITE_READ_BUF_SIZE];
         match f.read_exact(&mut buf) {
-            Ok(_) => String::from_utf8_lossy(&buf).into_owned(),
-            Err(_) => String::new(),
+            Ok(_) => buf,
+            Err(_) => return (String::from_utf8_lossy(&head).into_owned(), String::new()),
         }
     } else {
+        Vec::new()
+    };
+    drop(f);
+    head_tail_windows(&head, &tail)
+}
+
+/// 由 head/tail 字节窗口切出字符串（tail 为空 → tail=head，即小文件）。
+/// 搜索路径已持有整文件字节，取首尾两段后同样经此进入名称提取，不再二次读盘
+pub(crate) fn head_tail_windows(head: &[u8], tail: &[u8]) -> (String, String) {
+    let head = String::from_utf8_lossy(head).into_owned();
+    let tail = if tail.is_empty() {
         head.clone()
+    } else {
+        String::from_utf8_lossy(tail).into_owned()
     };
     (head, tail)
 }
-
 /// CLI 同路径：找文本中 `"key":"value"` / `"key": "value"` 的**最后一次**出现
 /// （escape 感知扫描；值经标准 JSON unescape）
 fn extract_last_json_string_field(text: &str, key: &str) -> Option<String> {
@@ -1326,29 +1347,55 @@ pub struct SessionSearchResult {
     pub snippet: String,
 }
 
-/// 搜索会话消息内容
+/// 搜索会话消息内容（is_regex=true 时 query 按正则解释，不区分大小写；非法正则返回空）
 pub fn search_session_messages(
     project_path: &str,
     query: &str,
     limit: usize,
+    is_regex: bool,
 ) -> Result<Vec<SessionSearchResult>> {
     let project_dirs = get_project_dirs(project_path);
     if project_dirs.is_empty() {
         return Ok(Vec::new());
     }
 
-    Ok(search_session_messages_in_dirs(&project_dirs, project_path, query, limit))
+    Ok(search_session_messages_in_dirs_mode(
+        &project_dirs,
+        project_path,
+        query,
+        limit,
+        is_regex,
+    ))
 }
 
-/// 在指定项目目录下搜索会话消息（核心逻辑，可测试）
-/// 从每个文件最新行往回扫描全部行，命中第一个匹配即停止，snippet 取最新匹配
+/// 字面量搜索（见 `search_session_messages_in_dirs_mode`）
 pub(crate) fn search_session_messages_in_dirs(
     project_dirs: &[PathBuf],
     project_path: &str,
     query: &str,
     limit: usize,
 ) -> Vec<SessionSearchResult> {
-    let query_lower = query.to_lowercase();
+    search_session_messages_in_dirs_mode(project_dirs, project_path, query, limit, false)
+}
+
+/// 在指定项目目录下搜索会话消息内容（核心逻辑，可测试）
+/// 从每个文件最新行往回扫描，命中第一个匹配即停止，snippet 取最新匹配。
+///
+/// 只搜 user / assistant 消息的纯文本（content 为字符串，或块数组里的 text 块）；
+/// tool_use / tool_result 不参与，否则搜 Edit 会命中所有会话。
+///
+/// 性能：字面量模式不做全量 JSON 解析（预筛见 `SearchQuery`）；正则模式无法预筛，
+/// 逐条解析消息行（regex crate 保证线性时间，不会回溯卡死）
+pub(crate) fn search_session_messages_in_dirs_mode(
+    project_dirs: &[PathBuf],
+    project_path: &str,
+    query: &str,
+    limit: usize,
+    is_regex: bool,
+) -> Vec<SessionSearchResult> {
+    let Some(query) = SearchQuery::parse(query, is_regex) else {
+        return Vec::new();
+    };
     let mut results = Vec::new();
 
     for project_dir in project_dirs {
@@ -1373,62 +1420,36 @@ pub(crate) fn search_session_messages_in_dirs(
                 .file_name()
                 .map(|n| n.to_str().unwrap_or("").starts_with("agent-"))
                 .unwrap_or(false);
-            if (ext != "jsonl" && ext != "txt") || is_agent {
+            if ext != "jsonl" || is_agent {
                 continue;
             }
 
-            let session_id = path
-                .file_stem()
-                .and_then(|n| n.to_str())
-                .unwrap_or("")
-                .to_string();
-
-            let content = match fs::read_to_string(&path) {
-                Ok(c) => c,
+            // 子代理（sidechain）会话不进历史列表，搜索结果同样不列
+            let data = match fs::read(&path) {
+                Ok(d) => d,
                 Err(_) => continue,
             };
-
-            let name = extract_session_name(&path);
-            let lines: Vec<&str> = content.lines().collect();
-            let mut matched_snippet: Option<String> = None;
-
-            // 从末尾开始扫描全部行（最新消息优先）
-            for line in lines.iter().rev() {
-                if let Ok(json) = serde_json::from_str::<serde_json::Value>(line) {
-                    let msg_type = json.get("type").and_then(|v| v.as_str());
-
-                    if msg_type == Some("user") || msg_type == Some("assistant") {
-                        if let Some(msg_content) = json
-                            .get("message")
-                            .and_then(|m| m.get("content"))
-                            .and_then(|c| c.as_str())
-                        {
-                            if msg_content.to_lowercase().contains(&query_lower) {
-                                let chars: Vec<char> = msg_content.chars().collect();
-                                let lower_content: String =
-                                    chars.iter().collect::<String>().to_lowercase();
-                                let match_pos =
-                                    lower_content.find(&query_lower).unwrap_or(0);
-                                let char_match_pos =
-                                    lower_content[..match_pos].chars().count();
-                                let start = char_match_pos.saturating_sub(30);
-                                let end = (char_match_pos + query.chars().count() + 70)
-                                    .min(chars.len());
-                                let snippet_raw: String =
-                                    chars[start..end].iter().collect();
-                                matched_snippet = Some(if start > 0 || end < chars.len() {
-                                    format!("...{}...", snippet_raw)
-                                } else {
-                                    snippet_raw
-                                });
-                                break;
-                            }
-                        }
-                    }
-                }
+            if first_line_is_sidechain(&data) {
+                continue;
             }
 
-            if let Some(snippet) = matched_snippet {
+            // 整文件预筛：字面量关键词不在原始字节的小写副本里，无需解析
+            if !query.may_match(&data) {
+                continue;
+            }
+
+            let snippet = search_transcript_bytes(&data, &query);
+            if let Some(snippet) = snippet {
+                let size = data.len();
+                let tail_offset = size.saturating_sub(LITE_READ_BUF_SIZE);
+                let (head, tail) = if tail_offset > 0 {
+                    (&data[..LITE_READ_BUF_SIZE], &data[tail_offset..])
+                } else {
+                    (&data[..], &data[0..0])
+                };
+                let (head, tail) = head_tail_windows(head, tail);
+                let name = session_name_from_windows(&head, &tail);
+
                 let last_active_at = fs::metadata(&path)
                     .and_then(|m| m.modified())
                     .map(|t| {
@@ -1439,7 +1460,11 @@ pub(crate) fn search_session_messages_in_dirs(
                     .unwrap_or(0);
 
                 results.push(SessionSearchResult {
-                    session_id,
+                    session_id: path
+                        .file_stem()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("")
+                        .to_string(),
                     name,
                     project_path: project_path.to_string(),
                     last_active_at,
@@ -1452,6 +1477,165 @@ pub(crate) fn search_session_messages_in_dirs(
     results.sort_by(|a, b| b.last_active_at.cmp(&a.last_active_at));
     results.truncate(limit);
     results
+}
+
+/// 搜索条件：字面量子串，或不区分大小写的正则。两种模式都不区分大小写
+pub(crate) enum SearchQuery {
+    Literal {
+        /// Unicode 小写后的关键词（最终比较用）
+        lower: String,
+        /// ASCII 小写后的字节（预筛用）
+        needle: Vec<u8>,
+        /// 预筛是否可靠，见 `query_prefilter_safe`
+        prefilter: bool,
+    },
+    Regex(regex::Regex),
+}
+
+impl SearchQuery {
+    /// 非法正则返回 None
+    pub(crate) fn parse(query: &str, is_regex: bool) -> Option<SearchQuery> {
+        if is_regex {
+            return regex::RegexBuilder::new(query)
+                .case_insensitive(true)
+                .build()
+                .ok()
+                .map(SearchQuery::Regex);
+        }
+        Some(SearchQuery::Literal {
+            lower: query.to_lowercase(),
+            needle: query.to_ascii_lowercase().into_bytes(),
+            prefilter: query_prefilter_safe(query),
+        })
+    }
+
+    /// 预筛：返回 false 表示这段字节里不可能命中（整文件与单行两级共用）。
+    /// 只有「预筛可靠」的字面量能下结论，正则与不可靠字面量一律返回 true（交给逐条解析）
+    fn may_match(&self, data: &[u8]) -> bool {
+        match self {
+            SearchQuery::Literal { needle, prefilter: true, .. } => {
+                bytes_contains(&data.to_ascii_lowercase(), needle)
+            }
+            _ => true,
+        }
+    }
+
+    /// 文本里的首个命中，返回 (起始字符位置, 命中字符数)；未命中返回 None
+    fn find_char_range(&self, text: &str) -> Option<(usize, usize)> {
+        match self {
+            SearchQuery::Literal { lower, .. } => {
+                let text_lower = text.to_lowercase();
+                let byte_pos = text_lower.find(lower.as_str())?;
+                let len = text.chars().count();
+                // to_lowercase 可能改变字符数（如 İ → i̇），位置钳在范围内防切片越界
+                let start = text_lower[..byte_pos].chars().count().min(len);
+                Some((start, lower.chars().count()))
+            }
+            SearchQuery::Regex(re) => {
+                let m = re.find(text)?;
+                Some((text[..m.start()].chars().count(), m.as_str().chars().count()))
+            }
+        }
+    }
+}
+
+/// 字面量关键词能否按「ASCII 小写后的原始字节」预筛。
+/// 不可靠的情形：JSON 原文里会被转义（引号、反斜杠、控制字符），或含有大小写的
+/// 非 ASCII 字母（to_ascii_lowercase 不处理它们，正文的大小写变体与关键词对不上）。
+/// 中文等无大小写的文字不受影响
+pub(crate) fn query_prefilter_safe(query: &str) -> bool {
+    !query.chars().any(|c| {
+        matches!(c, '"' | '\\')
+            || c.is_control()
+            || (c as u32) > 0xFFFF
+            || (!c.is_ascii() && (c.is_uppercase() || c.is_lowercase()))
+    })
+}
+
+/// 行首 ROLE_HEAD 字节内出现 role 标记即消息行。
+/// role 一定排在 message 内容之前；工具参数/思考里若带字面量 "role":"user"，
+/// 该行本身也多半是消息行，多解析一行不出错（文本不含关键词就不会命中）
+const ROLE_HEAD: usize = 800;
+const ROLE_MARKERS: [&[u8]; 4] = [
+    br#""role":"user""#,
+    br#""role": "user""#,
+    br#""role":"assistant""#,
+    br#""role": "assistant""#,
+];
+
+pub(crate) fn is_message_line(line: &[u8]) -> bool {
+    let head = &line[..line.len().min(ROLE_HEAD)];
+    ROLE_MARKERS.iter().any(|m| bytes_contains(head, m))
+}
+
+/// 提取 user/assistant 消息的纯文本：content 为字符串取字符串，为数组则拼接 text 块
+pub(crate) fn message_texts(json: &serde_json::Value) -> Vec<String> {
+    let Some(content) = json.get("message").and_then(|m| m.get("content")) else {
+        return Vec::new();
+    };
+    match content {
+        serde_json::Value::String(s) => vec![s.clone()],
+        serde_json::Value::Array(blocks) => blocks
+            .iter()
+            .filter(|b| b.get("type").and_then(|t| t.as_str()) == Some("text"))
+            .filter_map(|b| b.get("text").and_then(|t| t.as_str()))
+            .map(str::to_string)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// 从尾往头在 transcript 字节里找最新一条命中的消息，返回 snippet
+fn search_transcript_bytes(data: &[u8], query: &SearchQuery) -> Option<String> {
+    for line in data.rsplit(|&b| b == b'\n') {
+        if !is_message_line(line) {
+            continue;
+        }
+        // 第二级筛：消息行不含关键词就不解析
+        if !query.may_match(line) {
+            continue;
+        }
+        let json: serde_json::Value = match serde_json::from_slice(line) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        for text in message_texts(&json) {
+            if let Some(snippet) = make_search_snippet(&text, query) {
+                return Some(snippet);
+            }
+        }
+    }
+    None
+}
+
+/// 文本命中时截取命中位置附近的片段。
+/// 窗口取命中前 60、后 200 字符（前端按 3 行截断显示），空白折叠为单空格
+/// （保留换行会让空行占满 3 行）
+fn make_search_snippet(text: &str, query: &SearchQuery) -> Option<String> {
+    let (char_pos, hit_len) = query.find_char_range(text)?;
+    let chars: Vec<char> = text.chars().collect();
+    let start = char_pos.saturating_sub(60);
+    let end = (char_pos + hit_len + 200).min(chars.len());
+    let raw: String = chars[start..end].iter().collect();
+    let mut collapsed = String::with_capacity(raw.len());
+    let mut in_ws = false;
+    for ch in raw.chars() {
+        if ch.is_whitespace() {
+            if !in_ws {
+                collapsed.push(' ');
+                in_ws = true;
+            }
+        } else {
+            in_ws = false;
+            collapsed.push(ch);
+        }
+    }
+    let collapsed = collapsed.trim();
+    Some(if start > 0 || end < chars.len() {
+        format!("...{}...", collapsed)
+    } else {
+        collapsed.to_string()
+    })
 }
 
 /// 解析 ISO 时间戳

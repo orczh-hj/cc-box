@@ -9,7 +9,12 @@
 
     <!-- 会话名称 -->
     <div class="session-name-wrapper">
-      <span v-if="!isRenaming" class="session-name">{{ name }}</span>
+      <span v-if="!isRenaming" class="session-name">
+        <template v-if="nameParts.length > 1">
+          <span v-for="(p, i) in nameParts" :key="i" :class="{ 'hit-text': p.hit }">{{ p.text }}</span>
+        </template>
+        <template v-else>{{ name }}</template>
+      </span>
       <input
         v-else
         ref="renameInputRef"
@@ -21,7 +26,13 @@
         @blur="confirmRename"
         @click.stop
       />
-      <span v-if="snippet" class="session-snippet">{{ snippet }}</span>
+      <span v-if="snippet" class="session-snippet">
+        <span
+          v-for="(p, i) in snippetParts"
+          :key="i"
+          :class="{ 'hit-text': p.hit }"
+        >{{ p.text }}</span>
+      </span>
     </div>
 
     <!-- 操作按钮 -->
@@ -85,6 +96,7 @@
 <script setup lang="ts">
 import { ref, computed, nextTick, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { splitHighlight, searchMatches } from '@/utils/highlight'
 
 const { t } = useI18n()
 
@@ -100,6 +112,10 @@ const props = defineProps<{
   lastActiveAt: number
   closable?: boolean
   snippet?: string
+  /** 搜索关键词：名称与片段里命中的部分高亮（不区分大小写）；空则不高亮 */
+  highlight?: string
+  /** highlight 是否按正则解释 */
+  highlightRegex?: boolean
   showTime?: boolean
   /** 历史会话删除按钮开关（手机与桌面一致显示，原地二次确认防误触） */
   canDelete?: boolean
@@ -112,6 +128,15 @@ const dotClass = computed(() => {
   if (props.pending && !props.isActive) return 'pending'
   if (props.isRunning) return 'running'
   return ''
+})
+
+// 搜索命中高亮：片段整段切分；名称只在真有命中时才拆成片段
+const snippetParts = computed(() =>
+  splitHighlight(props.snippet ?? '', props.highlight ?? '', props.highlightRegex),
+)
+const nameParts = computed(() => {
+  if (!searchMatches(props.name, props.highlight ?? '', props.highlightRegex)) return []
+  return splitHighlight(props.name, props.highlight ?? '', props.highlightRegex)
 })
 
 const emit = defineEmits<{
@@ -301,14 +326,24 @@ function cancelRename() {
   display: block;
 }
 
+/* 搜索片段：最多 3 行（超出截断），命中部分高亮 */
 .session-snippet {
   font-size: 11px;
+  line-height: 1.45;
   color: var(--text-tertiary);
-  display: block;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   margin-top: 1px;
+  overflow-wrap: anywhere;
+}
+
+.hit-text {
+  color: var(--accent-color);
+  font-weight: 600;
+  background: var(--selected-bg);
+  border-radius: 2px;
 }
 
 .rename-input {

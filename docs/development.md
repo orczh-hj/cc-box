@@ -238,6 +238,7 @@ UI 已浏览器化（一套 UI 走桌面 Tauri / 宽屏浏览器 / 手机浏览�
 - **spawn 失败必须可见**：`XTermTerminal` 的失败 Tab 也要登记占位实例（`ptyId: ''`）并把错误红字写进终端——wrapper 由 `terminalInstances` 驱动渲染，不登记则 `waitForElement` 永远等不到元素，错误只进 console，用户看到纯白屏。占位实例没有 PTY 事件，由 `tabs.size` 变化兜底回收。
 - remote 会话列表经 `RemoteSession.sessionId` 下发（hook 建立 ptyId→sessionId 映射），浏览器端采纳 Tab 名优先取历史会话名（未加载时回退项目名，加载后 backfillTabNamesFromHistory 回填）
 - **会话结束并入近期会话缓存（本地合并，零请求）**：`cachedRecentSessions` 启动时只加载一次，会话结束（closeTab/closeAllTabs/closeOtherTabs/handlePtyExit）时把 Tab 已知信息（sessionId/名称/项目路径）经 `mergeTabIntoRecentSessions` → `appStore.mergeRecentSession` 按 sessionId 去重就地并入缓存，首页「近期会话」即时可见——不重拉 getHomeData（低效且重置项目分页）；无 sessionId 的 Tab 不并入；缓存条目 working/pending 清 false（已结束）
+- **侧边栏会话搜索**（`store.rs` `search_session_messages_in_dirs`，单项目目录、无索引、不区分大小写）：只搜 user/assistant 消息的**纯文本**——`content` 为字符串，或块数组里的 `text` 块；`tool_use`/`tool_result` 不参与（否则搜 Edit 命中所有会话）；子代理会话（首行 `isSidechain:true`）、`agent-*`、非 `.jsonl` 文件跳过。**不做全量 JSON 解析**：① 整文件字节预筛（关键词 ASCII 小写后不在原始字节的小写副本里直接跳过）② 逐行筛（行首 800 字节无 `"role":"user|assistant"` 标记不是消息行；消息行不含关键词不解析）。预筛不可靠的关键词（含 `"` `\`、控制字符、BMP 外字符、带大小写的非 ASCII 字母——JSON 转义与 `to_ascii_lowercase` 的局限）走 `query_prefilter_safe=false` 回退：逐行解析 + Unicode 小写比较。踩坑：预筛必须比对**小写副本**，拿原始字节比会漏掉正文含大写的所有文件。**正则模式**（搜索框 `.*` 开关，会话级不落盘）：`search_session_messages` 可选参数 `isRegex`（缺省 false，旧调用方不传即字面量），Rust `regex` crate 线性时间无回溯；正则无法预筛、逐条解析消息行；三处（Tab 名/历史名/消息内容）同语义——前端 `utils/highlight.ts` 的 `buildSearchRegex`/`searchMatches` 与后端 `SearchQuery` 对齐，都固定不区分大小写、**不包裹分组**（用 `matchAll` 的 `m[0]`，包裹会打乱 `\1` 反向引用编号）；非法正则前端搜索框标红不发请求、后端返回空。片段展示：命中前 60 后 200 字符、空白折叠、前端 3 行截断 + 命中高亮；搜索结果不显示删除按钮。前端 `debouncedSearchMessages` 单字符即可搜、上限 50、请求序号丢弃过期响应、`isSearching` 覆盖防抖等待期（否则先闪「未找到」）。**禁止把 bug 断言成预期行为**：曾有测试断言「数组 content 不匹配」，把主缺陷锁进测试
 
 ## 响应式与触屏适配（手机 = 视口 ≤768px 且触屏）
 
@@ -254,3 +255,29 @@ UI 已浏览器化（一套 UI 走桌面 Tauri / 宽屏浏览器 / 手机浏览�
 - **触屏已知限制**：Provider 列表拖拽排序（HTML5 drag）移动端不可用，待需要时补上/下移按钮
 - **终端符号兜底替换**：浏览器远程模式下 CLI 输出的媒体控制符（"⏵⏵" 提示/⏸ 暂停，U+23EF/U+23F4–U+23FA）移动端字体缺字形，写入 xterm 前经 `mapTerminalGlyphs`（`src/utils/terminal-glyphs.ts`）替换为 ▶◀▲▼‖■●（均 1 列不影响布局）；桌面端有系统字体回退原样写入（`!isTauriEnv` 路径才替换）
 - **构建产物供给**（remote/web-assets 共享 crate，两端同一实现）：磁盘目录优先；桌面默认 `embed` feature 内嵌兜底（debug 实时读 dist，改前端后 `npm run build` 在 8747 即时生效）；**relay 关闭 `embed`，二进制不含 UI，只服务 `CC_BOX_RELAY_WEB_DIR` 磁盘目录（未配置/ miss → 404）**——生产 relay 已配置 `/opt/cc-box/web`，纯前端更新 `npm run build` + scp dist 即生效，免重编免重启；`npm run deploy:relay` 也不再构建前端——完整流程见 [remote/docs/deploy.md](../remote/docs/deploy.md)「日常更新部署（复用手册）」
+
+## 测试机与环境事实
+
+- **Windows**：MSVC 工具链 + C++ Build Tools，`link.exe` 须为 MSVC 版本；首次打包下载 NSIS 组件需代理。
+- **mac 测试机（SSH 免密）**：`ssh wangdatong@192.168.5.119` 可直接执行拉取/构建/安装/读日志——源码在 `~/Desktop/czh/cc-box`，node 在 `/opt/homebrew/bin`（需加 PATH），安装 = 退出 CC-Box 后替换 `/Applications/CC-Box.app`；GUI 按键测试仍需用户配合。
+- **Windows 测试机**：`F416-02@192.168.5.200`（编译产物发送目标，用户手测；SSH/共享方式按需探测）。
+- **双仓库**：GitHub（下载必须代理、推送偶尔直连）/ Gitee（直连）。
+
+## macOS 原生编辑快捷键（焦点驱动 Edit 菜单）
+
+WKWebView 粘贴无 keydown 默认行为，输入框 Cmd+V 依赖原生 Edit 菜单（`paste:`/`copy:` selector）；但菜单 key equivalent 会在按键到达 WebView 前被系统拦截，故 `useAppShortcuts` 在 focusin 联动——xterm-helper-textarea 持焦时 `set_native_edit_menu(false)` 切空菜单，其余焦点切回 Edit 菜单。
+
+- **菜单必须每次现建**（`commands.rs` 内构建）：Menu clone 共享底层原生对象，被挂载过的实例复挂会 attach 冲突静默失败（曾致输入框编辑键全失效）。
+- **终端按键处理永不经菜单**；判定逻辑见 `src/utils/mac-edit-keys.ts`；禁止在前端 JS 模拟编辑键（execCommand 仿真）。
+
+## i18n 字面大括号必须转义
+
+vue-i18n 运行时把裸 `{...}` 当插值编译，非法形态（`${VAR:-default}`、`{ matcher, … }`）抛 SyntaxError 并在渲染时打崩所在组件（曾致 MCP 新建 / Hook JSON 模式弹窗整窗消失）。文案里的字面大括号写 `{'{'}` / `{'}'}`；`tests/i18n` 的 MessageCompile 测试是守卫，新增文案过不了它就是写错了。
+
+## 设备列表连通性探测
+
+手机设备列表（TokenGate / 首页切换弹窗）打开时，对每个**非当前**设备做一次真实 WS `hello` 探测（复用 relay/LAN 同一 `/ws` 协议，不改后端）：`hello.ok` → 在线、`hello.error`（非 busy）→ 令牌失效、`device.status online:false` → 离线、超时/连接失败 → 不可达。探测连接拿到结论立即关闭，不重连、不写存储；当前设备沿用主连接 `connState`。不可达条目点击被拦截并说明原因，配对可直接移除；HTTPS 页面无法探测 HTTP LAN 设备（混合内容）标「无法检测」。
+
+- 主 UI 就绪后连接被拒（denied）叠加 TokenGate 覆盖层（`:auto-boot="false"`，不销毁主 UI），提供改选设备与扫码指导，**不提供 token 输入**；页面已打开时 URL 出现 `#pair=`/`#token=` 经 `hashchange` 重新应用凭证；断开累计超 10s 也显示指导。
+- 设备码轮换规则（`retiredDeviceIds`、`rotated:true`）正本见 [remote/docs/protocol.md](../remote/docs/protocol.md)「配对与凭证入口」。
+- 实现：`src/api/remote-probe.ts`（单次探测）+ `src/composables/useDeviceProbe.ts`（编排，key = `id|token`）。

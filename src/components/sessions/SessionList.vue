@@ -23,6 +23,8 @@
             :closable="closable && item.isTab"
             :can-delete="item.canDelete"
             :snippet="item.snippet"
+            :highlight="highlight"
+            :highlight-regex="highlightRegex"
             :show-time="item.showTime"
             @switch="(id) => $emit('switch', id)"
             @rename="(id, name) => $emit('rename', id, name)"
@@ -48,6 +50,8 @@
       :closable="closable && item.isTab"
       :can-delete="item.canDelete"
       :snippet="item.snippet"
+      :highlight="highlight"
+      :highlight-regex="highlightRegex"
       :show-time="item.showTime"
       @switch="(id) => $emit('switch', id)"
       @rename="(id, name) => $emit('rename', id, name)"
@@ -63,14 +67,25 @@ import { computed, ref } from 'vue'
 import SessionItem from './SessionItem.vue'
 import type { TerminalTab, HistorySession } from '@/stores/session'
 
-const props = defineProps<{
-  tabs?: TerminalTab[]
-  history?: HistorySession[]
-  activeId: string | null
-  runningTabIds?: string[]
-  closable?: boolean
-  snippetMap?: Map<string, string>
-}>()
+// 布尔 prop 未传入时 Vue 会置为 false 而非 undefined，默认值必须经 withDefaults 声明
+const props = withDefaults(
+  defineProps<{
+    tabs?: TerminalTab[]
+    history?: HistorySession[]
+    activeId: string | null
+    runningTabIds?: string[]
+    closable?: boolean
+    /** 搜索命中片段：history 条目按 sessionId 键入，tabs 条目按 tabId 键入 */
+    snippetMap?: Map<string, string>
+    /** 搜索关键词：名称与片段命中部分高亮 */
+    highlight?: string
+    /** highlight 是否按正则解释 */
+    highlightRegex?: boolean
+    /** 历史会话是否显示删除按钮（默认显示；搜索结果里不显示） */
+    deletable?: boolean
+  }>(),
+  { deletable: true },
+)
 
 defineEmits<{
   switch: [id: string]
@@ -111,6 +126,8 @@ const items = computed<ListItem[]>(() => {
     canResume: tab.status === 'stopped' ? !!tab.sessionId : undefined,
     working: tab.status === 'running' ? tab.working : undefined,
     pending: tab.status === 'running' ? tab.pending : undefined,
+    // 搜索模式：消息内容命中时显示片段（snippetMap 按 tabId 键入）
+    snippet: snippets?.get(tab.tabId),
     showTime: false,
     groupKey: tab.instanceId,
     groupName: tab.instanceName,
@@ -125,7 +142,7 @@ const items = computed<ListItem[]>(() => {
     lastActiveAt: s.lastActiveAt,
     snippet: snippets?.get(s.sessionId),
     showTime: true,
-    canDelete: true,
+    canDelete: props.deletable ? true : undefined,
   }))
 
   return [...tabItems, ...historyItems]

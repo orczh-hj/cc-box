@@ -404,7 +404,7 @@ dependencies = [
 
 [[package]]
 name = "cc-box"
-version = "0.17.16"
+version = "0.17.17"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -423,6 +423,7 @@ dependencies = [
  "once_cell",
  "parking_lot",
  "portable-pty",
+ "regex",
  "reqwest 0.11.27",
  "rusqlite",
  "serde",

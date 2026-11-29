@@ -9,6 +9,7 @@ import {
   searchSessionMessages
 } from '@/api/tauri'
 import { useAppStore } from './app'
+import { buildSearchRegex } from '@/utils/highlight'
 import type { SessionSearchResult } from '@/types'
 
 // ==================== Tab-Centric 数据模型 ====================
@@ -77,6 +78,12 @@ export const useSessionStore = defineStore('session', () => {
   const isLoading = ref<boolean>(false)
   const isLoadingMore = ref<boolean>(false)
   const messageSearchResults = ref<SessionSearchResult[]>([])
+  /** 正则搜索开关（会话级，不落盘：默认始终是简单搜索） */
+  const searchRegex = ref(false)
+  /** 消息搜索进行中（含防抖等待） */
+  const isSearching = ref(false)
+  /** 搜索请求序号：响应回来时与当前值不等即为过期 */
+  let searchSeq = 0
   let messageSearchTimer: ReturnType<typeof setTimeout> | null = null
 
   // ---- Computed ----
@@ -648,18 +655,28 @@ export const useSessionStore = defineStore('session', () => {
     searchQuery.value = query
   }
 
-  function debouncedSearchMessages(projectPath: string, query: string) {
+  function debouncedSearchMessages(projectPath: string, query: string, isRegex = false) {
     if (messageSearchTimer) clearTimeout(messageSearchTimer)
-    if (!query || query.length < 2) {
+    // 清空或非法正则：不发起搜索，结果与状态复位（非法正则由面板标红提示）
+    if (!query || !buildSearchRegex(query, isRegex)) {
       messageSearchResults.value = []
+      isSearching.value = false
       return
     }
+    // 搜索发起即置位：防抖等待期间 UI 也要显示「加载中」而非「未找到」
+    isSearching.value = true
     messageSearchTimer = setTimeout(async () => {
+      const seq = ++searchSeq
       try {
-        messageSearchResults.value = await searchSessionMessages(projectPath, query, 10)
+        const results = await searchSessionMessages(projectPath, query, 50, isRegex)
+        // 过期响应（后发请求已先返回）丢弃，避免旧结果覆盖新结果
+        if (seq !== searchSeq) return
+        messageSearchResults.value = results
       } catch (err) {
         console.error('[SessionStore] searchMessages failed:', err)
-        messageSearchResults.value = []
+        if (seq === searchSeq) messageSearchResults.value = []
+      } finally {
+        if (seq === searchSeq) isSearching.value = false
       }
     }, 400)
   }
@@ -745,6 +762,8 @@ export const useSessionStore = defineStore('session', () => {
     setSearchQuery,
     debouncedSearchMessages,
     messageSearchResults,
+    isSearching,
+    searchRegex,
 
     // Cleanup
     cleanupAll,

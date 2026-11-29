@@ -136,3 +136,19 @@ describe('SessionList 多实例分组渲染', () => {
     expect(wrapper.findAllComponents({ name: 'SessionItem' }).length).toBe(2)
   })
 })
+
+// 历史会话删除按钮：deletable 缺省必须显示（Vue 布尔 prop 缺省为 false，不能用 === false 判定），
+// 仅显式传 false（搜索结果）时隐藏
+describe('SessionList 历史会话删除按钮', () => {
+  it('SessionList_DeleteBtn_DefaultShown_001', () => {
+    const wrapper = mount(SessionList, { props: { history: [hist], activeId: null } })
+    expect(wrapper.findAllComponents({ name: 'SessionItem' })[0].props('canDelete')).toBe(true)
+  })
+
+  it('SessionList_DeleteBtn_HiddenWhenNotDeletable_002', () => {
+    const wrapper = mount(SessionList, {
+      props: { history: [hist], activeId: null, deletable: false },
+    })
+    expect(wrapper.findAllComponents({ name: 'SessionItem' })[0].props('canDelete')).toBeUndefined()
+  })
+})

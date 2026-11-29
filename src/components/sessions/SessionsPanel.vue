@@ -10,7 +10,7 @@
     </PanelHeader>
 
     <!-- 搜索框 -->
-    <div class="search-box">
+    <div class="search-box" :class="{ invalid: regexInvalid }">
       <img class="search-icon" src="@/assets/icons/search.svg" alt="Search" />
       <input
         v-model="searchQuery"
@@ -18,6 +18,13 @@
         :placeholder="t('searchSessions')"
         class="search-input"
       />
+      <!-- 正则开关：点亮 = 关键词按正则解释（不区分大小写） -->
+      <button
+        class="regex-btn"
+        :class="{ on: sessionStore.searchRegex }"
+        @click="sessionStore.searchRegex = !sessionStore.searchRegex"
+        :title="t('regexSearch')"
+      >.*</button>
       <button
         v-if="searchQuery"
         class="search-clear-btn"
@@ -35,12 +42,15 @@
         <div class="section">
           <div class="section-title">{{ t('searchResults') }}</div>
 
-          <!-- 来自 Open Tabs 的命中 -->
-          <div v-if="matchedTabs.length > 0" class="subsection">
+          <!-- Open Tabs：全部列出，消息内容命中的 Tab 下方显示片段 -->
+          <div v-if="projectTabs.length > 0" class="subsection">
             <div class="subsection-title">{{ t('openTabs') }} · {{ matchedTabs.length }}</div>
             <SessionList
-              :tabs="matchedTabs"
+              :tabs="projectTabs"
+              :snippet-map="tabSnippetMap"
               :active-id="sessionStore.activeTabId"
+              :highlight="activeQuery"
+              :highlight-regex="isRegex"
               closable
               @switch="(id) => $emit('switchSession', id)"
               @rename="(id, name) => $emit('renameSession', id, name)"
@@ -56,18 +66,24 @@
               :history="filteredHistory"
               :active-id="null"
               :snippet-map="snippetMap"
+              :highlight="activeQuery"
+              :highlight-regex="isRegex"
+              :deletable="false"
               @switch="(id) => $emit('resumeSession', id)"
-              @delete="handleDeleteHistory"
             />
           </div>
 
-          <!-- 空状态 -->
-          <div v-if="matchedTabs.length === 0 && filteredHistory.length === 0 && !sessionStore.isLoading" class="empty-hint">
-            {{ t('noSessionsFound') }}
+          <!-- 搜索中：防抖等待与后端扫描期间显示加载，避免先闪「未找到」 -->
+          <div v-if="sessionStore.isLoading || sessionStore.isSearching" class="loading-indicator">
+            {{ t('loading') }}
           </div>
 
-          <div v-if="sessionStore.isLoading" class="loading-indicator">
-            {{ t('loading') }}
+          <!-- 空状态 -->
+          <div
+            v-else-if="matchedTabs.length === 0 && filteredHistory.length === 0"
+            class="empty-hint"
+          >
+            {{ t('noSessionsFound') }}
           </div>
         </div>
       </template>
@@ -175,6 +191,7 @@ import { useI18n } from 'vue-i18n'
 import { useSessionStore } from '@/stores/session'
 import { useAppStore } from '@/stores/app'
 import { useToast } from '@/composables/useToast'
+import { buildSearchRegex, searchMatches } from '@/utils/highlight'
 
 const { t } = useI18n()
 import { alt } from '@/utils/platform'
@@ -198,28 +215,59 @@ const appStore = useAppStore()
 const scrollContainer = ref<HTMLElement>()
 const searchQuery = ref('')
 
+/** 当前生效的关键词（去首尾空白）与匹配模式 */
+const activeQuery = computed(() => searchQuery.value.trim())
+const isRegex = computed(() => sessionStore.searchRegex)
+/** 正则模式下写法非法：搜索框标红，不发请求 */
+const regexInvalid = computed(
+  () => isRegex.value && activeQuery.value !== '' && !buildSearchRegex(activeQuery.value, true),
+)
+
+const matchesQuery = (text: string) => searchMatches(text, activeQuery.value, isRegex.value)
+
 const projectTabs = computed(() => {
   const cwd = appStore.cwd
   if (!cwd) return []
   return sessionStore.getProjectTabs(cwd)
 })
 
+/** Tab → 消息内容命中片段（按 sessionId 演变链查，恢复过的会话旧 id 也算） */
+const tabSnippetMap = computed(() => {
+  const map = new Map<string, string>()
+  for (const tab of projectTabs.value) {
+    for (const id of [tab.sessionId, ...tab.sessionIds]) {
+      const hit = sessionStore.messageSearchResults.find(r => r.sessionId === id)
+      if (hit) {
+        map.set(tab.tabId, hit.snippet)
+        break
+      }
+    }
+  }
+  return map
+})
+
+/** 搜索命中的 Tab（名称/id 命中，或消息内容有片段）；搜索模式下 Tab 全列，命中者带片段 */
 const matchedTabs = computed(() => {
-  const q = searchQuery.value.toLowerCase().trim()
+  const q = activeQuery.value
   if (!q) return []
   return projectTabs.value.filter(t =>
-    t.name.toLowerCase().includes(q)
-    || (t.sessionId?.toLowerCase().includes(q) ?? false)
-    || t.tabId.toLowerCase().includes(q)
+    tabSnippetMap.value.has(t.tabId)
+    || matchesQuery(t.name)
+    || (t.sessionId !== null && matchesQuery(t.sessionId))
+    || matchesQuery(t.tabId)
   )
 })
 
 const filteredHistory = computed(() => {
-  const query = searchQuery.value.toLowerCase()
+  const query = searchQuery.value.trim()
   if (!query) return sessionStore.historySessions
 
+  // 打开 Tab 的会话片段已显示在 Tab 上，历史区不再重复列出
+  const openSessionIds = new Set(
+    projectTabs.value.flatMap(t => [t.sessionId, ...t.sessionIds].filter(Boolean))
+  )
   const byName = sessionStore.historySessions.filter(s =>
-    s.name.toLowerCase().includes(query)
+    matchesQuery(s.name) && !openSessionIds.has(s.sessionId)
   )
 
   const msgResults = sessionStore.messageSearchResults
@@ -228,7 +276,7 @@ const filteredHistory = computed(() => {
   return [
     ...byName,
     ...msgResults
-      .filter(r => !byNameIds.has(r.sessionId))
+      .filter(r => !byNameIds.has(r.sessionId) && !openSessionIds.has(r.sessionId))
       .map(r => ({
         sessionId: r.sessionId,
         name: r.name,
@@ -246,9 +294,10 @@ const snippetMap = computed(() => {
   return map
 })
 
-watch(searchQuery, (query) => {
+// 关键词或正则开关变化都重新搜索
+watch([searchQuery, isRegex], ([query, regex]) => {
   if (appStore.cwd) {
-    sessionStore.debouncedSearchMessages(appStore.cwd, query)
+    sessionStore.debouncedSearchMessages(appStore.cwd, query, regex)
   }
 })
 
@@ -333,6 +382,33 @@ onUnmounted(() => {
   width: 14px;
   height: 14px;
   opacity: 0.6;
+}
+
+.search-box.invalid {
+  border-color: var(--status-error);
+}
+
+.regex-btn {
+  flex-shrink: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1;
+  padding: 3px 5px;
+  cursor: pointer;
+}
+
+.regex-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-tertiary);
+}
+
+.regex-btn.on {
+  color: var(--accent-color);
+  border-color: var(--accent-color);
 }
 
 .search-clear-btn {

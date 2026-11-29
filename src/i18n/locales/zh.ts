@@ -457,6 +457,7 @@
   searchSessions: '搜索会话...',
   searchResults: '搜索结果',
   clearSearch: '清除搜索',
+  regexSearch: '正则搜索',
   openTabs: '打开的标签页',
   history: '历史记录',
   noSessionsFound: '未找到会话',

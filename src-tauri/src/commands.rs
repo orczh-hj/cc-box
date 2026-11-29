@@ -469,15 +469,17 @@ pub async fn get_session_details(
     crate::store::get_session_details(&project_path, &session_id).map_err(|e| e.to_string())
 }
 
-/// 搜索会话消息内容
+/// 搜索会话消息内容。isRegex=true 时 query 按正则解释（缺省 false，旧调用方不传即字面量）
 #[tauri::command]
 pub async fn search_session_messages(
     project_path: String,
     query: String,
     limit: Option<usize>,
+    is_regex: Option<bool>,
 ) -> Result<Vec<SessionSearchResult>, String> {
     let limit = limit.unwrap_or(20);
-    crate::store::search_session_messages(&project_path, &query, limit).map_err(|e| e.to_string())
+    crate::store::search_session_messages(&project_path, &query, limit, is_regex.unwrap_or(false))
+        .map_err(|e| e.to_string())
 }
 
 /// 删除历史会话：transcript 移入 ~/.cc-box/trash/sessions（30 天后自动清理）。
