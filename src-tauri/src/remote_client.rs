@@ -1151,6 +1151,73 @@ mod tests {
         assert_eq!(crate::remote_server::load_paired_devices().len(), 1);
     }
 
+    /// 已配对设备上线/断开 → 仅桌面事件 `paired-devices-changed`（设置-远程据此即时
+    /// 刷新）；上线时记下 hello 上报的标签；LAN 直连连接断开不发该事件
+    #[tokio::test]
+    async fn PairedDevice_ChangeEvent_11() {
+        let _hook_lock = crate::tests::HOOK_TEST_LOCK.lock();
+        let _g = TEST_LOCK.lock();
+        let _cfg_lock = crate::tests::CONFIG_DIR_TEST_LOCK.lock();
+        let _cfg = crate::tests::TestConfigDirGuard::new("paired-event");
+        PENDING_SECRETS.lock().clear();
+        crate::remote_server::save_relay_config(None, Some((TEST_DEVICE_ID, TEST_DEVICE_KEY)))
+            .unwrap();
+        persist_granted_secret(TEST_SECRET);
+
+        use std::sync::{Arc, Mutex as StdMutex};
+        let received: Arc<StdMutex<Vec<String>>> = Arc::new(StdMutex::new(Vec::new()));
+        let sink = received.clone();
+        crate::remote_state::set_event_hook(Box::new(move |name, _id, _data| {
+            sink.lock().unwrap().push(name.to_string());
+        }));
+        struct HookGuard;
+        impl Drop for HookGuard {
+            fn drop(&mut self) {
+                crate::remote_state::clear_event_hook();
+            }
+        }
+        let _guard = HookGuard;
+
+        let state = crate::remote_state::RemoteState::new();
+        let conn_relay = crate::remote_state::next_conn_id();
+        let (tx_r, _rr) = mpsc::channel::<cc_box_remote_protocol::ServerMessage>(8);
+        state.add_conn(conn_relay, tx_r, true);
+        state.handle_client_message(
+            conn_relay,
+            &cc_box_remote_protocol::ClientMessage::Hello {
+                name: Some("iPhone · Safari".into()),
+                ver: 1,
+                client: "web".into(),
+                token: format!("{}.{}", TEST_DEVICE_ID, TEST_SECRET),
+            },
+        );
+        let got = received.lock().unwrap().clone();
+        assert_eq!(
+            got.iter().filter(|n| n.as_str() == crate::events::names::PAIRED_DEVICES_CHANGED).count(),
+            1,
+            "上线应发一次事件，实际: {:?}",
+            got
+        );
+        assert_eq!(
+            crate::remote_server::load_paired_devices()[0].auto_label.as_deref(),
+            Some("iPhone · Safari"),
+            "hello 上报的标签应记入该设备"
+        );
+
+        // 断开 → 再发一次
+        received.lock().unwrap().clear();
+        state.remove_conn(conn_relay);
+        assert_eq!(received.lock().unwrap().as_slice(), [crate::events::names::PAIRED_DEVICES_CHANGED]);
+
+        // LAN 直连连接（无配对 secret）断开 → 不发
+        received.lock().unwrap().clear();
+        let conn_lan = crate::remote_state::next_conn_id();
+        let (tx_l, _rl) = mpsc::channel::<cc_box_remote_protocol::ServerMessage>(8);
+        state.add_conn(conn_lan, tx_l, false);
+        state.remove_conn(conn_lan);
+        assert!(received.lock().unwrap().is_empty());
+    }
+
     /// LRU 上限：固化超过 MAX_PAIRED_SECRETS 后保留最新 16 条（最旧淘汰）
     #[test]
     fn RelaySecret_Lru_Cap16_5() {

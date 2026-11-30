@@ -41,6 +41,9 @@ pub mod names {
     /// replace, reset}——reset=true 为整屏重置帧（TUI 绝对定位重绘，前端清空
     /// 重建），replace 为行级替换预留位，当前恒 false）
     pub const PLUGIN_CLI_OUTPUT: &str = "plugin-cli-output";
+    /// 已配对设备上线/断开（仅桌面；「设置-远程」设备列表据此即时刷新，
+    /// 不依赖低频轮询。payload 为空）
+    pub const PAIRED_DEVICES_CHANGED: &str = "paired-devices-changed";
 }
 
 /// 控制类事件统一出口：Tauri emit + 远程 rpc.event 广播

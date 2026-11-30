@@ -724,7 +724,11 @@ impl RemoteState {
         crate::gateway::conn_dropped(conn_id);
         let reclaimed = {
             let mut inner = self.inner.lock();
-            inner.conns.remove(&conn_id);
+            // 已配对设备断开：仅桌面通知「设置-远程」即时刷新（LAN 直连/票据连接不算）
+            let was_paired = inner.conns.remove(&conn_id).and_then(|e| e.secret).is_some();
+            if was_paired {
+                emit_desktop_only(crate::events::names::PAIRED_DEVICES_CHANGED, "", "");
+            }
             for subs in inner.subscribers.values_mut() {
                 subs.remove(&conn_id);
             }
@@ -890,6 +894,10 @@ impl RemoteState {
                         secret,
                         name.as_deref(),
                     );
+                }
+                // 已配对设备上线：仅桌面通知「设置-远程」即时刷新（不等低频轮询）
+                if paired_secret.is_some() {
+                    emit_desktop_only(crate::events::names::PAIRED_DEVICES_CHANGED, "", "");
                 }
                 self.try_send(
                     conn_id,

@@ -153,6 +153,10 @@ export const onSessionRenamed = (callback: (payload: { id: string; data: string 
 export const onSessionViewed = (callback: (payload: { id: string }) => void): Promise<Unlisten> =>
   listen<{ id: string }>('session-viewed', callback);
 
+/** 已配对设备上线/断开（仅桌面；「设置-远程」设备列表据此即时刷新，不依赖轮询） */
+export const onPairedDevicesChanged = (callback: () => void): Promise<Unlisten> =>
+  listen<unknown>('paired-devices-changed', () => callback());
+
 /**
  * 写命令统一状态广播（payload 为 { id: section, data: revision }）。
  * 任意端写操作（开关/Provider/配置）落盘后全端收到，按 section 权威刷新；

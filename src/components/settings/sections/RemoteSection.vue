@@ -118,7 +118,7 @@
 import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { PairedDevice } from '@/types'
-import { listPairedDevices, removePairedDevice, renamePairedDevice } from '@/api/tauri'
+import { listPairedDevices, removePairedDevice, renamePairedDevice, onPairedDevicesChanged } from '@/api/tauri'
 import { uiConfirm } from '@/composables/useConfirm'
 import { useRemotePanel } from '@/composables/useRemotePanel'
 import { useRemoteControl } from '@/composables/useRemoteControl'
@@ -133,6 +133,7 @@ const error = ref('')
 /** 正在移除的设备 secret（同一时间只处理一台） */
 const removing = ref<string | null>(null)
 let pollTimer: number | null = null
+let unlistenDevices: (() => void) | null = null
 
 /** 就地重命名：editing = 正在编辑的设备 secret */
 const editing = ref<string | null>(null)
@@ -257,10 +258,14 @@ async function handleRemove(device: PairedDevice) {
 
 onMounted(() => {
   void load()
-  // 在线状态取自 Broker 状态镜像（随连接变化广播）：面板打开期间周期校准
+  // 设备上线/断开由后端推 paired-devices-changed，即时刷新
+  void onPairedDevicesChanged(() => { void load() }).then((un) => {
+    unlistenDevices = un
+  })
+  // 低频兜底：状态镜像等慢变量校准（在线状态以即时事件为准）
   pollTimer = window.setInterval(() => {
     void load()
-  }, 5000)
+  }, 30_000)
 })
 
 onUnmounted(() => {
@@ -268,6 +273,8 @@ onUnmounted(() => {
     clearInterval(pollTimer)
     pollTimer = null
   }
+  unlistenDevices?.()
+  unlistenDevices = null
 })
 </script>
 
