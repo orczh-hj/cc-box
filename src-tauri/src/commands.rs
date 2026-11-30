@@ -708,10 +708,17 @@ pub async fn rename_paired_device(secret: String, name: String) -> Result<Vec<Pa
     build_paired_devices(&online)
 }
 
-/// 列出已配对设备（桌面「设置-远程」）。在线状态取 Broker 状态镜像
+/// 列出已配对设备（桌面「设置-远程」）。在线状态向 Broker 取实时快照：
+/// 状态镜像约 30 秒才同步一次，设备刚连上/断开时会滞后
 #[tauri::command]
 pub async fn list_paired_devices() -> Result<Vec<PairedDeviceInfo>, String> {
-    let online = broker_status_now().map(|s| s.online_secrets).unwrap_or_default();
+    let online = crate::broker_client::control(crate::gateway_proto::BrokerOp::GetStatus)
+        .await
+        .ok()
+        .flatten()
+        .or_else(broker_status_now)
+        .map(|s| s.online_secrets)
+        .unwrap_or_default();
     build_paired_devices(&online)
 }
 

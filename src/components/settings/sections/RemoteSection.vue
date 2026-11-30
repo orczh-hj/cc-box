@@ -481,27 +481,20 @@ onUnmounted(() => {
   flex-wrap: wrap;
 }
 
-/* 设备名：按钮形态（点击重命名）；自动标签弱化显示 */
+/* 设备名：按钮形态（点击重命名），外观与普通文字一致 */
 .device-name {
   padding: 0;
   border: none;
   background: transparent;
-  font-size: 14px;
-  font-weight: 500;
+  font: inherit;
   color: var(--text-primary);
   cursor: text;
-  font-family: var(--font-sans);
   text-align: left;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   border-bottom: 1px dashed transparent;
-}
-
-.device-name.auto {
-  font-weight: 400;
-  color: var(--text-secondary);
 }
 
 .device-name:hover:not(:disabled) {
