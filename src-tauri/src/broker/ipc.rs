@@ -18,7 +18,7 @@ use crate::gateway_proto::{
     BrokerAdminRequest, BrokerAdminResponse, GwDown, GwUp, GW_PROTO_VER,
 };
 
-const MAX_FRAME: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_FRAME: usize = 16 * 1024 * 1024;
 const MEMBER_QUEUE_CAPACITY: usize = 4096;
 
 pub trait AsyncStream: AsyncRead + AsyncWrite + Unpin + Send {}
@@ -482,37 +482,5 @@ fn win_security_attributes() -> Option<(
             bInheritHandle: 0,
         };
         Some((sa, sd))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use tokio::io::duplex;
-
-    #[tokio::test]
-    async fn Ipc_FrameRoundTrip_1() {
-        let (mut a, mut b) = duplex(4096);
-        let payload = br#"{"type":"ping"}"#;
-        write_frame(&mut a, payload).await.unwrap();
-        let got = read_frame(&mut b).await.unwrap().unwrap();
-        assert_eq!(got, payload);
-    }
-
-    #[tokio::test]
-    async fn Ipc_OversizedFrameRejected_2() {
-        let (mut a, mut b) = duplex(64);
-        let len = (MAX_FRAME as u32 + 1).to_be_bytes();
-        a.write_all(&len).await.unwrap();
-        let err = read_frame(&mut b).await.unwrap_err();
-        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
-    }
-
-    #[tokio::test]
-    async fn Ipc_EmptyFrameRejected_3() {
-        let (mut a, mut b) = duplex(64);
-        a.write_all(&0u32.to_be_bytes()).await.unwrap();
-        let err = read_frame(&mut b).await.unwrap_err();
-        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     }
 }

@@ -1,7 +1,7 @@
-//! logger 纯函数测试：级别解析/优先级、错误链展开（多层/防环）、跨零点滚动判断、日志行格式。
+//! logger 纯函数测试：级别解析/优先级、错误链展开（多层/防环）、日志行格式。
 //! 不触碰 set_logger/set_max_level 全局状态。
 
-use crate::logger::{error_chain, format_line, parse_level, resolve_level, should_rollover};
+use crate::logger::{error_chain, format_line, parse_level, resolve_level};
 
 #[derive(Debug)]
 struct ChainError {
@@ -25,27 +25,26 @@ fn chained(msg: &'static str, source: Option<Box<dyn std::error::Error>>) -> Cha
     ChainError { msg, source }
 }
 
-/// CC_BOX_LOG 合法取值解析（大小写不敏感、容忍空白）
+/// CC_BOX_LOG 取值解析：五个合法级别（大小写不敏感、容忍空白）得到对应 LevelFilter，
+/// 其它输入（未知词 / 空 / 数字）得到 None。真值：CC_BOX_LOG 约定取值
 #[test]
 fn Logger_ParseLevel_Valid_001() {
-    assert_eq!(parse_level("error"), Some(log::LevelFilter::Error));
-    assert_eq!(parse_level("warn"), Some(log::LevelFilter::Warn));
-    assert_eq!(parse_level("info"), Some(log::LevelFilter::Info));
-    assert_eq!(parse_level("debug"), Some(log::LevelFilter::Debug));
-    assert_eq!(parse_level("trace"), Some(log::LevelFilter::Trace));
-}
-
-#[test]
-fn Logger_ParseLevel_CaseInsensitive_001() {
-    assert_eq!(parse_level("DEBUG"), Some(log::LevelFilter::Debug));
-    assert_eq!(parse_level("  Info "), Some(log::LevelFilter::Info));
-}
-
-#[test]
-fn Logger_ParseLevel_Invalid_001() {
-    assert_eq!(parse_level("verbose"), None);
-    assert_eq!(parse_level(""), None);
-    assert_eq!(parse_level("1"), None);
+    use log::LevelFilter::{Debug, Error, Info, Trace, Warn};
+    let cases = [
+        ("error", Some(Error)),
+        ("warn", Some(Warn)),
+        ("info", Some(Info)),
+        ("debug", Some(Debug)),
+        ("trace", Some(Trace)),
+        ("DEBUG", Some(Debug)),
+        ("  Info ", Some(Info)),
+        ("verbose", None),
+        ("", None),
+        ("1", None),
+    ];
+    for (input, want) in cases {
+        assert_eq!(parse_level(input), want, "input {:?}", input);
+    }
 }
 
 /// 级别优先级：env 合法值覆盖编译模式；env 非法/缺失回退编译默认
@@ -76,13 +75,9 @@ fn Logger_ErrorChain_MultiLayer_001() {
     let mid = chained("mid", Some(Box::new(inner)));
     let outer = chained("outer", Some(Box::new(mid)));
     assert_eq!(error_chain(&outer), "outer -> mid -> inner");
-}
-
-/// 单层错误无 source 时不追加箭头
-#[test]
-fn Logger_ErrorChain_SingleLayer_001() {
-    let e = chained("only", None);
-    assert_eq!(error_chain(&e), "only");
+    // 单层错误无 source 时不追加箭头
+    let single = chained("only", None);
+    assert_eq!(error_chain(&single), "only");
 }
 
 /// 深度上限：12 层深链被截到恰好 8 段（防环上限的行为锚定——真正的环需
@@ -97,21 +92,13 @@ fn Logger_ErrorChain_DepthCapped_001() {
     assert_eq!(out.split(" -> ").count(), 8, "depth not capped at 8: {}", out);
 }
 
-/// 跨零点滚动判断：日期前缀不同即滚动
-#[test]
-fn Logger_ShouldRollover_001() {
-    assert!(should_rollover("2026-11-19", "2026-11-20"));
-    assert!(!should_rollover("2026-11-20", "2026-11-20"));
-    assert!(should_rollover("", "2026-11-20"));
-}
-
 /// enabled() 落盘闸门跟随运行时级别（曾硬编码 <= Info，导致 CC_BOX_LOG=debug
 /// 放开的 Debug 日志被 enabled 丢弃、运行时开关失效）：抬高到 Debug 后
 /// Debug/Trace 记录必须放行，Info 及以上恒放行
 #[test]
 fn Logger_EnabledGate_FollowsRuntimeLevel_001() {
     use log::Log;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::Ordering;
     let record_at = |level: log::Level| {
         log::Record::builder()
             .level(level)

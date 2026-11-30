@@ -71,65 +71,28 @@ describe('lanIp（dev:relay 局域网地址探测）', () => {
 })
 
 describe('resolveRelayTarget（dev:relay 共享 relay）', () => {
-  // 显式 CC_BOX_RELAY_URL：连接共享 relay，不启动本地 relay
-  it('DevRelay_RelayTarget_SharedOverride_001', () => {
-    expect(resolveRelayTarget({ override: '192.168.5.121:8800', ip: '', port: 8800 }))
-      .toEqual({
-        shared: true,
-        relayUrl: '192.168.5.121:8800',
-        phoneUrl: 'http://192.168.5.121:8800',
-      })
-  })
-
-  // 覆盖值带 scheme：手机 URL 原样使用（https 不被改写）
-  it('DevRelay_RelayTarget_SharedWithScheme_002', () => {
-    expect(resolveRelayTarget({ override: 'https://relay.example.com', ip: '', port: 8800 }))
-      .toEqual({
-        shared: true,
-        relayUrl: 'https://relay.example.com',
-        phoneUrl: 'https://relay.example.com',
-      })
-  })
-
-  // 无覆盖：使用探测到的局域网 IP 启动本地 relay
-  it('DevRelay_RelayTarget_Local_003', () => {
-    expect(resolveRelayTarget({ override: '', ip: '192.168.5.119', port: 8800 }))
-      .toEqual({
-        shared: false,
-        relayUrl: '192.168.5.119:8800',
-        phoneUrl: 'http://192.168.5.119:8800',
-      })
+  // 显式 CC_BOX_RELAY_URL 连接共享 relay；无覆盖（含空白）回落本地 relay；
+  // 带 scheme 的覆盖桌面端原样使用，手机 URL：http(s) 原样、ws→http、wss→https
+  it.each([
+    ['192.168.5.121:8800', { override: '192.168.5.121:8800', ip: '', port: 8800 },
+      { shared: true, relayUrl: '192.168.5.121:8800', phoneUrl: 'http://192.168.5.121:8800' }],
+    ['https://relay.example.com', { override: 'https://relay.example.com', ip: '', port: 8800 },
+      { shared: true, relayUrl: 'https://relay.example.com', phoneUrl: 'https://relay.example.com' }],
+    ['ws://192.168.5.121:8800', { override: 'ws://192.168.5.121:8800', ip: '', port: 8800 },
+      { shared: true, relayUrl: 'ws://192.168.5.121:8800', phoneUrl: 'http://192.168.5.121:8800' }],
+    ['wss://relay.example.com', { override: 'wss://relay.example.com', ip: '', port: 8800 },
+      { shared: true, relayUrl: 'wss://relay.example.com', phoneUrl: 'https://relay.example.com' }],
+    ['空串 + ip', { override: '', ip: '192.168.5.119', port: 8800 },
+      { shared: false, relayUrl: '192.168.5.119:8800', phoneUrl: 'http://192.168.5.119:8800' }],
+    ['空白串 + ip', { override: '   ', ip: '192.168.5.119', port: 8800 },
+      { shared: false, relayUrl: '192.168.5.119:8800', phoneUrl: 'http://192.168.5.119:8800' }],
+  ])('DevRelay_RelayTarget_Resolve_%s', (_label, input, expected) => {
+    expect(resolveRelayTarget(input)).toEqual(expected)
   })
 
   // 无覆盖且无 IP：交给调用方报错中止
   it('DevRelay_RelayTarget_NoIp_004', () => {
     expect(resolveRelayTarget({ override: undefined, ip: undefined, port: 8800 }))
       .toEqual({ shared: false, relayUrl: '', phoneUrl: '' })
-  })
-
-  // 空白覆盖视为未设置，回落到本地 relay
-  it('DevRelay_RelayTarget_WhitespaceFallsBack_005', () => {
-    expect(resolveRelayTarget({ override: '   ', ip: '192.168.5.119', port: 8800 }))
-      .toEqual({
-        shared: false,
-        relayUrl: '192.168.5.119:8800',
-        phoneUrl: 'http://192.168.5.119:8800',
-      })
-  })
-
-  // ws/wss 覆盖：桌面端保留原样，手机页面映射为 http/https
-  it('DevRelay_RelayTarget_WsScheme_006', () => {
-    expect(resolveRelayTarget({ override: 'ws://192.168.5.121:8800', ip: '', port: 8800 }))
-      .toEqual({
-        shared: true,
-        relayUrl: 'ws://192.168.5.121:8800',
-        phoneUrl: 'http://192.168.5.121:8800',
-      })
-    expect(resolveRelayTarget({ override: 'wss://relay.example.com', ip: '', port: 8800 }))
-      .toEqual({
-        shared: true,
-        relayUrl: 'wss://relay.example.com',
-        phoneUrl: 'https://relay.example.com',
-      })
   })
 })

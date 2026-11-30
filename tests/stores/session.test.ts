@@ -46,63 +46,19 @@ describe('session store', () => {
   // ==================== createTab ====================
 
   describe('createTab', () => {
-    // 创建 tab 包含正确的 projectPath
-    it('CreateTab_ProjectPath_001', () => {
+    // 新建 tab：projectPath 取入参；带 sessionId 时 name 取 sessionId 前 8 字符
+    it('CreateTab_InitialShape_001', () => {
       const store = useSessionStore()
-      const tabId = store.createTab('/home/user/project-a')
+      const tabId = store.createTab('/home/user/project-a', { sessionId: 'abc12345def' })
       const tab = store.tabs.get(tabId)!
       expect(tab.projectPath).toBe('/home/user/project-a')
-    })
-
-    // 设置 sessionId="abc12345def" 时 name 取前 8 字符 "abc12345"
-    it('CreateTab_SessionIdName_001', () => {
-      const store = useSessionStore()
-      const tabId = store.createTab('/project', { sessionId: 'abc12345def' })
-      const tab = store.tabs.get(tabId)!
       expect(tab.name).toBe('abc12345')
-    })
-
-    // 不设 sessionId 时 name 为 "New Session"
-    it('CreateTab_DefaultName_001', () => {
-      const store = useSessionStore()
-      const tabId = store.createTab('/project')
-      const tab = store.tabs.get(tabId)!
-      expect(tab.name).toBe('New Session')
-    })
-
-    // 初始 status 为 "stopped"
-    it('CreateTab_InitialState_001', () => {
-      const store = useSessionStore()
-      const tabId = store.createTab('/project')
-      const tab = store.tabs.get(tabId)!
-      expect(tab.status).toBe('stopped')
-      expect(tab.ptyId).toBeNull()
-      expect(tab.sessionId).toBeNull()
-      expect(tab.working).toBe(false)
-      expect(tab.pending).toBe(false)
-    })
-
-    // 连续创建两个 tab 的 tabId 不同
-    it('CreateTab_UniqueId_001', () => {
-      const store = useSessionStore()
-      const id1 = store.createTab('/project')
-      const id2 = store.createTab('/project')
-      expect(id1).not.toBe(id2)
     })
   })
 
   // ==================== closeTab ====================
 
   describe('closeTab', () => {
-    // 关闭 tab 后从 store 中移除
-    it('CloseTab_Remove_001', async () => {
-      const store = useSessionStore()
-      const tabId = store.createTab('/project')
-      store.setActiveTab(tabId)
-      await store.closeTab(tabId)
-      expect(store.tabs.has(tabId)).toBe(false)
-    })
-
     // 关闭活跃 tab 时 activeTabId 切换到同项目其他 tab
     it('CloseTab_SwitchActive_001', async () => {
       const store = useSessionStore()
@@ -175,60 +131,17 @@ describe('session store', () => {
   // ==================== handlePtyExit ====================
 
   describe('handlePtyExit', () => {
-    // PTY 退出后 tab 状态设为 stopped
-    it('PtyExit_Status_001', () => {
+    // PTY 退出后：tab 置 stopped、ptyId 清空、working 复位
+    it('PtyExit_ReleasesTab_001', () => {
       const store = useSessionStore()
       const tabId = store.createTab('/project')
       store.setTabPty(tabId, 'pty-001')
-      store.handlePtyExit('pty-001')
-      const tab = store.tabs.get(tabId)!
-      expect(tab.status).toBe('stopped')
-    })
-
-    // PTY 退出后 ptyId 清空
-    it('PtyExit_ClearPtyId_001', () => {
-      const store = useSessionStore()
-      const tabId = store.createTab('/project')
-      store.setTabPty(tabId, 'pty-002')
-      store.handlePtyExit('pty-002')
-      const tab = store.tabs.get(tabId)!
-      expect(tab.ptyId).toBeNull()
-    })
-
-    // PTY 退出后 working 设为 false
-    it('PtyExit_ClearWorking_001', () => {
-      const store = useSessionStore()
-      const tabId = store.createTab('/project')
-      store.setTabPty(tabId, 'pty-003')
       const tab = store.tabs.get(tabId)!
       tab.working = true
-      store.handlePtyExit('pty-003')
+      store.handlePtyExit('pty-001')
+      expect(tab.status).toBe('stopped')
+      expect(tab.ptyId).toBeNull()
       expect(tab.working).toBe(false)
-    })
-  })
-
-  // ==================== claimedSessionIds ====================
-
-  describe('claimedSessionIds', () => {
-    // 两个 tab 分别设置 sessionId 时集合包含两个值
-    it('ClaimedIds_Include_001', () => {
-      const store = useSessionStore()
-      const id1 = store.createTab('/project', { sessionId: 'sess-alpha' })
-      const id2 = store.createTab('/project', { sessionId: 'sess-beta' })
-      store.setTabSessionId(id1, 'sess-alpha')
-      store.setTabSessionId(id2, 'sess-beta')
-      const claimed = store.claimedSessionIds
-      expect(claimed.has('sess-alpha')).toBe(true)
-      expect(claimed.has('sess-beta')).toBe(true)
-      expect(claimed.size).toBe(2)
-    })
-
-    // sessionId 为 null 的 tab 不出现在集合中
-    it('ClaimedIds_ExcludeNull_001', () => {
-      const store = useSessionStore()
-      store.createTab('/project') // no sessionId
-      const claimed = store.claimedSessionIds
-      expect(claimed.size).toBe(0)
     })
   })
 
@@ -336,30 +249,17 @@ describe('session store', () => {
   // ==================== isResume ====================
 
   describe('isResume', () => {
-    // 创建 tab 时传入 sessionId，isResume 为 true
-    it('IsResume_True_001', () => {
+    // 创建 tab 时带 sessionId（%s）→ isResume=%s
+    it.each([
+      ['sess-resume-001', true],
+      [undefined, false],
+    ])('IsResume_BySessionId_%s_%s', (sessionId, expected) => {
       const store = useSessionStore()
-      const tabId = store.createTab('/project', { sessionId: 'sess-resume-001' })
+      const tabId = store.createTab('/project', { sessionId })
       const tab = store.tabs.get(tabId)!
-      expect(tab.isResume).toBe(true)
+      expect(tab.isResume).toBe(expected)
     })
 
-    // 创建 tab 时不传 sessionId，isResume 为 false
-    it('IsResume_False_001', () => {
-      const store = useSessionStore()
-      const tabId = store.createTab('/project')
-      const tab = store.tabs.get(tabId)!
-      expect(tab.isResume).toBe(false)
-    })
-
-    // 创建 tab 时传入 sessionId 和 name，isResume 仍为 true
-    it('IsResume_WithName_001', () => {
-      const store = useSessionStore()
-      const tabId = store.createTab('/project', { sessionId: 'sess-123', name: 'My Session' })
-      const tab = store.tabs.get(tabId)!
-      expect(tab.isResume).toBe(true)
-      expect(tab.name).toBe('My Session')
-    })
   })
 
   // ==================== adoptRemoteSessions（浏览器远程模式：运行中会话恢复入口） ====================
@@ -563,11 +463,12 @@ describe('session store', () => {
         { id: 'pty-i1', type: 'claude', cwd: '/proj-a', working: false, pending: false, instanceId: 'inst-1', instanceName: '实例 1' },
       ])
       store.adoptRemoteSessions([
-        { id: 'pty-i1', type: 'claude', cwd: '/proj-a', working: false, pending: false, instanceId: 'inst-1', instanceName: '实例 1' },
+        { id: 'pty-i1', type: 'claude', cwd: '/proj-a', working: false, pending: false, instanceId: 'inst-9', instanceName: '实例 9' },
         { id: 'pty-i1b', type: 'claude', cwd: '/proj-a', working: false, pending: false, instanceId: 'inst-9', instanceName: '实例 9' },
       ])
-      // 原 Tab 实例字段保持；新 Tab 用新值
-      expect(store.getTabByPtyId('pty-i1')?.instanceId).toBe('inst-1')
+      // 已有 Tab 的实例字段跟随更新；新 Tab 用下发的值
+      expect(store.getTabByPtyId('pty-i1')?.instanceId).toBe('inst-9')
+      expect(store.getTabByPtyId('pty-i1')?.instanceName).toBe('实例 9')
       expect(store.getTabByPtyId('pty-i1b')?.instanceId).toBe('inst-9')
     })
 

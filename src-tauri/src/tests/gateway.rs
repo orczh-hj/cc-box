@@ -148,46 +148,20 @@ async fn Gateway_聚合列表_实例字段_2() {
     let ma = list.iter().find(|s| s.id == "m-a").expect("member listed");
     assert_eq!(ma.instance_id.as_deref(), Some(inst.as_str()));
     assert_eq!(ma.instance_name.as_deref(), Some("merged"));
-    assert!(list.iter().all(|s| s.id != "local-a"));
+    // 真值：成员注册时带 2 个会话，Broker 自身不是实例 → 恰好 2 条，
+    // 每条都归属该已注册成员（instance_id / instance_name），id 集合与注册一致
+    assert_eq!(list.len(), 2, "actual: {:?}", list);
+    let mut ids: Vec<&str> = list.iter().map(|s| s.id.as_str()).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, ["m-a", "m-b"]);
+    for s in &list {
+        assert_eq!(s.instance_id.as_deref(), Some(inst.as_str()), "session {}", s.id);
+        assert_eq!(s.instance_name.as_deref(), Some("merged"), "session {}", s.id);
+    }
     cleanup(&[inst], &[]);
 }
 
-/// 写命令转发直通（per-session 化：无控制权拦截，任何连接可发）
-#[tokio::test]
-async fn Gateway_Dispatch_写命令转发直通_3() {
-    let _lock = super::REMOTE_SERVER_TEST_LOCK.lock();
-    gateway::test_reset();
-    let (mut down_rx, inst) = register_mock_member("gate", &["gm-1"]).await;
-
-    let (tx, mut rx) = mpsc::channel(64);
-    REMOTE_STATE.add_conn(11, tx, false);
-    // 连续两个连接的写类消息都直通转发（全局控制权门已退役）
-    gateway::dispatch(
-        11,
-        &ClientMessage::SessionAttach {
-            id: "gm-1".into(),
-            cols: 80,
-            rows: 24,
-        },
-    )
-    .await;
-    let (conn_id, _, msg) = next_client_msg(&mut down_rx).await;
-    assert_eq!(conn_id, 11);
-    assert!(matches!(msg, ClientMessage::SessionAttach { .. }));
-    // 无拒绝帧到达手机（SessionAttachDenied 已随控制权门退役）
-    assert!(
-        !tokio::time::timeout(std::time::Duration::from_millis(150), rx.recv())
-            .await
-            .map(|m| matches!(m, Some(ServerMessage::SessionAttachDenied { .. })))
-            .unwrap_or(false),
-        "不应再有控制权拒绝帧"
-    );
-
-    REMOTE_STATE.remove_conn(11);
-    cleanup(&[inst], &[]);
-}
-
-/// rpc 上传粘连跨 chunk 保持；非上传命令清除
+/// rpc 上传粘连跨 chunk 保持；非上传命令或 finish 清除
 #[tokio::test]
 async fn Gateway_Dispatch_rpc粘连跟随成员_4() {
     let _lock = super::REMOTE_SERVER_TEST_LOCK.lock();
@@ -245,6 +219,41 @@ async fn Gateway_Dispatch_rpc粘连跟随成员_4() {
     )
     .await;
     assert_no_client_msg(&mut down_rx).await;
+
+    // finish 同样清粘连：重新 begin → finish 后，无 ptyId 的 chunk 不再转发
+    gateway::dispatch(
+        12,
+        &ClientMessage::RpcCall {
+            id: 5,
+            cmd: "file_upload_begin".into(),
+            args: serde_json::json!({ "ptyId": "rp-1", "fileName": "a.bin", "size": 3 }),
+        },
+    )
+    .await;
+    let (conn_id, _, _) = next_client_msg(&mut down_rx).await;
+    assert_eq!(conn_id, 12);
+    gateway::dispatch(
+        12,
+        &ClientMessage::RpcCall {
+            id: 6,
+            cmd: "file_upload_finish".into(),
+            args: serde_json::json!({ "uploadId": "u3" }),
+        },
+    )
+    .await;
+    let (conn_id, _, msg) = next_client_msg(&mut down_rx).await;
+    assert_eq!(conn_id, 12);
+    assert!(matches!(msg, ClientMessage::RpcCall { ref cmd, .. } if cmd == "file_upload_finish"));
+    gateway::dispatch(
+        12,
+        &ClientMessage::RpcCall {
+            id: 7,
+            cmd: "file_upload_chunk".into(),
+            args: serde_json::json!({ "uploadId": "u3", "offset": 0 }),
+        },
+    )
+    .await;
+    assert_no_client_msg(&mut down_rx).await;
     REMOTE_STATE.remove_conn(12);
     cleanup(&[inst], &[]);
 }
@@ -254,11 +263,15 @@ async fn Gateway_Dispatch_rpc粘连跟随成员_4() {
 async fn Gateway_Dispatch_Create按实例路由_5() {
     let _lock = super::REMOTE_SERVER_TEST_LOCK.lock();
     gateway::test_reset();
-    let (mut down_rx, inst) = register_mock_member("create", &[]).await;
+    // 两个成员：A 先注册、B 后注册（默认成员 = 最近注册 → B）
+    let (mut rx_a, inst_a) = register_mock_member("create-a", &[]).await;
+    let (mut rx_b, inst_b) = register_mock_member("create-b", &[]).await;
+    assert_ne!(inst_a, inst_b);
 
-    let (tx, _rx) = mpsc::channel(16);
+    let (tx, mut rx) = mpsc::channel(16);
     REMOTE_STATE.add_conn(13, tx, false);
 
+    // 带 A 的 id → 只进 A 的队列
     gateway::dispatch(
         13,
         &ClientMessage::SessionCreate {
@@ -267,12 +280,20 @@ async fn Gateway_Dispatch_Create按实例路由_5() {
             skip_permissions: None,
             custom_args: None,
             session_name: None,
-            instance_id: Some(inst.clone()),
+            instance_id: Some(inst_a.clone()),
         },
     )
     .await;
-    let (conn_id, _, _) = next_client_msg(&mut down_rx).await;
+    let (conn_id, _, msg) = next_client_msg(&mut rx_a).await;
     assert_eq!(conn_id, 13);
+    assert!(
+        matches!(&msg, ClientMessage::SessionCreate { instance_id: Some(i), .. } if *i == inst_a),
+        "actual {:?}",
+        msg
+    );
+    assert_no_client_msg(&mut rx_b).await;
+
+    // 不带 id（旧手机）→ 落到默认成员 B，不进 A
     gateway::dispatch(
         13,
         &ClientMessage::SessionCreate {
@@ -285,11 +306,33 @@ async fn Gateway_Dispatch_Create按实例路由_5() {
         },
     )
     .await;
-    let (conn_id, _, _) = next_client_msg(&mut down_rx).await;
+    let (conn_id, _, msg) = next_client_msg(&mut rx_b).await;
     assert_eq!(conn_id, 13, "旧手机创建应落到默认成员");
+    assert!(matches!(msg, ClientMessage::SessionCreate { instance_id: None, .. }));
+    assert_no_client_msg(&mut rx_a).await;
+
+    // 带未知 id：不落到任何成员（含默认成员），显式回 SessionCreateFailed
+    gateway::dispatch(
+        13,
+        &ClientMessage::SessionCreate {
+            path: "/proj".into(),
+            session_id: None,
+            skip_permissions: None,
+            custom_args: None,
+            session_name: None,
+            instance_id: Some("inst-not-registered".into()),
+        },
+    )
+    .await;
+    assert_no_client_msg(&mut rx_a).await;
+    assert_no_client_msg(&mut rx_b).await;
+    let failed = recv_until(&mut rx, |m| matches!(m, ServerMessage::SessionCreateFailed { .. })).await;
+    if let ServerMessage::SessionCreateFailed { error } = failed {
+        assert!(!error.is_empty(), "失败原因不能为空");
+    }
 
     REMOTE_STATE.remove_conn(13);
-    cleanup(&[inst], &[]);
+    cleanup(&[inst_a, inst_b], &[]);
 }
 
 /// 手机断连（ConnDrop）：成员侧 remove_conn 自动归还该连接接管的终端
@@ -393,66 +436,6 @@ async fn Gateway_Create_目标实例不可用回失败_9() {
     let _ = recv_until(&mut rx, |m| matches!(m, ServerMessage::SessionCreateFailed { .. })).await;
     REMOTE_STATE.remove_conn(22);
     cleanup(&[], &[]);
-}
-
-/// 多分块上传粘连保持到 finish
-#[tokio::test]
-async fn Gateway_上传粘连_跨分块保持_10() {
-    let _lock = super::REMOTE_SERVER_TEST_LOCK.lock();
-    gateway::test_reset();
-    let (mut down_rx, inst) = register_mock_member("up", &["up-1"]).await;
-
-    let (tx, _rx) = mpsc::channel(16);
-    REMOTE_STATE.add_conn(23, tx, false);
-
-    gateway::dispatch(
-        23,
-        &ClientMessage::RpcCall {
-            id: 1,
-            cmd: "file_upload_begin".into(),
-            args: serde_json::json!({ "ptyId": "up-1", "fileName": "a.bin", "size": 3 }),
-        },
-    )
-    .await;
-    let _ = next_client_msg(&mut down_rx).await;
-
-    for (n, id) in [2u64, 3].iter().enumerate() {
-        gateway::dispatch(
-            23,
-            &ClientMessage::RpcCall {
-                id: *id,
-                cmd: "file_upload_chunk".into(),
-                args: serde_json::json!({ "uploadId": "u1", "offset": n * 1024 }),
-            },
-        )
-        .await;
-        let (conn_id, _, msg) = next_client_msg(&mut down_rx).await;
-        assert_eq!(conn_id, 23);
-        assert!(matches!(msg, ClientMessage::RpcCall { ref cmd, .. } if cmd == "file_upload_chunk"));
-    }
-
-    gateway::dispatch(
-        23,
-        &ClientMessage::RpcCall {
-            id: 4,
-            cmd: "file_upload_finish".into(),
-            args: serde_json::json!({ "uploadId": "u1" }),
-        },
-    )
-    .await;
-    let _ = next_client_msg(&mut down_rx).await;
-    gateway::dispatch(
-        23,
-        &ClientMessage::RpcCall {
-            id: 5,
-            cmd: "file_upload_chunk".into(),
-            args: serde_json::json!({ "uploadId": "u2", "offset": 0 }),
-        },
-    )
-    .await;
-    assert_no_client_msg(&mut down_rx).await;
-    REMOTE_STATE.remove_conn(23);
-    cleanup(&[inst], &[]);
 }
 
 /// 未知 pty_id：拒绝 + 定向会话快照，不转发成员

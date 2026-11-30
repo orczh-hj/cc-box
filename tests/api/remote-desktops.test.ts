@@ -75,12 +75,13 @@ describe('StoredDesktops 设备列表存储', () => {
   it('StoredDesktops_hello回填名称与失效标记_005', () => {
     const d = addDesktop({ kind: 'lan', token: LAN_TOKEN, origin: 'http://192.168.1.5:8747' })
     touchDesktop(d.id, { name: 'DESKTOP-ABC' })
+    // hello 认证失败 → 列表里标失效（角标依据）
     touchDesktop(d.id, { invalid: true })
-    expect(getDesktop(d.id)?.name).toBe('DESKTOP-ABC')
     expect(getDesktop(d.id)?.invalid).toBe(true)
-    // 重连成功清除失效标记
-    touchDesktop(d.id, { invalid: false })
+    // 重连成功（hello.ok 回填名称）→ 失效角标消失，设备名保留
+    touchDesktop(d.id, { name: 'DESKTOP-ABC', invalid: false })
     expect(getDesktop(d.id)?.invalid).toBe(false)
+    expect(getDesktop(d.id)?.name).toBe('DESKTOP-ABC')
   })
 
   it('StoredDesktops_LRU上限淘汰最旧_006', () => {
@@ -111,23 +112,21 @@ describe('StoredDesktops 设备列表存储', () => {
 
   // ==================== 旧单值迁移 ====================
 
-  it('StoredDesktops_旧token迁移_009', () => {
-    localStorage.setItem(LEGACY_TOKEN_KEY, RELAY_TOKEN)
-    const d = migrateLegacyToken('https://orczh.top:8800')
-    expect(d?.kind).toBe('relay')
-    expect(d?.token).toBe(RELAY_TOKEN)
+  // 旧单值 key 迁移：按 token 形态判定 relay / lan，origin 取传入值
+  it.each([
+    ['v2 中继 token → relay', RELAY_TOKEN, 'https://orczh.top:8800', 'relay'],
+    ['LAN 静态 token → lan', LAN_TOKEN, 'http://192.168.1.5:8747', 'lan'],
+  ])('StoredDesktops_旧token迁移_009（%s）', (_label, token, origin, kind) => {
+    localStorage.setItem(LEGACY_TOKEN_KEY, token)
+    const d = migrateLegacyToken(origin)
+    expect(d?.kind).toBe(kind)
+    expect(d?.token).toBe(token)
+    expect(d?.origin).toBe(origin)
     // 旧 key 保留不删（回滚兼容：旧版前端仍可读）
-    expect(localStorage.getItem(LEGACY_TOKEN_KEY)).toBe(RELAY_TOKEN)
+    expect(localStorage.getItem(LEGACY_TOKEN_KEY)).toBe(token)
     // 二次迁移不重复（列表非空）
-    expect(migrateLegacyToken('https://orczh.top:8800')).toBeNull()
+    expect(migrateLegacyToken(origin)).toBeNull()
     expect(listDesktops()).toHaveLength(1)
-  })
-
-  it('StoredDesktops_旧LANtoken迁移判lan_010', () => {
-    localStorage.setItem(LEGACY_TOKEN_KEY, LAN_TOKEN)
-    const d = migrateLegacyToken('http://192.168.1.5:8747')
-    expect(d?.kind).toBe('lan')
-    expect(d?.origin).toBe('http://192.168.1.5:8747')
   })
 
   // ==================== 设备码（同一台电脑识别） ====================

@@ -19,7 +19,6 @@ function stubMatchMedia(initialMatches: boolean) {
       mql.matches = matches
       listeners.forEach(cb => cb({ matches }))
     },
-    listenerCount: () => listeners.length,
   }
 }
 
@@ -31,35 +30,27 @@ describe('useMediaQuery', () => {
     vi.unstubAllGlobals()
   })
 
-  // 初始匹配 → ref 为 true，且随 change 事件更新
-  it('MediaQuery_Matches_001', () => {
-    const stub = stubMatchMedia(true)
+  // 初始值取 matchMedia 当前状态，之后随 change 事件翻转、再翻转
+  it.each([
+    ['初始匹配', true],
+    ['初始不匹配', false],
+  ])('MediaQuery_FollowsChange_001 %s', (_, initial) => {
+    const stub = stubMatchMedia(initial)
     const matches = useMediaQuery('(max-width: 768px)')
-    expect(matches.value).toBe(true)
+    expect(matches.value).toBe(initial)
 
-    stub.set(false)
-    expect(matches.value).toBe(false)
+    stub.set(!initial)
+    expect(matches.value).toBe(!initial)
 
-    stub.set(true)
-    expect(matches.value).toBe(true)
+    stub.set(initial)
+    expect(matches.value).toBe(initial)
   })
 
-  // 初始不匹配 → false；变化后 → true
-  it('MediaQuery_NoMatch_001', () => {
-    const stub = stubMatchMedia(false)
-    const matches = useMediaQuery('(max-width: 768px)')
-    expect(matches.value).toBe(false)
-
-    stub.set(true)
-    expect(matches.value).toBe(true)
-  })
-
-  // 多实例互不干扰，各自持有监听器
+  // 多实例互不干扰，断点变化时各自都更新
   it('MediaQuery_MultiInstance_001', () => {
     const stub = stubMatchMedia(false)
     const a = useMediaQuery('(max-width: 768px)')
     const b = useMediaQuery('(min-width: 769px)')
-    expect(stub.listenerCount()).toBe(2)
 
     stub.set(true)
     expect(a.value).toBe(true)
@@ -71,16 +62,6 @@ describe('useMediaQuery', () => {
     vi.stubGlobal('matchMedia', undefined)
     const matches = useMediaQuery('(max-width: 768px)')
     expect(matches.value).toBe(false)
-  })
-
-  // useIsMobile 断点表达式与 CSS 断点一致（≤768px 且触屏）
-  it('MediaQuery_IsMobile_001', () => {
-    const real = window.matchMedia
-    const spy = vi.fn(() => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }))
-    vi.stubGlobal('matchMedia', spy)
-    useIsMobile()
-    expect(spy).toHaveBeenCalledWith('(max-width: 768px) and (hover: none)')
-    vi.stubGlobal('matchMedia', real)
   })
 
   // 桌面窄窗（宽度 ≤768px 但有 hover 的鼠标输入）不算手机：

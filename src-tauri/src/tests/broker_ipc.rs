@@ -4,9 +4,9 @@
 use std::time::Duration;
 
 use cc_box_remote_protocol::RemoteSession;
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{duplex, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-use crate::broker::ipc;
+use crate::broker::ipc::{self, read_frame, write_frame, MAX_FRAME};
 use crate::gateway_proto::{
     instance_id, BrokerAdminRequest, BrokerAdminResponse, BrokerOp, GwDown, GwUp, GW_PROTO_VER,
 };
@@ -193,4 +193,48 @@ async fn BrokerIpc_RegisterAdminAndCleanup_1() {
 
     crate::gateway::test_reset();
     crate::remote_state::set_broker_mode(false);
+}
+
+/// 帧格式锚定线上约定：4 字节大端长度 + 内容（remote/docs/protocol.md「Broker IPC」）。
+/// 真值：`{"type":"ping"}` 15 字节 → 0x0000000F；`{"a":1}` 7 字节 → 0x00000007
+#[tokio::test]
+async fn Ipc_FrameRoundTrip_2() {
+    // 解码侧：手写原始字节喂 read_frame，两帧连续以锚定边界
+    let (mut a, mut b) = duplex(4096);
+    let wire: &[u8] = &[
+        0x00, 0x00, 0x00, 0x0F, b'{', b'"', b't', b'y', b'p', b'e', b'"', b':', b'"', b'p', b'i',
+        b'n', b'g', b'"', b'}', //
+        0x00, 0x00, 0x00, 0x07, b'{', b'"', b'a', b'"', b':', b'1', b'}',
+    ];
+    a.write_all(wire).await.unwrap();
+    let got = read_frame(&mut b).await.unwrap().unwrap();
+    assert_eq!(got, br#"{"type":"ping"}"#);
+    let got = read_frame(&mut b).await.unwrap().unwrap();
+    assert_eq!(got, br#"{"a":1}"#);
+
+    // 编码侧：write_frame 产出的字节逐字节等于上面手写的帧
+    let (mut c, mut d) = duplex(64);
+    write_frame(&mut c, br#"{"type":"ping"}"#).await.unwrap();
+    let mut raw = [0u8; 19];
+    d.read_exact(&mut raw).await.unwrap();
+    assert_eq!(&raw, &wire[..19]);
+}
+
+/// 超过 16 MiB 上限的帧长被拒绝
+#[tokio::test]
+async fn Ipc_OversizedFrameRejected_3() {
+    let (mut a, mut b) = duplex(64);
+    let len = (MAX_FRAME as u32 + 1).to_be_bytes();
+    a.write_all(&len).await.unwrap();
+    let err = read_frame(&mut b).await.unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+}
+
+/// 长度为 0 的帧被拒绝
+#[tokio::test]
+async fn Ipc_EmptyFrameRejected_4() {
+    let (mut a, mut b) = duplex(64);
+    a.write_all(&0u32.to_be_bytes()).await.unwrap();
+    let err = read_frame(&mut b).await.unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
 }

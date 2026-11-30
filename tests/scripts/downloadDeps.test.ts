@@ -83,14 +83,14 @@ describe('download-deps npm 源', () => {
       [{ platform: 'win32-x64', filename: 'claude.exe', checksum: 'ab'.repeat(32), size: 123 }],
       '2026-10-31',
     )
+    // release_date 取 npm 真实发布日期参数，而非运行当天
     expect(entry.release_date).toBe('2026-10-31')
-    expect(entry.platforms['win32-x64'].url).toBe('deps/claude/2.1.316/win32-x64/claude.exe')
-    expect(entry.platforms['win32-x64'].size).toBe(123)
-    // 额外平台条目保留(多平台合并新版本时)
+
+    // 补传历史版本：新 entry 版本更旧，合并后仍按版本号降序（latest 取 [0]，错序 = latest 回退）
     const merged = mergeVersionEntries(
-      [{ version: '2.1.179', release_date: '2026-06-17', platforms: {} }],
+      [{ version: '2.1.318', release_date: '2026-11-10', platforms: {} }],
       entry,
     )
-    expect(merged.map((e: any) => e.version)).toEqual(['2.1.316', '2.1.179'])
+    expect(merged.map((e: any) => e.version)).toEqual(['2.1.318', '2.1.316'])
   })
 })

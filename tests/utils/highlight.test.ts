@@ -33,14 +33,12 @@ describe('splitHighlight', () => {
     expect(parts.filter(p => p.hit).map(p => p.text)).toEqual(['a(b)'])
   })
 
-  // 空关键词：整段返回、无命中
-  it('SplitHighlight_EmptyQuery_001', () => {
-    expect(splitHighlight('abc', '')).toEqual([{ text: 'abc', hit: false }])
-  })
-
-  // 无命中：整段一个未命中片段
-  it('SplitHighlight_NoMatch_001', () => {
-    expect(splitHighlight('abc', 'zzz')).toEqual([{ text: 'abc', hit: false }])
+  // 空关键词或无命中：整段一个未命中片段
+  it.each([
+    ['空关键词', ''],
+    ['无命中', 'zzz'],
+  ])('SplitHighlight_NoHighlight_001 %s', (_, query) => {
+    expect(splitHighlight('abc', query)).toEqual([{ text: 'abc', hit: false }])
   })
 })
 

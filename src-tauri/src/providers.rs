@@ -641,16 +641,6 @@ pub(crate) fn migrate_config(config: &mut ProvidersConfig) -> bool {
     true
 }
 
-/// 旧版激活合并的纯计算逻辑（仅测试保留，回归用户现状保护语义）。
-/// 现行激活走 `apply_effective_to_settings`。
-#[cfg(test)]
-pub(crate) fn merge_provider_into_settings(
-    current: &serde_json::Value,
-    provider_cfg: &serde_json::Value,
-) -> serde_json::Value {
-    deep_merge_json(current, provider_cfg)
-}
-
 /// 激活 Provider
 /// effective = 通用默认层 + Provider 覆盖层（Provider 优先，状态字段已剥离），
 /// 再 merge 进用户 ~/.claude/settings.json：用户独有键保留，旧托管键按 appliedSettings 清理。

@@ -1069,7 +1069,7 @@ pub(crate) fn collect_session_entries_in_dir(project_dir: &Path) -> Vec<SessionE
 
 /// 名称提取（CLI 同路径：sidechain 会话——首行 isSidechain——不出现在列表；
 /// sidechain 检查与名称提取共用一次 head/tail 读）
-fn entries_into_sessions(entries: Vec<SessionEntry>, project_path: &str) -> Vec<SessionInfo> {
+pub(crate) fn entries_into_sessions(entries: Vec<SessionEntry>, project_path: &str) -> Vec<SessionInfo> {
     entries
         .into_iter()
         .filter_map(|e| {

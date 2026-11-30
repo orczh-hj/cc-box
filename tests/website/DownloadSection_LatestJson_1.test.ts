@@ -45,19 +45,14 @@ describe('DownloadSection_LatestJson_toDownloadViewModel', () => {
     expect(view.assets.linux.size).toBeUndefined()
   })
 
-  it('缺少 assets.macos 抛错', () => {
-    const broken = { ...FIXTURE, assets: { windows: FIXTURE.assets.windows, linux: FIXTURE.assets.linux } }
-    expect(() => toDownloadViewModel(broken)).toThrow()
-  })
-
-  it('缺少 version 抛错', () => {
-    const broken = { ...FIXTURE, version: '' }
-    expect(() => toDownloadViewModel(broken)).toThrow()
-  })
-
-  it('非对象输入抛错', () => {
-    expect(() => toDownloadViewModel(null)).toThrow()
-    expect(() => toDownloadViewModel('x')).toThrow()
+  // 缺平台 asset、缺 version、非对象输入一律拒绝，不返回残缺视图模型
+  it.each([
+    ['缺少 assets.macos', { ...FIXTURE, assets: { windows: FIXTURE.assets.windows, linux: FIXTURE.assets.linux } }, /asset/],
+    ['version 空串', { ...FIXTURE, version: '' }, /version/],
+    ['null', null, /对象/],
+    ["'x'", 'x', /对象/],
+  ])('%s 抛错', (_label, input, message) => {
+    expect(() => toDownloadViewModel(input)).toThrow(message)
   })
 })
 

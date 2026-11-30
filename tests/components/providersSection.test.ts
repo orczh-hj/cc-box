@@ -56,6 +56,15 @@ vi.mock('@/api/platform', () => ({
   isTauriEnv: true,
 }))
 
+// 二次确认结果按用例切换；默认确认
+const confirmMock = vi.hoisted(() => ({ ok: true, calls: [] as unknown[] }))
+vi.mock('@/composables/useConfirm', () => ({
+  uiConfirm: (...a: unknown[]) => {
+    confirmMock.calls.push(a)
+    return Promise.resolve(confirmMock.ok)
+  },
+}))
+
 import ProvidersSection from '@/components/settings/sections/ProvidersSection.vue'
 
 const ProviderListStub = defineComponent({
@@ -63,7 +72,10 @@ const ProviderListStub = defineComponent({
   props: ['providers', 'activeId', 'testingId'],
   emits: ['edit', 'activate', 'test', 'delete', 'reorder'],
   setup(_, { emit }) {
-    return () => h('button', { class: 'stub-edit', onClick: () => emit('edit', provider) }, 'edit')
+    return () => h('div', [
+      h('button', { class: 'stub-edit', onClick: () => emit('edit', provider) }, 'edit'),
+      h('button', { class: 'stub-delete', onClick: () => emit('delete', provider.id) }, 'delete'),
+    ])
   },
 })
 
@@ -180,18 +192,6 @@ describe('ProvidersSection 打开用户配置', () => {
     storeMock.hasCcSwitchDb = false
   })
 
-  // 桌面端：按钮可见，点击后按后端返回的路径调用系统打开
-  it('ProviderSection_OpenUserConfig_001', async () => {
-    const wrapper = mountSection()
-    const button = wrapper.findAll('button').find(b => b.text() === 'openUserConfig')
-    expect(button).toBeTruthy()
-
-    await button!.trigger('click')
-    await flushPromises()
-
-    expect(openUserSettingsMock).toHaveBeenCalled()
-  })
-
   // 打开失败：错误 toast
   it('ProviderSection_OpenUserConfigFailure_001', async () => {
     openUserSettingsMock.mockRejectedValueOnce(new Error('no home'))
@@ -201,5 +201,43 @@ describe('ProvidersSection 打开用户配置', () => {
     await flushPromises()
 
     expect(toastMock.error).toHaveBeenCalledWith('openUserConfigFailed', 5000)
+  })
+})
+
+describe('ProvidersSection 删除 Provider 二次确认', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    storeMock.providers = [provider]
+    storeMock.hasCcSwitchDb = false
+    storeMock.remove.mockClear()
+    confirmMock.ok = true
+    confirmMock.calls = []
+  })
+
+  // 删除是破坏性操作：必须先经项目统一确认框（uiConfirm，danger），确认后才调 store.remove(id)
+  it('ProviderSection_DeleteConfirmRemoves_001', async () => {
+    const wrapper = mountSection()
+
+    await wrapper.find('.stub-delete').trigger('click')
+    await flushPromises()
+    expect(confirmMock.calls).toHaveLength(1)
+    const [message, opts] = confirmMock.calls[0] as [string, unknown]
+    // 文案两行保留（确认文案 + 不可撤销提示），danger 使确认键为红色
+    expect(message.split('\n')).toEqual(['confirmDeleteProvider', 'irreversible'])
+    expect(opts).toEqual({ danger: true, okText: 'delete' })
+    expect(storeMock.remove).toHaveBeenCalledTimes(1)
+    expect(storeMock.remove.mock.calls[0][0]).toBe('p1')
+  })
+
+  // 确认框里取消：不删除，Provider 保留
+  it('ProviderSection_DeleteCancelKeeps_002', async () => {
+    confirmMock.ok = false
+    const wrapper = mountSection()
+
+    await wrapper.find('.stub-delete').trigger('click')
+    await flushPromises()
+
+    expect(confirmMock.calls).toHaveLength(1)
+    expect(storeMock.remove).not.toHaveBeenCalled()
   })
 })

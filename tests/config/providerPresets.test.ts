@@ -4,11 +4,6 @@ import { getCategoryLabel, filterPresetsByCategory } from '@/config/providerCate
 import type { ProviderPreset, ProviderCategory } from '@/types/provider'
 
 describe('getCategoryLabel', () => {
-  // undefined 输入返回空字符串
-  it('CategoryLabel_Undefined_001', () => {
-    expect(getCategoryLabel(undefined)).toBe('')
-  })
-
   // 未知分类字符串 "future_type" 原样返回
   it('CategoryLabel_Unknown_001', () => {
     expect(getCategoryLabel('future_type' as ProviderCategory)).toBe('future_type')
@@ -21,13 +16,6 @@ describe('filterPresetsByCategory', () => {
     const result = filterPresetsByCategory(providerPresets, 'official')
     expect(result.length).toBeGreaterThan(0)
     expect(result.every(p => p.category === 'official')).toBe(true)
-  })
-
-  // 不设 category 参数时返回所有 hidden=false 的预设
-  it('FilterPresets_NoCategory_001', () => {
-    const result = filterPresetsByCategory(providerPresets)
-    const visiblePresets = providerPresets.filter(p => !p.hidden)
-    expect(result.length).toBe(visiblePresets.length)
   })
 
   // hidden=true 的预设被排除

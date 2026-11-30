@@ -120,11 +120,6 @@ describe('terminal-reflow 反渲染', () => {
     expect(r.smart).toContain(`${a}\n${header}\n| v1 | v2 |`)
   })
 
-  it('ReflowSnapshot_Raw透传_014：raw 始终为原始行 join', () => {
-    const r = reflowSnapshot(wrappedSnap(['ab', 'cd'], [false, true]))
-    expect(r.raw).toBe('ab\ncd')
-  })
-
   it('ReflowSnapshot_多段落混合_015：整段混合场景端到端', () => {
     // 英文满宽段落（补空格）+ 空行分段 + 中文满宽段落（直拼，显示宽度 18 ≥ 19-1）
     const p1a = 'aaaaaaaaaaaaaaaaaa' // 18

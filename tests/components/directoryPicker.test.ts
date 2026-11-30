@@ -62,8 +62,8 @@ describe('DirectoryPicker（远程端电脑目录选择器）', () => {
     items = [...document.body.querySelectorAll('.dir-item')].map(b => b.textContent || '')
     expect(items).toHaveLength(2)
 
-    // 选择当前目录
-    selectBtn.disabled = false
+    // 选择当前目录（已进入具体目录，按钮应已可用）
+    expect(selectBtn.disabled).toBe(false)
     selectBtn.click()
     await flushPromises()
     expect(wrapper.emitted('select')).toEqual([['C:\\']])

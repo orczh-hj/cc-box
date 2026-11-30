@@ -290,7 +290,7 @@ fn spawn_lan_retry(port: u16) {
     });
 }
 
-fn pair_code_needs_refresh(relay_connected: bool, pair_code: &str) -> bool {
+pub(crate) fn pair_code_needs_refresh(relay_connected: bool, pair_code: &str) -> bool {
     relay_connected && pair_code.is_empty()
 }
 
@@ -394,16 +394,6 @@ pub async fn control(op: BrokerOp) -> Result<Option<BrokerStatus>, String> {
             // 同 Quit：先让 admin 响应写出，再退出
             Ok(None)
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn Broker_PairCodeRefreshPredicate_1() {
-        assert!(super::pair_code_needs_refresh(true, ""));
-        assert!(!super::pair_code_needs_refresh(false, ""));
-        assert!(!super::pair_code_needs_refresh(true, "ABCD"));
     }
 }
 

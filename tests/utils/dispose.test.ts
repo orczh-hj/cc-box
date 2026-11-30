@@ -62,27 +62,21 @@ describe('safeDispose', () => {
     await expect(safeDispose(target, 'unmount')).resolves.toBeUndefined()
   })
 
-  // 检查正常 dispose 被调用，且不记录日志
-  it('SafeDispose_NormalDispose_NoWarn_005', async () => {
-    const dispose = vi.fn()
-    await safeDispose({ dispose }, 'cleanup')
-    expect(dispose).toHaveBeenCalledTimes(1)
-    expect(logMessage).not.toHaveBeenCalled()
-  })
-
-  // 检查 dispose 返回 Promise 时也能正确等待
+  // dispose 返回 Promise 时被等待到完成，且不记录日志
   it('SafeDispose_AsyncDispose_Awaited_006', async () => {
     let resolved = false
-    const target = {
-      dispose: () =>
+    const dispose = vi.fn(
+      () =>
         new Promise<void>(resolve => {
           setTimeout(() => {
             resolved = true
             resolve()
           }, 0)
         }),
-    }
-    await safeDispose(target, 'cleanup')
+    )
+    await safeDispose({ dispose }, 'cleanup')
     expect(resolved).toBe(true)
+    expect(dispose).toHaveBeenCalledTimes(1)
+    expect(logMessage).not.toHaveBeenCalled()
   })
 })

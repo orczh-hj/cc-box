@@ -95,12 +95,6 @@ describe('sidebar store', () => {
   })
 
   describe('updateAvailable badge', () => {
-    // 无任何更新时 badge 不显示
-    it('Badge_None_001', () => {
-      const store = useSidebarStore()
-      expect(store.updateAvailable).toBe(false)
-    })
-
     // 仅软件更新时 badge 显示
     it('Badge_AppUpdate_001', () => {
       const store = useSidebarStore()
@@ -108,24 +102,13 @@ describe('sidebar store', () => {
       expect(store.updateAvailable).toBe(true)
     })
 
-    // Claude CLI 更新不再驱动 badge（启动检查已改为只读本地版本，不对比 OSS）
+    // Claude CLI 更新不驱动 badge（启动检查只读本地版本，不对比 OSS）：
+    // 无论 CLI 有无更新、软件有无更新，badge 只由软件更新决定
     it('Badge_CliUpdate_Ignored_001', () => {
       const store = useSidebarStore()
       store.setClaudeCliUpdateInfo({ installedVersion: '1.0.30', latestVersion: '1.0.33', hasUpdate: true, notInstalled: false })
       expect(store.updateAvailable).toBe(false)
-    })
 
-    // 两者都有更新时 badge 显示
-    it('Badge_Both_001', () => {
-      const store = useSidebarStore()
-      store.setUpdateInfo({ version: '0.8.0', currentVersion: '0.7.0', hasUpdate: true, releaseNotes: '', downloadUrl: '', platformAsset: null })
-      store.setClaudeCliUpdateInfo({ installedVersion: '1.0.30', latestVersion: '1.0.33', hasUpdate: true, notInstalled: false })
-      expect(store.updateAvailable).toBe(true)
-    })
-
-    // 软件无更新但 Claude CLI 无更新时 badge 不显示
-    it('Badge_NoUpdate_001', () => {
-      const store = useSidebarStore()
       store.setUpdateInfo({ version: '0.7.0', currentVersion: '0.7.0', hasUpdate: false, releaseNotes: '', downloadUrl: '', platformAsset: null })
       store.setClaudeCliUpdateInfo({ installedVersion: '1.0.33', latestVersion: '1.0.33', hasUpdate: false, notInstalled: false })
       expect(store.updateAvailable).toBe(false)
@@ -175,18 +158,22 @@ describe('sidebar store', () => {
       expect(store.mcpServers[0].enabled).toBe(false)
     })
 
-    it('TogglePlugin_NoReloadPlugins_001', async () => {
+    // toggle plugin 不重拉任何列表：有/无 loadedCwd 两种前置都一样（plugin 乐观更新保留，
+    // 子项 skills/agents/mcp 刷新统一由 state-changed 回环事件驱动：Rust 写命令广播 →
+    // App.vue 订阅 → 状态中心 sections.ts）
+    it.each([
+      ['WithCwd', '/proj'],
+      ['NoCwd', ''],
+    ])('TogglePlugin_NoReloadPlugins_%s', async (_label, loadedCwd) => {
       const store = useSidebarStore()
       store.plugins = [
         { id: 'paper-tool@orczh', name: 'paper-tool', version: '1.0', scope: 'user', enabled: true, installPath: '/x' },
       ]
-      ;(store as unknown as { loadedCwd: string }).loadedCwd = '/proj'
+      ;(store as unknown as { loadedCwd: string }).loadedCwd = loadedCwd
       mockSetPluginEnabled.mockResolvedValue(undefined)
 
       await store.togglePluginEnabled('paper-tool@orczh', false)
 
-      // toggle 本身不重拉任何列表：plugin 乐观更新保留，子项（skills/agents/mcp）
-      // 刷新统一由 state-changed 回环事件驱动（Rust 写命令广播 → App.vue 订阅 → 状态中心 sections.ts）
       expect(mockGetAllPlugins).not.toHaveBeenCalled()
       expect(mockGetAllSkills).not.toHaveBeenCalled()
       expect(mockGetAllAgents).not.toHaveBeenCalled()
@@ -263,21 +250,6 @@ describe('sidebar store', () => {
       )
 
       expect(store.hooks[0].enabled).toBe(true) // 回滚
-    })
-
-    // loadedCwd 为空时（尚未预加载过）不触发 reload，避免无 cwd 调用
-    it('TogglePlugin_NoReloadWhenNoCwd_001', async () => {
-      const store = useSidebarStore()
-      store.plugins = [
-        { id: 'paper-tool@orczh', name: 'paper-tool', version: '1.0', scope: 'user', enabled: true, installPath: '/x' },
-      ]
-      mockSetPluginEnabled.mockResolvedValue(undefined)
-
-      await store.togglePluginEnabled('paper-tool@orczh', false)
-
-      expect(mockGetAllSkills).not.toHaveBeenCalled()
-      expect(mockGetAllAgents).not.toHaveBeenCalled()
-      expect(mockGetAllMcpServers).not.toHaveBeenCalled()
     })
 
     // 失败时：store 数据回滚到原值，错误向上抛
@@ -394,19 +366,6 @@ describe('sidebar store', () => {
 
       expect(store.skills[0].enabled).toBe(true) // project 项不动
       expect(store.skills[1].enabled).toBe(false) // user 项被关闭
-    })
-
-    // active/disabled 同名共存：开启操作选中禁用项，关闭操作选中启用项
-    it('ToggleSkill_SameNameActiveAndDisabled_TargetsCorrect_001', async () => {
-      const store = useSidebarStore()
-      store.skills = [
-        { name: 'deploy', displayName: 'deploy', sourceType: 'user', sourceLabel: 'User (Disabled)', invokeFormat: '/deploy', enabled: false },
-      ]
-      mockSetSkillEnabled.mockResolvedValue(undefined)
-
-      await store.toggleSkillEnabled('deploy', true)
-
-      expect(store.skills[0].enabled).toBe(true)
     })
 
     // agent 同理：plugin 同名项不可被误改

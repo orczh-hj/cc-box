@@ -72,11 +72,21 @@ describe('generateLatestJson（双格式 updater 清单）', () => {
     expect(json.notes).toBe('notes here')
   })
 
-  // macOS 架构从 dmg 文件名推断;三平台 platforms 完整
+  // 下载地址契约：`https://<bucket>.<endpoint>/cc-box/v<版本>/<文件名>`（updater 按此下载，
+  // 路径格式错 = 更新 404）；macOS 架构从 dmg 文件名推断
   it('ReleaseScript_LatestJsonPlatforms_002', () => {
-    expect(json.platforms['darwin-aarch64']).toBeTruthy()
-    expect(json.platforms['windows-x86_64'].url).toContain('cc-box/v0.16.0/CC-Box_0.16.0_x64-setup.exe')
+    expect(json.platforms['darwin-aarch64'].url).toBe(
+      'https://cc-box.oss-cn-beijing.aliyuncs.com/cc-box/v0.16.0/CC-Box.app.tar.gz',
+    )
+    expect(json.platforms['windows-x86_64'].url).toBe(
+      'https://cc-box.oss-cn-beijing.aliyuncs.com/cc-box/v0.16.0/CC-Box_0.16.0_x64-setup.exe',
+    )
     expect(json.platforms['linux-x86_64'].signature).toBe('sig(l.sig)')
+  })
+
+  // 旧版本点击「查看更新说明」跳转的地址
+  it('ReleaseScript_LatestJsonReleaseNotesUrl_004', () => {
+    expect(json.release_notes_url).toBe('https://github.com/orczh-hj/cc-box/releases/tag/v0.16.0')
   })
 
   // 旧版本兼容格式 assets 三平台齐全

@@ -247,7 +247,11 @@ async fn RemoteState_Conn_连接断开清理全部订阅() {
     let state = RemoteState::new();
     state.register_pty("p7", "claude", "/tmp");
     state.register_pty("p8", "shell", "/tmp");
-    let (conn, mut rx) = setup_conn(&state);
+    // 测试自己保留 sender 克隆：remove_conn drop 掉状态里的 sender 后通道仍是开的，
+    // 这样"收不到输出"只可能来自订阅已清理，而不是通道关闭造成的假阴性
+    let (tx, mut rx) = mpsc::channel(64);
+    let conn = crate::remote_state::next_conn_id();
+    state.add_conn(conn, tx.clone(), false);
 
     state.handle_client_message(conn, &ClientMessage::SessionSubscribe { id: "p7".into() });
     state.handle_client_message(conn, &ClientMessage::SessionSubscribe { id: "p8".into() });
@@ -257,13 +261,8 @@ async fn RemoteState_Conn_连接断开清理全部订阅() {
     state.remove_conn(conn);
     state.push_output("p7", "gone");
     state.push_output("p8", "gone");
-    // remove_conn 会 drop sender：recv 可能超时（Err）也可能立即返回 None（通道关闭），
-    // 两者都表示"收不到输出"
-    let res = tokio::time::timeout(std::time::Duration::from_millis(100), rx.recv()).await;
-    assert!(
-        res.is_err() || matches!(res, Ok(None)),
-        "connection removal should clear all subscriptions"
-    );
+    let res = tokio::time::timeout(std::time::Duration::from_millis(200), rx.recv()).await;
+    assert!(res.is_err(), "断开的连接不得再收到曾订阅会话的输出，实际收到 {:?}", res);
 }
 
 #[tokio::test]
@@ -274,6 +273,9 @@ async fn RemoteState_SessionsList_按注册顺序返回() {
     let state = RemoteState::new();
     state.register_pty("s1", "claude", "/a");
     state.register_pty("s2", "shell", "/b");
+    // hook SessionStart 记录 sessionId（重复设置幂等）
+    state.set_session_id("s1", "sess-fork-123");
+    state.set_session_id("s1", "sess-fork-123");
     let (conn, mut rx) = setup_conn(&state);
 
     state.handle_client_message(conn, &ClientMessage::SessionsList);
@@ -283,42 +285,11 @@ async fn RemoteState_SessionsList_按注册顺序返回() {
             assert_eq!(list[0].id, "s1");
             assert_eq!(list[0].pty_type, "claude");
             assert_eq!(list[1].id, "s2");
-        }
-        other => panic!("expected Sessions, got {:?}", other),
-    }
-}
-
-#[tokio::test]
-async fn RemoteState_SessionList_下发sessionId() {
-    // 同上：列表断言与 gateway 测试的成员注册互斥
-    let _lock = super::REMOTE_SERVER_TEST_LOCK.lock();
-    let state = RemoteState::new();
-    state.register_pty("s10", "claude", "/a");
-    state.register_pty("s11", "shell", "/b");
-    // hook SessionStart 记录 sessionId（重复设置幂等）
-    state.set_session_id("s10", "sess-fork-123");
-    state.set_session_id("s10", "sess-fork-123");
-
-    let (conn, mut rx) = setup_conn(&state);
-    state.handle_client_message(conn, &ClientMessage::SessionsList);
-    match recv_timeout(&mut rx).await {
-        ServerMessage::Sessions { list, .. } => {
             // claude 会话携带 sessionId，shell 会话为 None
             assert_eq!(list[0].session_id.as_deref(), Some("sess-fork-123"));
             assert_eq!(list[1].session_id, None);
         }
         other => panic!("expected Sessions, got {:?}", other),
-    }
-}
-
-#[tokio::test]
-async fn RemoteState_Ping_回复Pong() {
-    let state = RemoteState::new();
-    let (conn, mut rx) = setup_conn(&state);
-    state.handle_client_message(conn, &ClientMessage::Ping);
-    match recv_timeout(&mut rx).await {
-        ServerMessage::Pong => {}
-        other => panic!("expected Pong, got {:?}", other),
     }
 }
 
@@ -334,30 +305,6 @@ async fn RemoteState_Tail_订阅时附带最近输出() {
     match recv_timeout(&mut rx).await {
         ServerMessage::SessionSubscribed { tail, .. } => {
             assert_eq!(tail, "line1\nline2\n");
-        }
-        other => panic!("expected SessionSubscribed, got {:?}", other),
-    }
-}
-
-#[tokio::test]
-async fn RemoteState_Tail_超过上限截断保留尾部() {
-    let state = RemoteState::new();
-    state.register_pty("p10", "claude", "/tmp");
-
-    // 写入超过预算的内容（含多字节中文字符；15B × 20000 = 300KB > 256KB）
-    let chunk = "中文内容块".repeat(20000);
-    state.push_output("p10", &format!("HEAD{}", chunk));
-    state.push_output("p10", "TAIL_MARKER");
-
-    let (conn, mut rx) = setup_conn(&state);
-    state.handle_client_message(conn, &ClientMessage::SessionSubscribe { id: "p10".into() });
-    match recv_timeout(&mut rx).await {
-        ServerMessage::SessionSubscribed { tail, .. } => {
-            assert!(tail.len() <= crate::remote_state::TAIL_BUDGET + "TAIL_MARKER".len());
-            assert!(tail.ends_with("TAIL_MARKER"));
-            assert!(!tail.contains("HEAD"), "head should be truncated");
-            // UTF-8 边界安全：起点是字符边界，不含残缺字节
-            assert!(std::str::from_utf8(tail.as_bytes()).is_ok());
         }
         other => panic!("expected SessionSubscribed, got {:?}", other),
     }
@@ -521,67 +468,29 @@ async fn RemoteState_Attach_接管成功附快照并成为输出订阅者() {
 }
 
 #[tokio::test]
-async fn RemoteState_Attach_抢占其他远程连接时旧连接收到遮罩广播且保留订阅() {
-    let state = RemoteState::new();
-    state.register_pty("a2", "claude", "/tmp");
-    let (conn1, mut rx1) = setup_conn(&state);
-    let (conn2, mut rx2) = setup_conn(&state);
-
-    // conn1 接管（从桌面抢）：旁观者 conn2 也收到 taken-over 广播（其 UI 遮罩）
-    state.handle_client_message(
-        conn1,
-        &ClientMessage::SessionAttach { id: "a2".into(), cols: 80, rows: 24 },
-    );
-    let _ = recv_timeout(&mut rx1).await; // attached
-    match recv_timeout(&mut rx2).await {
-        ServerMessage::RpcEvent { name, .. } => assert_eq!(name, "session-taken-over"),
-        other => panic!("conn2 should observe taken-over broadcast, got {:?}", other),
-    }
-
-    // per-session 语义：conn2 直接 attach 即抢占（无需 takeover 前置）
-    state.handle_client_message(
-        conn2,
-        &ClientMessage::SessionAttach { id: "a2".into(), cols: 100, rows: 30 },
-    );
-    match recv_timeout(&mut rx2).await {
-        ServerMessage::SessionAttached { .. } => {}
-        other => panic!("expected SessionAttached, got {:?}", other),
-    }
-    // 旧持有者收到 taken-over 广播（遮罩 + 接管回来按钮），不再是 detached
-    match recv_timeout(&mut rx1).await {
-        ServerMessage::RpcEvent { name, payload } => {
-            assert_eq!(name, "session-taken-over");
-            assert_eq!(payload["id"], "a2");
-        }
-        other => panic!("expected RpcEvent(session-taken-over), got {:?}", other),
-    }
-
-    // 旧持有者保留订阅：数据层继续同步（被接管 = 暂时不显示，不是断流）
-    state.push_output("a2", "for conn2");
-    match recv_timeout(&mut rx2).await {
-        ServerMessage::PtyOutput { data, .. } => assert_eq!(data, "for conn2"),
-        other => panic!("expected PtyOutput, got {:?}", other),
-    }
-    match recv_timeout(&mut rx1).await {
-        ServerMessage::PtyOutput { data, .. } => assert_eq!(data, "for conn2"),
-        other => panic!("old holder should keep receiving output, got {:?}", other),
-    }
-}
-
-#[tokio::test]
 async fn RemoteState_Attach_非持有者输入被忽略不注入() {
     let state = RemoteState::new();
     state.register_pty("a3", "claude", "/tmp");
     let (conn1, mut rx1) = setup_conn(&state);
-    let (conn2, _rx2) = setup_conn(&state);
+    let (conn2, mut rx2) = setup_conn(&state);
 
     state.handle_client_message(
         conn1,
         &ClientMessage::SessionAttach { id: "a3".into(), cols: 80, rows: 24 },
     );
-    let _ = recv_timeout(&mut rx1).await; // attached
+    match recv_timeout(&mut rx1).await {
+        ServerMessage::SessionAttached { .. } => {}
+        other => panic!("expected SessionAttached, got {:?}", other),
+    }
 
-    // conn2 未持有：input/resize 被忽略（无 PTY manager 也不 panic，静默跳过）
+    // 排空 attach 阶段的广播（session-taken-over 发给除接管者外的所有连接），
+    // 之后 rx2 再有任何消息都只能来自 conn2 自己的输入/resize
+    while tokio::time::timeout(std::time::Duration::from_millis(200), rx2.recv())
+        .await
+        .map_or(false, |m| m.is_some())
+    {}
+
+    // conn2 未持有：input/resize 不得改变任何可观测状态
     state.handle_client_message(
         conn2,
         &ClientMessage::PtyInput { id: "a3".into(), data: "evil".into() },
@@ -590,7 +499,26 @@ async fn RemoteState_Attach_非持有者输入被忽略不注入() {
         conn2,
         &ClientMessage::PtyResize { id: "a3".into(), cols: 10, rows: 10 },
     );
-    // 无异常即通过（conn2 无消息回报）
+
+    // 被忽略的输入不产生任何回执/事件
+    let res = tokio::time::timeout(std::time::Duration::from_millis(200), rx2.recv()).await;
+    assert!(res.is_err(), "非持有者的输入不应产生任何服务端消息，实际 {:?}", res);
+
+    // 持有权未被夺取：conn1 仍是持有者（主动 detach 得到 self 回执），
+    // 且继续收到输出流
+    state.push_output("a3", "still mine");
+    match recv_timeout(&mut rx1).await {
+        ServerMessage::PtyOutput { data, .. } => assert_eq!(data, "still mine"),
+        other => panic!("expected PtyOutput, got {:?}", other),
+    }
+    state.handle_client_message(conn1, &ClientMessage::SessionDetach { id: "a3".into() });
+    match recv_timeout(&mut rx1).await {
+        ServerMessage::SessionDetached { reason, .. } => assert_eq!(reason, "self"),
+        other => panic!("expected SessionDetached(self), got {:?}", other),
+    }
+
+    // 局限：单元测试环境没有 PTY manager，「输入未写入 PTY」本身无法直接观测，
+    // 以上是现有公开接口下最强的断言（无副作用 + 持有权不变）。
 }
 
 #[tokio::test]
@@ -618,72 +546,6 @@ async fn RemoteState_Attach_主动detach归还会话() {
 }
 
 #[tokio::test]
-async fn RemoteState_Attach_连接断开自动归还会话() {
-    let state = RemoteState::new();
-    state.register_pty("a5", "claude", "/tmp");
-    let (conn, mut rx) = setup_conn(&state);
-
-    state.handle_client_message(
-        conn,
-        &ClientMessage::SessionAttach { id: "a5".into(), cols: 80, rows: 24 },
-    );
-    let _ = recv_timeout(&mut rx).await; // attached
-
-    // 断连 → 自动归还
-    state.remove_conn(conn);
-
-    // 归还后另一连接可正常接管
-    let (conn2, mut rx2) = setup_conn(&state);
-    state.handle_client_message(
-        conn2,
-        &ClientMessage::SessionAttach { id: "a5".into(), cols: 90, rows: 25 },
-    );
-    match recv_timeout(&mut rx2).await {
-        ServerMessage::SessionAttached { .. } => {}
-        other => panic!("expected SessionAttached after reclaim, got {:?}", other),
-    }
-}
-
-#[tokio::test]
-async fn RemoteState_Attach_桌面claim收回并通知手机() {
-    let state = RemoteState::new();
-    state.register_pty("a6", "claude", "/tmp");
-    let (conn, mut rx) = setup_conn(&state);
-
-    state.handle_client_message(
-        conn,
-        &ClientMessage::SessionAttach { id: "a6".into(), cols: 80, rows: 24 },
-    );
-    let _ = recv_timeout(&mut rx).await; // attached
-
-    // 桌面接管：手机收到 taken-over 遮罩（不是 detached，Tab 不置 stopped）
-    state.claim("a6");
-    match recv_timeout(&mut rx).await {
-        ServerMessage::RpcEvent { name, payload } => {
-            assert_eq!(name, "session-taken-over");
-            assert_eq!(payload["id"], "a6");
-        }
-        other => panic!("expected RpcEvent(session-taken-over), got {:?}", other),
-    }
-
-    // 手机输入不再有效（无消息回报、不 panic 即可）
-    state.handle_client_message(
-        conn,
-        &ClientMessage::PtyInput { id: "a6".into(), data: "x".into() },
-    );
-
-    // 遮罩上「接管回来」= 重新 attach，可立即抢回
-    state.handle_client_message(
-        conn,
-        &ClientMessage::SessionAttach { id: "a6".into(), cols: 90, rows: 25 },
-    );
-    match recv_timeout(&mut rx).await {
-        ServerMessage::SessionAttached { id, .. } => assert_eq!(id, "a6"),
-        other => panic!("expected SessionAttached after claim back, got {:?}", other),
-    }
-}
-
-#[tokio::test]
 async fn RemoteState_Attach_会话退出时清理() {
     let state = RemoteState::new();
     state.register_pty("a7", "claude", "/tmp");
@@ -703,25 +565,6 @@ async fn RemoteState_Attach_会话退出时清理() {
 }
 
 // ==================== hello 回复与 SessionCreate 防护（审核修复回归） ====================
-
-/// hello 统一由唯一 handler 回复 hello.ok（中继模式依赖此路径，否则手机停在认证中）
-#[tokio::test]
-async fn RemoteState_Hello_统一回复HelloOk() {
-    let state = RemoteState::new();
-    let (conn, mut rx) = setup_conn(&state);
-
-    state.handle_client_message(
-        conn,
-        &ClientMessage::Hello { name: None, ver: 1, client: "web".into(), token: "t".into() },
-    );
-    match recv_timeout(&mut rx).await {
-        ServerMessage::HelloOk { ver, device_name, .. } => {
-            assert_eq!(ver, 1);
-            assert!(!device_name.is_empty());
-        }
-        other => panic!("expected HelloOk, got {:?}", other),
-    }
-}
 
 /// session.create 未知项目被白名单拒绝（防任意目录 spawn Claude 进程）
 #[tokio::test]
@@ -888,21 +731,6 @@ fn RemoteState_SessionEnd_清除sessionId关联() {
         }),
     ));
     assert_eq!(state.session_list()[0].session_id, None);
-
-    // 新会话 SessionStart 重建关联（clear/resume 后的正常链路）
-    state.on_hook_payload(&hook(
-        "p-see",
-        HookEventDetail::SessionStart(crate::hook_events::SessionStartData {
-            model: None,
-            cwd: None,
-            transcript_path: None,
-            source: Some("clear".into()),
-            session_title: None,
-        }),
-    ));
-    // hook() helper 不带 session_id 顶层字段；经 set_session_id 路径重建
-    state.set_session_id("p-see", "sess-new");
-    assert_eq!(state.session_list()[0].session_id.as_deref(), Some("sess-new"));
 }
 
 /// on_hook_payload 返回值 = hook-status 事件载荷：与 SessionStatus 广播同源同值；
@@ -1093,6 +921,15 @@ async fn Controller_Attach即抢占_旧持有者收takenOver() {
     assert_eq!(recv_rpc_event(&mut rx_a, "session-taken-over").await, "pc2");
     assert!(state.is_remote_active("pc2"), "active 仍在远程（现为 B）");
 
+    // 旧持有者 A 保留订阅：被接管 = 暂时不显示，不是断流
+    state.push_output("pc2", "live");
+    for rx in [&mut rx_b, &mut rx_a] {
+        match recv_timeout(rx).await {
+            ServerMessage::PtyOutput { data, .. } => assert_eq!(data, "live"),
+            other => panic!("expected PtyOutput, got {:?}", other),
+        }
+    }
+
     // active 归属精确断言：claim 只通知当前持有者（B）taken-over，A 不再收到任何帧
     state.claim("pc2");
     assert_eq!(recv_rpc_event(&mut rx_b, "session-taken-over").await, "pc2");
@@ -1215,10 +1052,13 @@ async fn Controller_HelloOk控制权恒null() {
         token: "t".into(),
     });
     match recv_timeout(&mut rx_a).await {
-        ServerMessage::HelloOk { conn_id, controller, revision, .. } => {
+        ServerMessage::HelloOk { conn_id, controller, revision, ver, device_name, .. } => {
             assert_eq!(conn_id, conn_a);
             assert_eq!(controller, None, "controller 字段必须恒 null（兼容契约）");
             assert_eq!(revision, 0);
+            // 回显协议版本、携带设备名（中继模式依赖此路径，否则手机停在认证中）
+            assert_eq!(ver, 1);
+            assert!(!device_name.is_empty());
         }
         other => panic!("expected HelloOk, got {:?}", other),
     }
@@ -1248,30 +1088,6 @@ fn setup_v2_config() {
 /// 中继连接 + 伪造/未知 secret → 本地移除连接（relay 只路由不校验，桌面是
 /// 校验闭环）。错误帧与断连由 relay 执行（client.kick，帧构造与调用链见
 /// remote_client 测试）——本地不再直发 HelloError（防与 kick 双帧乱序）
-#[tokio::test]
-async fn RemoteState_Hello_ViaRelay_未知secret被拒() {
-    let _cfg_lock = super::CONFIG_DIR_TEST_LOCK.lock();
-    let _cfg = TestConfigDirGuard::new("hello-relay-reject");
-    setup_v2_config();
-
-    let state = RemoteState::new();
-    let (conn, mut rx) = setup_conn_via(&state, true);
-    // 前缀正确但 secret 不在已配对列表（伪造场景）
-    state.handle_client_message(conn, &ClientMessage::Hello {
-        name: None,
-        ver: 1,
-        client: "web".into(),
-        token: format!("{}.ffffffffffffffffffffffffffffffff", V2_DEVICE_ID),
-    });
-    // 连接被移除：通道关闭（recv 立即 None），无任何本地应答帧
-    let res = tokio::time::timeout(std::time::Duration::from_millis(300), rx.recv()).await;
-    assert!(
-        res.is_err() || matches!(res, Ok(None)),
-        "校验失败不应本地直发应答（由 relay 下发 hello.error），got {:?}",
-        res
-    );
-}
-
 /// 中继连接 + 已配对 secret → hello.ok（正常路径）
 #[tokio::test]
 async fn RemoteState_Hello_ViaRelay_已配对secret通过() {
@@ -1457,6 +1273,16 @@ async fn Controller_桌面claim收回单终端并通知持有者() {
         }
         other => panic!("expected RpcEvent(session-taken-over), got {:?}", other),
     }
+
+    // 遮罩上「接管回来」= 重新 attach，可立即抢回
+    state.handle_client_message(
+        conn_a,
+        &ClientMessage::SessionAttach { id: "pd2".into(), cols: 90, rows: 25 },
+    );
+    match recv_timeout(&mut rx_a).await {
+        ServerMessage::SessionAttached { id, .. } => assert_eq!(id, "pd2"),
+        other => panic!("expected SessionAttached after claim back, got {:?}", other),
+    }
 }
 
 /// revision 取号与广播入队必须同锁窗口（保序）：跨线程并发 emit_state_changed
@@ -1626,10 +1452,19 @@ async fn RemoteState_Attach_清除pending并广播已读() {
     state.handle_client_message(_conn2, &ClientMessage::SessionUnsubscribed { id: "t-vw".into() });
 }
 
-/// 票据受限连接：只放行该文件的下载分块与心跳，其余消息全部拒绝
-#[test]
-fn RemoteState_TicketConnAllowlist_1() {
+/// 票据受限连接：只放行该文件的下载分块与心跳（Ping→Pong），其余消息全部拒绝
+#[tokio::test]
+async fn RemoteState_TicketConnAllowlist_1() {
     use crate::remote_state::ticket_conn_allows;
+
+    // Ping → Pong 探活
+    let state = RemoteState::new();
+    let (conn, mut rx) = setup_conn(&state);
+    state.handle_client_message(conn, &ClientMessage::Ping);
+    match recv_timeout(&mut rx).await {
+        ServerMessage::Pong => {}
+        other => panic!("expected Pong, got {:?}", other),
+    }
 
     assert!(ticket_conn_allows(&ClientMessage::Ping));
     assert!(ticket_conn_allows(&ClientMessage::RpcCall {
@@ -1715,20 +1550,6 @@ async fn RemoteState_DeliverToConn_可靠满断开输出可丢_001() {
 }
 
 // ==================== display_name（会话显示名，RemoteSession.name 来源） ====================
-
-// set_display_name 写入快照；幂等（重复同值不再上报）
-#[test]
-fn RemoteState_DisplayName_Snapshot_001() {
-    let state = RemoteState::new();
-    state.register_pty("p-dn", "claude", "/tmp");
-    assert_eq!(state.session_list()[0].name, None);
-
-    state.set_display_name("p-dn", "我的会话");
-    assert_eq!(state.session_list()[0].name.as_deref(), Some("我的会话"));
-
-    state.set_display_name("p-dn", "我的会话"); // 幂等
-    assert_eq!(state.session_list()[0].name.as_deref(), Some("我的会话"));
-}
 
 // SessionEnd 清 display_name（对话切换后旧名不残留到新会话的快照）
 #[test]

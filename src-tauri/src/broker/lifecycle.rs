@@ -95,7 +95,7 @@ pub(crate) enum Suppression {
 }
 
 /// 纯函数判定（可单测）：何时抑制、抑制是持久还是瞬态
-fn classify(
+pub(crate) fn classify(
     state: LifecycleState,
     from_version: Option<&str>,
     age_ms: u128,
@@ -140,50 +140,6 @@ pub(crate) fn suppression() -> Suppression {
 /// `update_in_progress` 只在版本未变化且 5 分钟内有效。
 pub(crate) fn should_autostart() -> bool {
     suppression() == Suppression::None
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn Lifecycle_ClassifyUserQuit_1() {
-        assert_eq!(
-            classify(LifecycleState::UserQuit, None, 0, "1.0.0"),
-            Suppression::UserQuit
-        );
-    }
-
-    #[test]
-    fn Lifecycle_ClassifyUpdateWindow_2() {
-        // 同版本 + 窗口内：安装器可能仍在替换文件 → 瞬态抑制
-        assert_eq!(
-            classify(LifecycleState::UpdateInProgress, Some("1.0.0"), 1000, "1.0.0"),
-            Suppression::UpdateInProgress
-        );
-        // 版本已变（新版本已在运行）：标记过期，可启动
-        assert_eq!(
-            classify(LifecycleState::UpdateInProgress, Some("0.9.0"), 1000, "1.0.0"),
-            Suppression::None
-        );
-        // 超过 5 分钟窗口：即使版本相同也放行，避免安装失败导致永久不可用
-        assert_eq!(
-            classify(LifecycleState::UpdateInProgress, Some("1.0.0"), 5 * 60 * 1000, "1.0.0"),
-            Suppression::None
-        );
-    }
-
-    #[test]
-    fn Lifecycle_ClassifyRunning_3() {
-        assert_eq!(
-            classify(LifecycleState::Running, None, 0, "1.0.0"),
-            Suppression::None
-        );
-        assert_eq!(
-            classify(LifecycleState::IdleExit, None, 0, "1.0.0"),
-            Suppression::None
-        );
-    }
 }
 
 /// 用户显式开启远程/启动后台服务时清除 `user_quit`

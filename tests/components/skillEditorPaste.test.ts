@@ -91,7 +91,11 @@ describe('SkillEditor 粘贴源码保存', () => {
     expect(req.name).toBe('bib-search-citation')
   })
 
-  // 表单模式保存：用 buildSkillSource 拼全文（含未知键），不丢 when_to_use 等
+  // 表单模式保存：全文按 frontmatter → 正文 重建，未知键（when_to_use /
+  // argument-hint / allowed-tools / metadata）保留。期望全文手写（输出格式规范：
+  // description 与未知键值一律 JSON.stringify 双引号串，含引号的转义为 \"、空串为 ""，
+  // 与后端 build_skill_md / yaml_quote 对应；文件以单个换行结尾），不经实现自己的
+  // parseFrontmatter 往返
   it('Paste_FormModeSavesWithExtras_2', async () => {
     mockGetSource.mockResolvedValue([PASTED_SOURCE, 'C:/x/SKILL.md'])
     const w = mountEditor(skill)
@@ -104,16 +108,21 @@ describe('SkillEditor 粘贴源码保存', () => {
     expect(mockSave).toHaveBeenCalledTimes(1)
     const req = mockSave.mock.calls[0][0]
     expect(req.asSource).toBe(true)
-    expect(req.content).toContain('when_to_use:')
-    expect(req.content).toContain('argument-hint:')
-    expect(req.content).toContain('allowed-tools:')
-    // 保存后再读回 frontmatter 应能解析出全部未知键（round-trip）
-    const { parseFrontmatter } = await import('@/components/editor/model')
-    const fm = parseFrontmatter(req.content)!
-    expect(fm.fields.name).toBe('bib-search-citation')
-    expect(fm.fields['when_to_use']).toContain('search my references.bib')
-    expect(fm.fields['argument-hint']).toBe('--bib library.bib --query QUERY')
-    expect(fm.fields['allowed-tools']).toBe('Read, Bash(uv *)')
+    expect(req.content).toBe([
+      '---',
+      'name: bib-search-citation',
+      'description: "Search and cite from local BibTeX libraries."',
+      'when_to_use: "Trigger on prompts like \\"search my references.bib\\"."',
+      'metadata: ""',
+      'argument-hint: "--bib library.bib --query QUERY"',
+      'allowed-tools: "Read, Bash(uv *)"',
+      '---',
+      '',
+      '# Bib Search Citation',
+      '',
+      'Body text here.',
+      '',
+    ].join('\n'))
   })
 
   // 源码 frontmatter 的 name 同步进表单（blur 提交后）

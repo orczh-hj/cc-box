@@ -17,36 +17,17 @@ describe('useTimeFormat', () => {
     mockT.mockClear()
   })
 
-  // < 1 分钟 → timeNow
-  it('TimeAgo_JustNow_001', () => {
+  // 各时间档位落到对应的 i18n 键与数值参数：< 1 分钟 → timeNow，分钟/小时/天 → 带 n
+  it.each([
+    ['30 秒前', 30000, 'timeNow', undefined],
+    ['5 分钟前', 5 * 60000, 'timeMinutes', { n: 5 }],
+    ['2 小时前', 2 * 3600000, 'timeHours', { n: 2 }],
+    ['3 天前', 3 * 86400000, 'timeDays', { n: 3 }],
+    ['0 毫秒差', 0, 'timeNow', undefined],
+  ])('TimeAgo_Levels_001 %s', (_, diff, key, params) => {
     const { formatTimeAgo } = useTimeFormat()
-    const result = formatTimeAgo(Date.now() - 30000)
-    expect(result).toBe('timeNow')
-    expect(mockT).toHaveBeenCalledWith('timeNow')
-  })
-
-  // 5 分钟 → timeMinutes { n: 5 }
-  it('TimeAgo_Minutes_001', () => {
-    const { formatTimeAgo } = useTimeFormat()
-    const result = formatTimeAgo(Date.now() - 5 * 60000)
-    expect(result).toBe('timeMinutes:{"n":5}')
-    expect(mockT).toHaveBeenCalledWith('timeMinutes', { n: 5 })
-  })
-
-  // 2 小时 → timeHours { n: 2 }
-  it('TimeAgo_Hours_001', () => {
-    const { formatTimeAgo } = useTimeFormat()
-    const result = formatTimeAgo(Date.now() - 2 * 3600000)
-    expect(result).toBe('timeHours:{"n":2}')
-    expect(mockT).toHaveBeenCalledWith('timeHours', { n: 2 })
-  })
-
-  // 3 天 → timeDays { n: 3 }
-  it('TimeAgo_Days_001', () => {
-    const { formatTimeAgo } = useTimeFormat()
-    const result = formatTimeAgo(Date.now() - 3 * 86400000)
-    expect(result).toBe('timeDays:{"n":3}')
-    expect(mockT).toHaveBeenCalledWith('timeDays', { n: 3 })
+    expect(formatTimeAgo(Date.now() - diff)).toBe(params ? `${key}:${JSON.stringify(params)}` : key)
+    expect(mockT).toHaveBeenCalledWith(key, ...(params ? [params] : []))
   })
 
   // 59 分钟 → timeMinutes（边界：不超过 60 分钟）
@@ -61,13 +42,5 @@ describe('useTimeFormat', () => {
     const { formatTimeAgo } = useTimeFormat()
     formatTimeAgo(Date.now() - 23 * 3600000)
     expect(mockT).toHaveBeenCalledWith('timeHours', { n: 23 })
-  })
-
-  // 0 毫秒差 → timeNow
-  it('TimeAgo_ZeroDiff_001', () => {
-    const { formatTimeAgo } = useTimeFormat()
-    const now = Date.now()
-    const result = formatTimeAgo(now)
-    expect(result).toBe('timeNow')
   })
 })

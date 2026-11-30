@@ -419,9 +419,10 @@ fn FileTransfer_SizeLimit_ZeroDisables_1() {
     let _cfg_lock = crate::tests::CONFIG_DIR_TEST_LOCK.lock();
     // 空 config 目录（config.json 不存在）：默认值生效
     let guard = crate::tests::TestConfigDirGuard::new("ft-defaults");
+    // 真值：remote/docs/protocol.md「双限额」——直连默认 200MB、中继默认 20MB（资源保护契约）
     let l = file_transfer::limits();
-    assert_eq!(l.direct_max, file_transfer::DEFAULT_FILE_MAX_DIRECT);
-    assert_eq!(l.relay_max, file_transfer::DEFAULT_FILE_MAX_RELAY);
+    assert_eq!(l.direct_max, 200 * 1024 * 1024);
+    assert_eq!(l.relay_max, 20 * 1024 * 1024);
     // 写 0 限额：禁用（任何大小都拒）
     std::fs::write(
         guard.0.join("config.json"),
@@ -512,20 +513,13 @@ fn FileTransfer_Download_SourceChanged_1() {
 }
 
 #[test]
-fn FileTransfer_DownloadChunk_SessionMissing_1() {
-    let env = FtEnv::new("nosession");
-    // 跳过 begin 直接 chunk → 拒
-    let err = file_transfer::download_chunk(Some(CONN_A), "no-such", 0).unwrap_err();
-    assert_eq!(err, "transfer session not found");
-    // 非 file 桌面路径
-    let err = file_transfer::download_chunk(None, "x", 0).unwrap_err();
-    assert!(err.contains("remote-only"), "{}", err);
-    let _ = env; // 仅持锁
-}
-
-#[test]
 fn FileTransfer_DownloadChunk_Ownership_1() {
     let env = FtEnv::new("dl-owner");
+    // 跳过 begin 直接 chunk → 拒；非 file 桌面路径 → remote-only
+    let err = file_transfer::download_chunk(Some(CONN_A), "no-such", 0).unwrap_err();
+    assert_eq!(err, "transfer session not found");
+    let err = file_transfer::download_chunk(None, "x", 0).unwrap_err();
+    assert!(err.contains("remote-only"), "{}", err);
     let p = Path::new(&env.cwd()).join("o.txt");
     std::fs::write(&p, "secret").unwrap();
     let begin =

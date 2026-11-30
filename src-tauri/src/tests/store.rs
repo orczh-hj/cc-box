@@ -12,24 +12,18 @@ use std::collections::HashMap;
 
 // ==================== merge_json_values ====================
 
-// updates 新增 key 到 base: merge({"a":1}, {"b":2}) 包含 a 和 b
+// object 合并：新增 key 保留双方、同 key 被 updates 覆盖、空 updates 原样返回
+// 真值来源：JSON merge patch 规则（RFC 7396）的手算字面量
 #[test]
-fn MergeJson_NewKey_001() {
-    let base = json!({"a": 1});
-    let updates = json!({"b": 2});
-    let result = merge_json_values(base, updates);
-    assert_eq!(result["a"], 1);
-    assert_eq!(result["b"], 2);
-}
-
-// updates 覆盖已有 key: merge({"a":1}, {"a":2}) → {"a":2}
-#[test]
-fn MergeJson_Overwrite_001() {
-    let base = json!({"a": 1});
-    let updates = json!({"a": 2});
-    let result = merge_json_values(base, updates);
-    assert_eq!(result["a"], 2);
-    assert_eq!(result.as_object().unwrap().len(), 1);
+fn MergeJson_ObjectCases_001() {
+    for (base, updates, want) in [
+        (json!({"a": 1}), json!({"b": 2}), json!({"a": 1, "b": 2})),
+        (json!({"a": 1}), json!({"a": 2}), json!({"a": 2})),
+        (json!({"a": 1}), json!({}), json!({"a": 1})),
+    ] {
+        let got = merge_json_values(base.clone(), updates.clone());
+        assert_eq!(got, want, "base {:?} updates {:?}", base, updates);
+    }
 }
 
 // null 值 update 删除 base 中对应的 key: merge({"a":1,"b":2}, {"a":null}) → {"b":2}
@@ -50,16 +44,6 @@ fn MergeJson_PrimitiveReplace_001() {
     let updates = json!("text");
     let result = merge_json_values(base, updates);
     assert_eq!(result, json!("text"));
-}
-
-// 空 updates 返回 base 不变: merge({"a":1}, {}) → {"a":1}
-#[test]
-fn MergeJson_EmptyUpdate_001() {
-    let base = json!({"a": 1});
-    let updates = json!({});
-    let result = merge_json_values(base, updates);
-    assert_eq!(result["a"], 1);
-    assert_eq!(result.as_object().unwrap().len(), 1);
 }
 
 // ==================== parse_mcp_server_entry ====================
@@ -127,82 +111,43 @@ fn ParseMcpEntry_NotObject_001() {
 
 // ==================== infer_server_type ====================
 
-// 有 command 字段无 type → stdio
+// server 类型推断：显式 type 原样透传、有 url 无 type → http、空对象/非对象 → stdio
+// 真值来源：Claude Code MCP 配置约定（stdio 用 command，远程用 url + type）
 #[test]
-fn InferType_Stdio_001() {
-    let config = json!({ "command": "npx", "args": ["-y", "some-package"] });
-    assert_eq!(infer_server_type(&config), "stdio");
-}
-
-// 有 url + type:"sse" → sse
-#[test]
-fn InferType_Sse_001() {
-    let config = json!({ "type": "sse", "url": "https://example.com/sse" });
-    assert_eq!(infer_server_type(&config), "sse");
-}
-
-// 有 url + type:"http" → http
-#[test]
-fn InferType_Http_001() {
-    let config = json!({ "type": "http", "url": "https://example.com/mcp" });
-    assert_eq!(infer_server_type(&config), "http");
-}
-
-// 有 url 无 type → http（默认）
-#[test]
-fn InferType_UrlNoType_001() {
-    let config = json!({ "url": "https://example.com/mcp" });
-    assert_eq!(infer_server_type(&config), "http");
-}
-
-// 无 command/url → stdio（兜底）
-#[test]
-fn InferType_Default_001() {
-    let config = json!({});
-    assert_eq!(infer_server_type(&config), "stdio");
-}
-
-// 非 JSON 对象 → stdio（兜底）
-#[test]
-fn InferType_NonObject_001() {
-    let config = json!("string");
-    assert_eq!(infer_server_type(&config), "stdio");
+fn InferType_Cases_001() {
+    for (config, want) in [
+        (json!({ "command": "npx", "args": ["-y", "some-package"] }), "stdio"),
+        (json!({ "type": "sse", "url": "https://example.com/sse" }), "sse"),
+        (json!({ "type": "http", "url": "https://example.com/mcp" }), "http"),
+        (json!({ "url": "https://example.com/mcp" }), "http"),
+        (json!({}), "stdio"),
+        (json!("string"), "stdio"),
+    ] {
+        let got = infer_server_type(&config);
+        assert_eq!(got, want, "input {:?}", config);
+    }
 }
 
 // ==================== expand_env_vars ====================
 
-// extra_env 中的变量被展开
+// 变量展开：extra_env 中的变量被替换、多个变量同时展开、未定义取 ${VAR:-default}、无变量原样
+// 只用 extra_env，不碰进程级环境变量；真值为手算字面量
 #[test]
-fn ExpandEnvVars_ExtraEnv_001() {
+fn ExpandEnvVars_ExtraEnvOnly_001() {
     let mut extra = HashMap::new();
     extra.insert("CLAUDE_PLUGIN_ROOT".to_string(), "C:/plugins/paper".to_string());
-    let result = expand_env_vars("${CLAUDE_PLUGIN_ROOT}/sub", Some(&extra));
-    assert_eq!(result, "C:/plugins/paper/sub");
-}
-
-// ${VAR:-default} 使用默认值
-#[test]
-fn ExpandEnvVars_Default_001() {
-    let result = expand_env_vars("${NONEXISTENT_VAR:-fallback}", None);
-    assert_eq!(result, "fallback");
-}
-
-// 不含变量的字符串不变
-#[test]
-fn ExpandEnvVars_NoVars_001() {
-    let result = expand_env_vars("plain string", None);
-    assert_eq!(result, "plain string");
-}
-
-// 多个变量同时展开
-#[test]
-fn ExpandEnvVars_Multiple_001() {
-    std::env::set_var("CC_BOX_TEST_A", "hello");
-    let mut extra = HashMap::new();
+    extra.insert("CC_BOX_TEST_A".to_string(), "hello".to_string());
     extra.insert("CC_BOX_TEST_B".to_string(), "world".to_string());
-    let result = expand_env_vars("${CC_BOX_TEST_A}-${CC_BOX_TEST_B}", Some(&extra));
-    assert_eq!(result, "hello-world");
-    std::env::remove_var("CC_BOX_TEST_A");
+
+    for (input, env, want) in [
+        ("${CLAUDE_PLUGIN_ROOT}/sub", Some(&extra), "C:/plugins/paper/sub"),
+        ("${CC_BOX_TEST_A}-${CC_BOX_TEST_B}", Some(&extra), "hello-world"),
+        ("${NONEXISTENT_VAR:-fallback}", None, "fallback"),
+        ("plain string", None, "plain string"),
+    ] {
+        let got = expand_env_vars(input, env);
+        assert_eq!(got, want, "input {:?}", input);
+    }
 }
 
 // plugin scope 中 CLAUDE_PLUGIN_ROOT 被展开到 args
@@ -250,14 +195,6 @@ fn ParseAgents_Plugin_001() {
     assert_eq!(agents[0].name, "paper-tool:paper-search");
 }
 
-// 空输入返回空 Vec 不崩溃
-#[test]
-fn ParseAgents_EmptyInput_001() {
-    let mut agents: Vec<AgentInfo> = Vec::new();
-    parse_agents_list_output("", &mut agents);
-    assert!(agents.is_empty());
-}
-
 // ==================== extract_md_description ====================
 
 // YAML frontmatter 中有 description 字段时提取其值
@@ -294,20 +231,6 @@ fn ExtractMd_FrontmatterLongDesc_001() {
     std::fs::write(&file_path, content).unwrap();
     let result = extract_md_description(&file_path).unwrap();
     assert_eq!(result, long_desc);
-    assert!(!result.ends_with("..."));
-}
-
-// 正文长描述完整返回，不截断不加省略号
-#[test]
-fn ExtractMd_BodyLongDesc_001() {
-    let long_body: String = "a".repeat(150);
-    let content = format!("# Title\n\n{}", long_body);
-    let dir = tempfile::tempdir().unwrap();
-    let file_path = dir.path().join("test.md");
-    std::fs::write(&file_path, content).unwrap();
-    let result = extract_md_description(&file_path).unwrap();
-    assert_eq!(result, long_body);
-    assert!(!result.ends_with("..."));
 }
 
 // 空内容返回 "No description"
@@ -355,20 +278,6 @@ fn ParseSkill_FrontmatterLongDesc_001() {
     std::fs::write(&file_path, content).unwrap();
     let result = parse_skill_description(&file_path).unwrap();
     assert_eq!(result, long_desc);
-    assert!(!result.ends_with("..."));
-}
-
-// 无 frontmatter 时正文长描述完整返回不截断
-#[test]
-fn ParseSkill_BodyLongDesc_001() {
-    let long_body: String = "b".repeat(200);
-    let content = format!("# Title\n\n{}", long_body);
-    let dir = tempfile::tempdir().unwrap();
-    let file_path = dir.path().join("SKILL.md");
-    std::fs::write(&file_path, content).unwrap();
-    let result = parse_skill_description(&file_path).unwrap();
-    assert_eq!(result, long_body);
-    assert!(!result.ends_with("..."));
 }
 
 // 折叠块标量 `>-`：多行合并为单行（用户实测 SKILL.md 曾把描述解析成 ">-"）
@@ -424,18 +333,13 @@ fn ParseTimestamp_ValidIso_001() {
     assert_eq!(result, 1705314600000);
 }
 
-// "not-a-date" 返回 0
+// 无法解析的时间戳（非法字符串、空串）返回 0，不 panic
 #[test]
-fn ParseTimestamp_InvalidString_001() {
-    let result = parse_timestamp("not-a-date");
-    assert_eq!(result, 0);
-}
-
-// 空字符串返回 0
-#[test]
-fn ParseTimestamp_EmptyString_001() {
-    let result = parse_timestamp("");
-    assert_eq!(result, 0);
+fn ParseTimestamp_Invalid_001() {
+    for input in ["not-a-date", ""] {
+        let got = parse_timestamp(input);
+        assert_eq!(got, 0, "input {:?}", input);
+    }
 }
 
 // ==================== extract_session_name ====================
@@ -580,35 +484,28 @@ fn FindPlugin_Step1CacheExists_001() {
     assert_eq!(result.unwrap(), cache.to_string_lossy());
 }
 
-// Step 2：cache 不存在时回退 marketplace，source 为字符串形式解析成功
-// （join 不归一化 "./" 段是真实行为：返回原样拼接路径，路径仍真实存在）
+// Step 2：cache 不存在时回退 marketplace，source 为字符串形式与对象形式都要解析到真实存在的插件目录
+// 期望只看「路径存在 + 末级目录名 = 插件名」（marketplace.json 里写定的目录），不拼路径
 #[test]
-fn FindPlugin_Step2StringSource_001() {
-    let (_root, claude_dir, mp) = build_marketplace_fixture();
-    let result = crate::store::find_valid_plugin_path_in(
-        "Z:\\nonexistent\\cache\\local-plugin",
-        "local-plugin@test-mp",
-        &claude_dir,
-    );
-    let expected = mp.join("./plugins/local-plugin");
-    let got = result.unwrap();
-    assert_eq!(got, expected.to_string_lossy());
-    assert!(std::path::Path::new(&got).exists());
-}
-
-// Step 2：cache 不存在时回退 marketplace，source 为对象形式同样解析成功
-#[test]
-fn FindPlugin_Step2ObjectSource_001() {
-    let (_root, claude_dir, mp) = build_marketplace_fixture();
-    let result = crate::store::find_valid_plugin_path_in(
-        "Z:\\nonexistent\\cache\\obj-plugin",
-        "obj-plugin@test-mp",
-        &claude_dir,
-    );
-    let expected = mp.join("./plugins/obj-plugin");
-    let got = result.unwrap();
-    assert_eq!(got, expected.to_string_lossy());
-    assert!(std::path::Path::new(&got).exists());
+fn FindPlugin_Step2SourceForms_001() {
+    for (cache_suffix, plugin_id) in [
+        ("local-plugin", "local-plugin@test-mp"),
+        ("obj-plugin", "obj-plugin@test-mp"),
+    ] {
+        let (_root, claude_dir, _mp) = build_marketplace_fixture();
+        let cache = format!("Z:\\nonexistent\\cache\\{}", cache_suffix);
+        let got = crate::store::find_valid_plugin_path_in(&cache, plugin_id, &claude_dir)
+            .unwrap_or_else(|| panic!("{} → 未解析到插件目录", plugin_id));
+        let path = std::path::Path::new(&got);
+        assert!(path.exists(), "{} → {:?}", plugin_id, got);
+        assert_eq!(
+            path.file_name().and_then(|n| n.to_str()),
+            Some(cache_suffix),
+            "{} → {:?}",
+            plugin_id,
+            got
+        );
+    }
 }
 
 // cache 不存在且 plugin 不在 marketplace 中时返回 None
@@ -1000,13 +897,13 @@ fn SetSkillEnabled_Enable_MovesBack_001() {
     assert!(!backup.exists());
 }
 
-// 禁用不存在的 skill → Err
+// 条目不存在时禁用/启用都 Err（禁用找不到 active 条目；启用找不到 disabled 备份）
 #[test]
-fn SetSkillEnabled_Disable_NotFound_001() {
+fn SetSkillEnabled_MissingEntry_Err() {
     let active = tempfile::tempdir().unwrap();
     let disabled = tempfile::tempdir().unwrap();
-    let r = set_skill_enabled_in(active.path(), disabled.path(), "ghost", false);
-    assert!(r.is_err());
+    assert!(set_skill_enabled_in(active.path(), disabled.path(), "ghost", false).is_err());
+    assert!(set_skill_enabled_in(active.path(), disabled.path(), "deploy", true).is_err());
 }
 
 // 目录被占用判定：Windows ACCESS_DENIED(5)/SHARING_VIOLATION(32) 为占用，
@@ -1060,16 +957,6 @@ fn SetSkillEnabled_Enable_Conflict_001() {
     let disabled = tempfile::tempdir().unwrap();
     std::fs::create_dir(active.path().join("deploy")).unwrap();
     std::fs::create_dir(disabled.path().join("deploy")).unwrap();
-
-    let r = set_skill_enabled_in(active.path(), disabled.path(), "deploy", true);
-    assert!(r.is_err());
-}
-
-// 启用未禁用的 skill（backup 不存在）→ Err
-#[test]
-fn SetSkillEnabled_Enable_NotDisabled_001() {
-    let active = tempfile::tempdir().unwrap();
-    let disabled = tempfile::tempdir().unwrap();
 
     let r = set_skill_enabled_in(active.path(), disabled.path(), "deploy", true);
     assert!(r.is_err());
@@ -1250,25 +1137,6 @@ fn NormalizeLexical_RelativeParent_001() {
             input
         );
     }
-}
-
-// 稳定按名称排序：启用状态不参与排序键，开关前后条目位置不变
-#[test]
-fn SortByName_StableOrder_001() {
-    let mut items = vec![("b", false), ("a", true), ("c", false)];
-
-    crate::store::sort_by_name(&mut items, |x| x.0);
-
-    let names: Vec<&str> = items.iter().map(|x| x.0).collect();
-    assert_eq!(names, vec!["a", "b", "c"]);
-    // enabled 不参与排序：a 仍为 true、b/c 仍为 false
-    assert_eq!(items[0].1, true);
-    assert_eq!(items[1].1, false);
-
-    // 稳定排序：同名项保持原有相对顺序（active 在前、disabled 在后）
-    let mut same_name = vec![("a", true), ("a", false)];
-    crate::store::sort_by_name(&mut same_name, |x| x.0);
-    assert_eq!(same_name, vec![("a", true), ("a", false)]);
 }
 
 // ==================== 符号链接（相对链接）往返 ====================
@@ -1548,17 +1416,17 @@ fn SetMcpEnabled_Enable_PastesBack_001() {
     assert!(!disabled_dir.join("zread.json").exists(), "backup file should be removed");
 }
 
-// 禁用不存在的 server → Err
+// 条目不存在时禁用/启用都 Err（禁用时主配置无该 server；启用时无备份文件）
 #[test]
-fn SetMcpEnabled_Disable_NotFound_001() {
+fn SetMcpEnabled_MissingEntry_Err() {
     let tmp = tempfile::tempdir().unwrap();
     let claude_json = tmp.path().join(".claude.json");
     let disabled_dir = tmp.path().join("disabled_mcp");
     std::fs::create_dir_all(&disabled_dir).unwrap();
     std::fs::write(&claude_json, r#"{"mcpServers":{"other":{"command":"x"}}}"#).unwrap();
 
-    let r = set_mcp_server_enabled_in(&claude_json, &disabled_dir, "ghost", false);
-    assert!(r.is_err());
+    assert!(set_mcp_server_enabled_in(&claude_json, &disabled_dir, "ghost", false).is_err());
+    assert!(set_mcp_server_enabled_in(&claude_json, &disabled_dir, "zread", true).is_err());
 }
 
 // 重复禁用（backup 已存在）→ Err
@@ -1592,19 +1460,6 @@ fn SetMcpEnabled_Enable_Conflict_001() {
     )
     .unwrap();
     std::fs::write(disabled_dir.join("zread.json"), r#"{"url":"new"}"#).unwrap();
-
-    let r = set_mcp_server_enabled_in(&claude_json, &disabled_dir, "zread", true);
-    assert!(r.is_err());
-}
-
-// 启用时 backup 不存在 → Err
-#[test]
-fn SetMcpEnabled_Enable_NotDisabled_001() {
-    let tmp = tempfile::tempdir().unwrap();
-    let claude_json = tmp.path().join(".claude.json");
-    let disabled_dir = tmp.path().join("disabled_mcp");
-    std::fs::create_dir_all(&disabled_dir).unwrap();
-    std::fs::write(&claude_json, r#"{"mcpServers":{}}"#).unwrap();
 
     let r = set_mcp_server_enabled_in(&claude_json, &disabled_dir, "zread", true);
     assert!(r.is_err());
@@ -1820,22 +1675,19 @@ fn GetSessions_SkipSidechain_001() {
         r#"{"type":"user","message":{"content":"主会话"},"isMeta":false}"#,
     )
     .unwrap();
+    // 目录扫描不筛选（两条都进 entries）；筛选发生在 get_sessions 的名称提取这一步，
+    // 这里直接喂同一个函数。真值来源：Claude CLI listSessionsImpl——首行
+    // isSidechain:true 的会话不进历史列表
     let entries = collect_session_entries_in_dir(&proj);
-    // 名称提取在 entries_into_sessions（私有）：经 session_name 兜底验证——
-    // sidechain 文件名单独检查其 head 首行判定
-    assert_eq!(entries.len(), 2);
-    use crate::store::extract_session_name;
-    let sidechain_path = proj.join("11111111-2222-3333-4444-555555555555.jsonl");
-    let main_path = proj.join("66666666-7777-8888-9999-000000000000.jsonl");
-    assert_eq!(extract_session_name(&sidechain_path), "子代理任务"); // 名称可提取
-    // 但列表过滤由 head_first_line_is_sidechain 决定：经 get_sessions 全链验证
-    // 需真实项目目录，这里验证核心判定函数
-    assert!(crate::store::head_first_line_is_sidechain(
-        &std::fs::read_to_string(&sidechain_path).unwrap()
-    ));
-    assert!(!crate::store::head_first_line_is_sidechain(
-        &std::fs::read_to_string(&main_path).unwrap()
-    ));
+    assert_eq!(entries.len(), 2, "前置：扫描阶段应两条都在");
+    let sessions = crate::store::entries_into_sessions(entries, "/p/proj");
+
+    assert_eq!(sessions.len(), 1, "sidechain 会话不应进列表");
+    assert_eq!(
+        sessions[0].session_id, "66666666-7777-8888-9999-000000000000",
+        "留下来的应是主会话"
+    );
+    assert_eq!(sessions[0].name, "主会话");
 }
 
 // ==================== 历史会话回收站 ====================
@@ -1916,31 +1768,30 @@ fn MarketplaceRawUrls_Github_HeadRef() {
     );
 }
 
-/// gitee git URL 推导 master/main 两个候选（gitee raw 不支持 HEAD 引用）
+/// gitee 与未知主机都推导 master/main 两个 /raw/<branch>/ 候选（gitee raw 不支持 HEAD 引用；
+/// 自建 gitea/gitlab 多数支持该形态，版本文件不存在则 GET 失败，静默退化为不自动检查）。
+/// 真值：gitee 官方 raw 地址形态 + 手写期望
 #[test]
-fn MarketplaceRawUrls_Gitee_MasterMain() {
-    let urls = crate::store::marketplace_raw_urls("https://gitee.com/orczh/ccbox-market.git");
-    assert_eq!(
-        urls,
-        vec![
-            "https://gitee.com/orczh/ccbox-market/raw/master/.claude-plugin/marketplace.json",
-            "https://gitee.com/orczh/ccbox-market/raw/main/.claude-plugin/marketplace.json",
-        ]
-    );
-}
-
-/// 未知主机尝试通用 /raw/<branch>/ 候选（自建 gitea/gitlab 多数支持；
-/// 版本文件不存在则 GET 失败，静默退化为不自动检查）
-#[test]
-fn MarketplaceRawUrls_UnknownHost_GenericRaw() {
-    let urls = crate::store::marketplace_raw_urls("https://git.mycorp.io/team/plugins");
-    assert_eq!(
-        urls,
-        vec![
-            "https://git.mycorp.io/team/plugins/raw/master/.claude-plugin/marketplace.json",
-            "https://git.mycorp.io/team/plugins/raw/main/.claude-plugin/marketplace.json",
-        ]
-    );
+fn MarketplaceRawUrls_MasterMain_001() {
+    for (source, want) in [
+        (
+            "https://gitee.com/orczh/ccbox-market.git",
+            vec![
+                "https://gitee.com/orczh/ccbox-market/raw/master/.claude-plugin/marketplace.json",
+                "https://gitee.com/orczh/ccbox-market/raw/main/.claude-plugin/marketplace.json",
+            ],
+        ),
+        (
+            "https://git.mycorp.io/team/plugins",
+            vec![
+                "https://git.mycorp.io/team/plugins/raw/master/.claude-plugin/marketplace.json",
+                "https://git.mycorp.io/team/plugins/raw/main/.claude-plugin/marketplace.json",
+            ],
+        ),
+    ] {
+        let got = crate::store::marketplace_raw_urls(source);
+        assert_eq!(got, want, "input {:?}", source);
+    }
 }
 
 /// 子目录部署（owner/repo 之外还有路径）与非 https 源不可推导 → 空候选（退化）

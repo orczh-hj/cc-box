@@ -33,40 +33,19 @@ describe('suppressNativeEditMenu（终端持焦抑制原生 Edit 菜单）', () 
     expect(suppressNativeEditMenu(null)).toBe(false)
     expect(suppressNativeEditMenu(window)).toBe(false)
   })
-
-  it('Suppress_ClassIsolation_004 — 同标签无该 class 不误伤', () => {
-    // 契约：判定只看 xterm-helper-textarea class，普通 textarea（如设置面板多行输入）
-    // 即使同为 textarea 也必须挂菜单，否则粘贴失效回归
-    const plain = document.createElement('textarea')
-    plain.className = 'some-other-input'
-    expect(suppressNativeEditMenu(plain)).toBe(false)
-  })
 })
 
 describe('nativeEditMenuSupported（平台守卫）', () => {
-  it('Supported_MacDesktop_001 — mac 桌面启用联动', async () => {
-    mocks.isMac = true
-    mocks.isTauri = true
+  // 仅 mac 桌面启用；浏览器远程无本地 NSMenu，Windows 无 NSMenu 拦截问题，均不启用
+  it.each([
+    ['mac 桌面启用联动', true, true, true],
+    ['浏览器远程模式不启用', true, false, false],
+    ['Windows 桌面不启用', false, true, false],
+  ])('Supported_PlatformGuard_001 %s', async (_, isMac, isTauri, expected) => {
+    mocks.isMac = isMac
+    mocks.isTauri = isTauri
     vi.resetModules()
     const mod = await import('@/utils/mac-edit-keys')
-    expect(mod.nativeEditMenuSupported).toBe(true)
-  })
-
-  it('Supported_BrowserRemote_002 — 浏览器远程模式不启用', async () => {
-    // 契约：远程模式无本地 NSMenu，联动与 invoke 均不应执行
-    mocks.isMac = true
-    mocks.isTauri = false
-    vi.resetModules()
-    const mod = await import('@/utils/mac-edit-keys')
-    expect(mod.nativeEditMenuSupported).toBe(false)
-  })
-
-  it('Supported_WindowsDesktop_003 — Windows 桌面不启用', async () => {
-    // 契约：Windows 无 NSMenu 拦截问题，WebView2 原生处理 Ctrl+C/V，不联动
-    mocks.isMac = false
-    mocks.isTauri = true
-    vi.resetModules()
-    const mod = await import('@/utils/mac-edit-keys')
-    expect(mod.nativeEditMenuSupported).toBe(false)
+    expect(mod.nativeEditMenuSupported).toBe(expected)
   })
 })

@@ -107,7 +107,7 @@ describe('reorder', () => {
     expect(store.providers.map(p => p.id)).toEqual(['id3', 'id1', 'id2'])
   })
 
-  // newOrder 中未包含的 provider 追加到末尾
+  // newOrder 中未包含的 provider 追加到末尾；空 newOrder 时全部追加，保持原顺序
   it('ProviderReorder_AppendMissing_001', async () => {
     const store = useProvidersStore()
     store.providers = [makeProvider('a'), makeProvider('b'), makeProvider('c'), makeProvider('d')]
@@ -115,26 +115,21 @@ describe('reorder', () => {
     await store.reorder(['c', 'a'])
 
     expect(store.providers.map(p => p.id)).toEqual(['c', 'a', 'b', 'd'])
-  })
-
-  // 设置空 newOrder 时所有 provider 保持原顺序
-  it('ProviderReorder_EmptyOrder_001', async () => {
-    const store = useProvidersStore()
-    const original = [makeProvider('x'), makeProvider('y'), makeProvider('z')]
-    store.providers = [...original]
 
     await store.reorder([])
 
-    expect(store.providers.map(p => p.id)).toEqual(['x', 'y', 'z'])
+    expect(store.providers.map(p => p.id)).toEqual(['c', 'a', 'b', 'd'])
   })
 })
 
 // ---------- providersByCategory ----------
 
 describe('providersByCategory', () => {
-  // 设置 3 个 provider 的 category 为 "official" 时归入同一组
+  // 设置 3 个 provider 的 category 为 "official" 时归入同一组；providers 为空时返回 {}
   it('ProviderByCat_Group_001', () => {
     const store = useProvidersStore()
+    expect(store.providersByCategory).toEqual({})
+
     store.providers = [
       makeProvider('p1', 'official'),
       makeProvider('p2', 'official'),
@@ -158,16 +153,6 @@ describe('providersByCategory', () => {
     expect(Object.keys(grouped)).toEqual(['custom', 'official'])
     expect(grouped['custom']).toHaveLength(1)
     expect(grouped['custom'][0].id).toBe('p1')
-  })
-
-  // providers 为空数组时返回 {}
-  it('ProviderByCat_EmptyStore_001', () => {
-    const store = useProvidersStore()
-    store.providers = []
-
-    const grouped = store.providersByCategory
-
-    expect(grouped).toEqual({})
   })
 })
 

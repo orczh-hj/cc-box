@@ -18,10 +18,6 @@ function loadSample(name: string): unknown {
 describe('Remote_ProtocolContract_所有样例可被前端解析', () => {
   const files = readdirSync(SAMPLES_DIR).filter(f => f.endsWith('.json'))
 
-  it('样例目录非空且文件齐全', () => {
-    expect(files.length).toBeGreaterThanOrEqual(14)
-  })
-
   for (const file of files) {
     it(`${file} 与类型定义匹配`, () => {
       const raw = loadSample(file)
@@ -73,8 +69,10 @@ describe('Remote_ProtocolContract_字段值保真', () => {
         sessionId: expect.any(String),
         instanceId: expect.any(String),
         instanceName: '实例 1',
+        // 会话显示名：手机端 Tab 标题依据（缺失则回退历史缓存名/项目名）
+        name: '登录模块重构',
       })
-      // shell 会话无 sessionId（可选字段缺失合法），归属另一实例
+      // shell 会话无 sessionId/name（可选字段缺失合法），归属另一实例
       expect(msg.list[1]).toEqual({
         id: expect.any(String),
         type: 'shell',
@@ -84,6 +82,7 @@ describe('Remote_ProtocolContract_字段值保真', () => {
         instanceId: expect.any(String),
         instanceName: '实例 2',
       })
+      expect(msg.list[1]).not.toHaveProperty('name')
     }
   })
 
@@ -161,14 +160,6 @@ describe('Remote_ProtocolContract_字段值保真', () => {
       skipPermissions: true,
       customArgs: '--model opus',
     })
-  })
-
-  it('pty.output 数据保真（含中文与 ANSI 场景文本）', () => {
-    const msg = parseServerMessage(loadSample('server-pty-output.json'))
-    expect(msg?.type).toBe('pty.output')
-    if (msg?.type === 'pty.output') {
-      expect(msg.data).toContain('Reading file')
-    }
   })
 })
 

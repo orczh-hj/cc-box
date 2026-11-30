@@ -1,8 +1,7 @@
 /**
  * remote-transport 连接与 revision 机制测试
  *
- * 覆盖：hello.ok 快照（connId/revision 基线）、state-changed 的
- * revision 单调过滤（旧事件不覆盖新状态）与跳变重同步。
+ * 覆盖：state-changed 的 revision 单调过滤（旧事件不覆盖新状态）与跳变重同步。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import type { Unlisten } from '../../src/api/transport'
@@ -71,20 +70,6 @@ describe('remote-transport 控制权与 revision', () => {
     un()
     return ws
   }
-
-  // hello.ok 快照：connId 与 revision 基线（per-session 化后无 controller 字段）
-  it('RemoteTransport_HelloOk快照_001', async () => {
-    const ws = await connect()
-    expect(remoteTransport.connId).toBe(7)
-    // hello 后应已发出 ping 之前的事件；连接保持
-    expect(ws.readyState).toBe(1)
-  })
-
-  // 旧桌面端 hello.ok 携带 controller 字段（deprecated）：解析不受影响、无人消费
-  it('RemoteTransport_旧帧controller字段被忽略_002', async () => {
-    await connect({ controller: null, connId: 9, revision: 0 })
-    expect(remoteTransport.connId).toBe(9)
-  })
 
   // 切换设备：旧 socket 必须被摘除回调并关闭，否则其 onclose 会按新 token
   // 再开一条连接（同 token 双连接互踢），在途帧也会串到新设备
@@ -378,6 +363,13 @@ describe('remote-transport 会话剥离分发（同类问题回归）', () => {
     const ws = await connect()
     // 先建立序号基线（模拟已收到输出）
     ws.serverSend({ type: 'session.attached', id: 'p9', cols: 80, rows: 24, tail: 'x', tailSeq: 4 })
+    // 基线生效：序号 <= 4 的输出视为快照重叠被丢弃
+    const out: Array<{ id: string; data: string }> = []
+    const unOut = (await remoteTransport.listen('pty-output', (p) => {
+      out.push(p as { id: string; data: string })
+    })) as Unlisten
+    ws.serverSend({ type: 'pty.output', id: 'p9', data: 'stale', seq: 2 })
+    expect(out).toEqual([])
     const got: Array<{ id: string; reason: string }> = []
     const un = (await remoteTransport.listen('session-detached', (p) => {
       got.push(p as { id: string; reason: string })
@@ -385,6 +377,10 @@ describe('remote-transport 会话剥离分发（同类问题回归）', () => {
     ws.serverSend({ type: 'session.detached', id: 'p9', reason: 'instance disconnected' })
     un()
     expect(got).toEqual([{ id: 'p9', reason: 'instance disconnected' }])
+    // 剥离后基线已清：重新接管时序号从头计的实时流不得被旧基线吞掉
+    ws.serverSend({ type: 'pty.output', id: 'p9', data: 'fresh', seq: 2 })
+    unOut()
+    expect(out).toEqual([{ id: 'p9', data: 'fresh' }])
   })
 })
 

@@ -57,19 +57,16 @@ describe('SkillsPanel 点击编辑打开弹窗', () => {
       global: { stubs: { Teleport: true, Transition: false } },
     })
     await flushPromises()
-    // 行卡片上的编辑按钮
-    const editBtn = w.find('[class*="skill"], [class*="item"] button, button')
-    // 逐个点按钮直到弹窗出现（按钮文案经 mockT 原样返回 key）
-    const buttons = w.findAll('button')
-    let opened = false
-    for (const b of buttons) {
-      await b.trigger('click')
-      await flushPromises()
-      if (w.findComponent({ name: 'SkillEditor' }).exists() === false) continue
-      // SkillEditor 内部 overlay
-      if (w.find('.editor-overlay').exists()) { opened = true; break }
-    }
-    expect(opened || w.find('.editor-overlay').exists()).toBe(true)
-    void editBtn
+    // 行卡片上的编辑按钮 → 编辑弹窗 visible 置真，且带入被点的 skill
+    const editBtn = w.find('.edit-btn')
+    expect(editBtn.exists()).toBe(true)
+    const editorBefore = w.findComponent({ name: 'SkillEditor' })
+    expect(editorBefore.props('visible')).toBe(false)
+
+    await editBtn.trigger('click')
+    await flushPromises()
+    const editor = w.findComponent({ name: 'SkillEditor' })
+    expect(editor.props('visible')).toBe(true)
+    expect(editor.props('skill')).toMatchObject({ name: 'demo' })
   })
 })

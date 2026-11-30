@@ -6,13 +6,26 @@ use serde_json::json;
 
 // ==================== parse_sse_response ====================
 
-// 解析含 data: 前缀的有效 SSE 行返回 Ok
+// SSE 的 data 行（冒号后带不带空格都一样）被解析为 JSON-RPC 响应，id 与 result 取自该行 JSON；
+// 真值：SSE 行格式 "data:<json>" + MCP JSON-RPC 响应结构
 #[test]
 fn ParseSse_ValidData_001() {
-    let body = r#"data:{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}"#;
-    let response = parse_sse_response(body).unwrap();
-    assert_eq!(response.id, 1);
-    assert!(response.result.is_some());
+    let cases = [
+        (
+            r#"data:{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}"#,
+            1u64,
+            Some(json!({"tools": []})),
+        ),
+        (r#"data: {"jsonrpc":"2.0","id":3,"result":{}}"#, 3, None),
+    ];
+    for (body, want_id, want_result) in cases {
+        let response = parse_sse_response(body)
+            .unwrap_or_else(|e| panic!("input {:?}: {:?}", body, e));
+        assert_eq!(response.id, want_id, "input {:?}", body);
+        if let Some(want) = want_result {
+            assert_eq!(response.result, Some(want), "input {:?}", body);
+        }
+    }
 }
 
 // data 中包含 error 对象时返回 Err
@@ -44,277 +57,205 @@ fn ParseSse_MultiLine_001() {
     assert_eq!(response.result.unwrap()["status"], "ok");
 }
 
-// data: 后有空格仍正确解析
-#[test]
-fn ParseSse_SpacedPrefix_001() {
-    let body = r#"data: {"jsonrpc":"2.0","id":3,"result":{}}"#;
-    let response = parse_sse_response(body).unwrap();
-    assert_eq!(response.id, 3);
-}
-
 // ==================== parse_server_info ====================
 
-// 从 serverInfo 提取 name=test, version=1.0
+// initialize 结果里的 serverInfo：name/version 取自同名键，缺 version 补空串，整个 serverInfo 缺失返回 None；
+// 真值：MCP initializeResult.serverInfo { name, version }
 #[test]
-fn ParseServerInfo_Complete_001() {
-    let result = json!({
-        "serverInfo": {"name": "test", "version": "1.0"}
-    });
-    let info = parse_server_info(&result).unwrap();
-    assert_eq!(info.name, "test");
-    assert_eq!(info.version, "1.0");
-}
-
-// 缺少 serverInfo 字段返回 None
-#[test]
-fn ParseServerInfo_Missing_001() {
-    let result = json!({"capabilities": {}});
-    assert!(parse_server_info(&result).is_none());
-}
-
-// serverInfo 中只有 name 时 version 为空字符串
-#[test]
-fn ParseServerInfo_Partial_001() {
-    let result = json!({"serverInfo": {"name": "partial"}});
-    let info = parse_server_info(&result).unwrap();
-    assert_eq!(info.name, "partial");
-    assert_eq!(info.version, "");
+fn ParseServerInfo_Fields_001() {
+    let cases = [
+        (
+            json!({"serverInfo": {"name": "test", "version": "1.0"}}),
+            Some(("test", "1.0")),
+        ),
+        (json!({"capabilities": {}}), None),
+        (json!({"serverInfo": {"name": "partial"}}), Some(("partial", ""))),
+    ];
+    for (result, want) in cases {
+        let got = parse_server_info(&result).map(|i| (i.name, i.version));
+        assert_eq!(
+            got,
+            want.map(|(n, v)| (n.to_string(), v.to_string())),
+            "input {:?}",
+            result
+        );
+    }
 }
 
 // ==================== parse_capabilities ====================
 
-// capabilities 含 tools 字段时 tools=true
+// initialize 结果里的 capabilities：三个能力位只看对应键是否存在，其它位不受影响；
+// 真值：MCP capabilities.tools / prompts / resources
 #[test]
-fn ParseCap_Tools_001() {
-    let result = json!({"capabilities": {"tools": {}}});
-    let caps = parse_capabilities(&result);
-    assert!(caps.tools);
-    assert!(!caps.prompts);
-    assert!(!caps.resources);
-}
-
-// capabilities 含 prompts 字段时 prompts=true
-#[test]
-fn ParseCap_Prompts_001() {
-    let result = json!({"capabilities": {"prompts": {}}});
-    let caps = parse_capabilities(&result);
-    assert!(!caps.tools);
-    assert!(caps.prompts);
-    assert!(!caps.resources);
-}
-
-// capabilities 含 resources 字段时 resources=true
-#[test]
-fn ParseCap_Resources_001() {
-    let result = json!({"capabilities": {"resources": {}}});
-    let caps = parse_capabilities(&result);
-    assert!(!caps.tools);
-    assert!(!caps.prompts);
-    assert!(caps.resources);
-}
-
-// 缺少 capabilities 时三个字段均为 false
-#[test]
-fn ParseCap_Missing_001() {
-    let result = json!({});
-    let caps = parse_capabilities(&result);
-    assert!(!caps.tools);
-    assert!(!caps.prompts);
-    assert!(!caps.resources);
+fn ParseCap_Fields_001() {
+    let cases = [
+        (json!({"capabilities": {"tools": {}}}), (true, false, false)),
+        (json!({"capabilities": {"prompts": {}}}), (false, true, false)),
+        (json!({"capabilities": {"resources": {}}}), (false, false, true)),
+        (json!({}), (false, false, false)),
+    ];
+    for (result, want) in cases {
+        let caps = parse_capabilities(&result);
+        assert_eq!(
+            (caps.tools, caps.prompts, caps.resources),
+            want,
+            "input {:?}",
+            result
+        );
+    }
 }
 
 // ==================== parse_tools ====================
 
-// 解析含 name 和 description 的工具列表
+// tools/list 结果：name 必取，description 缺则为 None，inputSchema 缺则为 None，无 tools 键得空列表；
+// 真值：MCP tools/list 的 Tool { name, description?, inputSchema }
 #[test]
-fn ParseTools_List_001() {
-    let response = serde_json::from_value(json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "result": {
-            "tools": [
-                {"name": "read_file", "description": "Read a file"},
-                {"name": "write_file", "description": "Write a file"}
-            ]
+fn ParseTools_Fields_001() {
+    let cases: Vec<(serde_json::Value, Vec<(&str, Option<&str>, bool)>)> = vec![
+        (
+            json!({
+                "tools": [
+                    {"name": "read_file", "description": "Read a file"},
+                    {"name": "write_file", "description": "Write a file"}
+                ]
+            }),
+            vec![
+                ("read_file", Some("Read a file"), false),
+                ("write_file", Some("Write a file"), false),
+            ],
+        ),
+        (json!({"tools": [{"name": "tool_a"}]}), vec![("tool_a", None, false)]),
+        (
+            json!({"tools": [{"name": "tool_b", "description": "desc"}]}),
+            vec![("tool_b", Some("desc"), false)],
+        ),
+        (json!({}), vec![]),
+    ];
+    for (result, want) in &cases {
+        let response = serde_json::from_value(json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": result
+        }))
+        .unwrap();
+        let tools = parse_tools(&response);
+        assert_eq!(tools.len(), want.len(), "input {:?}", result);
+        for (tool, (name, description, has_schema)) in tools.iter().zip(want) {
+            assert_eq!(tool.name, *name, "input {:?}", result);
+            assert_eq!(tool.description.as_deref(), *description, "input {:?}", result);
+            assert_eq!(tool.input_schema.is_some(), *has_schema, "input {:?}", result);
         }
-    }))
-    .unwrap();
-    let tools = parse_tools(&response);
-    assert_eq!(tools.len(), 2);
-    assert_eq!(tools[0].name, "read_file");
-    assert_eq!(tools[0].description, Some("Read a file".to_string()));
-    assert_eq!(tools[1].name, "write_file");
-    assert_eq!(tools[1].description, Some("Write a file".to_string()));
-}
-
-// 工具缺少 description 时为 None
-#[test]
-fn ParseTools_NoDesc_001() {
-    let response = serde_json::from_value(json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "result": {
-            "tools": [{"name": "tool_a"}]
-        }
-    }))
-    .unwrap();
-    let tools = parse_tools(&response);
-    assert_eq!(tools.len(), 1);
-    assert_eq!(tools[0].name, "tool_a");
-    assert!(tools[0].description.is_none());
-}
-
-// 工具缺少 inputSchema 时为 None
-#[test]
-fn ParseTools_NoSchema_001() {
-    let response = serde_json::from_value(json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "result": {
-            "tools": [{"name": "tool_b", "description": "desc"}]
-        }
-    }))
-    .unwrap();
-    let tools = parse_tools(&response);
-    assert_eq!(tools.len(), 1);
-    assert!(tools[0].input_schema.is_none());
-}
-
-// 无 tools 字段时返回空 Vec
-#[test]
-fn ParseTools_Empty_001() {
-    let response = serde_json::from_value(json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "result": {}
-    }))
-    .unwrap();
-    let tools = parse_tools(&response);
-    assert!(tools.is_empty());
+    }
 }
 
 // ==================== parse_prompts ====================
 
-// 解析含 arguments 数组的 prompt
+// prompts/list 结果：arguments 缺则为 None，argument 的 required 缺省为 false、显式 true/false 照取；
+// 真值：MCP prompts/list 的 Prompt { name, description?, arguments? } 与 PromptArgument { name, description?, required? }
 #[test]
-fn ParsePrompts_WithArgs_001() {
-    let response = serde_json::from_value(json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "result": {
-            "prompts": [{
-                "name": "greet",
-                "description": "Greet someone",
-                "arguments": [
-                    {"name": "target", "description": "Who to greet", "required": true}
-                ]
-            }]
+fn ParsePrompts_Fields_001() {
+    type Arg<'a> = (&'a str, Option<&'a str>, bool);
+    let cases: Vec<(serde_json::Value, Option<Vec<(&str, Option<&str>, Option<Vec<Arg>>)>>)> = vec![
+        (
+            json!({
+                "prompts": [{
+                    "name": "greet",
+                    "description": "Greet someone",
+                    "arguments": [
+                        {"name": "target", "description": "Who to greet", "required": true}
+                    ]
+                }]
+            }),
+            Some(vec![("greet", Some("Greet someone"), Some(vec![("target", Some("Who to greet"), true)]))]),
+        ),
+        (
+            json!({"prompts": [{"name": "simple_prompt", "description": "No args"}]}),
+            Some(vec![("simple_prompt", Some("No args"), None)]),
+        ),
+        (
+            json!({
+                "prompts": [{
+                    "name": "p",
+                    "arguments": [
+                        {"name": "opt_arg", "required": false},
+                        {"name": "req_arg", "required": true},
+                        {"name": "no_req"}
+                    ]
+                }]
+            }),
+            Some(vec![("p", None, Some(vec![
+                ("opt_arg", None, false),
+                ("req_arg", None, true),
+                ("no_req", None, false),
+            ]))]),
+        ),
+    ];
+    for (result, want) in &cases {
+        let response = serde_json::from_value(json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": result
+        }))
+        .unwrap();
+        let prompts = parse_prompts(&response);
+        let want_prompts = want.as_ref().map(|v| v.as_slice()).unwrap_or(&[]);
+        assert_eq!(prompts.len(), want_prompts.len(), "input {:?}", result);
+        for (p, (name, description, args)) in prompts.iter().zip(want_prompts) {
+            assert_eq!(p.name, *name, "input {:?}", result);
+            assert_eq!(p.description.as_deref(), *description, "input {:?}", result);
+            assert_eq!(p.arguments.is_some(), args.is_some(), "input {:?}", result);
+            let want_args = args.as_ref().map(|v| v.as_slice()).unwrap_or(&[]);
+            let got_args = p.arguments.as_deref().unwrap_or(&[]);
+            assert_eq!(got_args.len(), want_args.len(), "input {:?}", result);
+            for (a, (aname, adesc, required)) in got_args.iter().zip(want_args) {
+                assert_eq!(a.name, *aname, "input {:?}", result);
+                assert_eq!(a.description.as_deref(), *adesc, "input {:?}", result);
+                assert_eq!(a.required, *required, "input {:?}", result);
+            }
         }
-    }))
-    .unwrap();
-    let prompts = parse_prompts(&response);
-    assert_eq!(prompts.len(), 1);
-    assert_eq!(prompts[0].name, "greet");
-    let args = prompts[0].arguments.as_ref().unwrap();
-    assert_eq!(args.len(), 1);
-    assert_eq!(args[0].name, "target");
-    assert_eq!(args[0].description, Some("Who to greet".to_string()));
-    assert!(args[0].required);
-}
-
-// prompt 缺少 arguments 时为 None
-#[test]
-fn ParsePrompts_NoArgs_001() {
-    let response = serde_json::from_value(json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "result": {
-            "prompts": [{"name": "simple_prompt", "description": "No args"}]
-        }
-    }))
-    .unwrap();
-    let prompts = parse_prompts(&response);
-    assert_eq!(prompts.len(), 1);
-    assert!(prompts[0].arguments.is_none());
-}
-
-// argument 中 required 字段正确提取
-#[test]
-fn ParsePrompts_Required_001() {
-    let response = serde_json::from_value(json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "result": {
-            "prompts": [{
-                "name": "p",
-                "arguments": [
-                    {"name": "opt_arg", "required": false},
-                    {"name": "req_arg", "required": true},
-                    {"name": "no_req"}
-                ]
-            }]
-        }
-    }))
-    .unwrap();
-    let prompts = parse_prompts(&response);
-    let args = prompts[0].arguments.as_ref().unwrap();
-    assert!(!args[0].required);
-    assert!(args[1].required);
-    assert!(!args[2].required);
+    }
 }
 
 // ==================== parse_resources ====================
 
-// 解析含 uri 和 name 的资源列表
+// resources/list 结果：uri/name 取自同名键，mimeType 缺则为 None，无 resources 键得空列表；
+// 真值：MCP resources/list 的 Resource { uri, name, mimeType? }
 #[test]
-fn ParseRes_List_001() {
-    let response = serde_json::from_value(json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "result": {
-            "resources": [
-                {"uri": "file:///a.txt", "name": "a", "mimeType": "text/plain"},
-                {"uri": "file:///b.json", "name": "b", "mimeType": "application/json"}
-            ]
+fn ParseRes_Fields_001() {
+    let cases: Vec<(serde_json::Value, Vec<(&str, &str, Option<&str>)>)> = vec![
+        (
+            json!({
+                "resources": [
+                    {"uri": "file:///a.txt", "name": "a", "mimeType": "text/plain"},
+                    {"uri": "file:///b.json", "name": "b", "mimeType": "application/json"}
+                ]
+            }),
+            vec![
+                ("file:///a.txt", "a", Some("text/plain")),
+                ("file:///b.json", "b", Some("application/json")),
+            ],
+        ),
+        (
+            json!({"resources": [{"uri": "file:///c.txt", "name": "c"}]}),
+            vec![("file:///c.txt", "c", None)],
+        ),
+        (json!({}), vec![]),
+    ];
+    for (result, want) in &cases {
+        let response = serde_json::from_value(json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": result
+        }))
+        .unwrap();
+        let resources = parse_resources(&response);
+        assert_eq!(resources.len(), want.len(), "input {:?}", result);
+        for (r, (uri, name, mime)) in resources.iter().zip(want) {
+            assert_eq!(r.uri, *uri, "input {:?}", result);
+            assert_eq!(r.name, *name, "input {:?}", result);
+            assert_eq!(r.mime_type.as_deref(), *mime, "input {:?}", result);
         }
-    }))
-    .unwrap();
-    let resources = parse_resources(&response);
-    assert_eq!(resources.len(), 2);
-    assert_eq!(resources[0].uri, "file:///a.txt");
-    assert_eq!(resources[0].name, "a");
-    assert_eq!(resources[0].mime_type, Some("text/plain".to_string()));
-    assert_eq!(resources[1].uri, "file:///b.json");
-    assert_eq!(resources[1].mime_type, Some("application/json".to_string()));
-}
-
-// 资源缺少 mimeType 时为 None
-#[test]
-fn ParseRes_NoMime_001() {
-    let response = serde_json::from_value(json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "result": {
-            "resources": [{"uri": "file:///c.txt", "name": "c"}]
-        }
-    }))
-    .unwrap();
-    let resources = parse_resources(&response);
-    assert_eq!(resources.len(), 1);
-    assert!(resources[0].mime_type.is_none());
-}
-
-// 无 resources 字段时返回空 Vec
-#[test]
-fn ParseRes_Empty_001() {
-    let response = serde_json::from_value(json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "result": {}
-    }))
-    .unwrap();
-    let resources = parse_resources(&response);
-    assert!(resources.is_empty());
+    }
 }
 
 /// Windows `cmd /S /C` 命令行拼装：含空格的命令/参数必须加引号——

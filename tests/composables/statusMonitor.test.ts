@@ -262,14 +262,17 @@ describe('useStatusMonitor（消费 Rust hook-status）', () => {
       expect(tab.model).toBe('claude-sonnet-4-6')
     })
 
-    // sessionStart 无 sessionId（旧版桌面端/shell）不分配
+    // sessionStart 无 sessionId（旧版桌面端/shell）不分配，也不清掉已有 id
     it('StatusMonitor_SessionStart_NoSessionId_001', () => {
       createRunningTab('pty1')
       mountMonitor()
+      const store = useSessionStore()
+      store.assignSessionIdByPtyId('pty1', 'sid-existing', 'claude-sonnet-4-6')
 
       emit(makeStatus('sessionStart', 'pty1', { sessionId: null }))
 
-      expect(useSessionStore().getTabByPtyId('pty1')!.sessionId).toBeNull()
+      // 已关联的会话 id 不得被空 sessionId 抹掉（否则 transcript 与会话名追踪丢失）
+      expect(store.getTabByPtyId('pty1')!.sessionId).toBe('sid-existing')
     })
 
     // sessionEnd（clear/resume）：旧 sessionId 解除关联、释放认领（sessionIds）、

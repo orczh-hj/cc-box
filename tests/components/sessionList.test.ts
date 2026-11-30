@@ -49,6 +49,7 @@ describe('SessionList 多实例分组渲染', () => {
           tab({ tabId: 't2', ptyId: 'p2', instanceId: 'inst-2', instanceName: '实例 2' }),
           tab({ tabId: 't3', ptyId: 'p3', instanceId: 'inst-2', instanceName: '实例 2' }),
         ],
+        history: [hist],
         activeId: null,
       },
     })
@@ -56,8 +57,10 @@ describe('SessionList 多实例分组渲染', () => {
     expect(headers).toHaveLength(2)
     expect(headers[0].text()).toContain('实例 1')
     expect(headers[1].text()).toContain('实例 2')
-    // 全部 tab 条目渲染
-    expect(wrapper.findAllComponents({ name: 'SessionItem' }).length).toBe(3)
+    // 全部 tab 条目渲染；历史会话平铺在外（不属任何组，不增加组头）
+    const items = wrapper.findAllComponents({ name: 'SessionItem' })
+    expect(items.length).toBe(4)
+    expect(items.map(i => i.props('name'))).toContain('历史会话')
   })
 
   it('SessionList_DegradedRender_无实例字段平铺_002', () => {
@@ -94,26 +97,6 @@ describe('SessionList 多实例分组渲染', () => {
     expect(items.length).toBe(3)
     const names = items.map(i => i.props('name'))
     expect(names).toContain('proj')
-    expect(names).toContain('历史会话')
-  })
-
-  it('SessionList_HistoryNotGrouped_历史不参与分组_003', () => {
-    const wrapper = mount(SessionList, {
-      props: {
-        tabs: [
-          tab({ tabId: 't1', ptyId: 'p1', instanceId: 'inst-1', instanceName: '实例 1' }),
-          tab({ tabId: 't2', ptyId: 'p2', instanceId: 'inst-2', instanceName: '实例 2' }),
-        ],
-        history: [hist],
-        activeId: null,
-      },
-    })
-    // 两组 + 历史条目平铺在外（不属任何组）
-    expect(wrapper.findAll('.group-header')).toHaveLength(2)
-    const items = wrapper.findAllComponents({ name: 'SessionItem' })
-    expect(items.length).toBe(3)
-    // 历史条目在组外容器（session-list 直接子级遍历 flatItems）
-    const names = items.map(i => i.props('name'))
     expect(names).toContain('历史会话')
   })
 

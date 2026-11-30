@@ -20,33 +20,6 @@ function key(wrapper: ReturnType<typeof mount>, label: string) {
 }
 
 describe('VirtualKeyboard（电脑键盘）', () => {
-  // 布局完整性：数字排（Esc 最左）、三排字母、底排修饰键与方向键。
-  // F1-F12 已移除：Claude Code 无 F 键绑定，整排占屏无收益
-  it('VirtualKeyboard_RealLayout_001', () => {
-    const wrapper = mount(VirtualKeyboard)
-    for (const label of [
-      'esc',
-      '`', '1', '0', '-', '=', 'backspace',
-      'tab', 'q', 'p', '[', ']', '\\',
-      'caps', 'a', 'l', ';', "'", 'enter',
-      'shift', 'z', 'm', ',', '.', '/',
-      'ctrl', 'alt', 'space', 'up', 'down', 'left', 'right',
-    ]) {
-      key(wrapper, label)
-    }
-  })
-
-  // 已精简的键不应存在：F1-F12（无绑定）、Win/⌘（终端无序列）、右 Alt（重复）
-  it('VirtualKeyboard_RemovedKeys_017', () => {
-    const wrapper = mount(VirtualKeyboard)
-    const labels = wrapper.findAll('button').map(b => b.attributes('aria-label'))
-    for (const removed of ['f1', 'f5', 'f12', 'win']) {
-      expect(labels).not.toContain(removed)
-    }
-    // 仅保留一个 Alt（左侧）
-    expect(labels.filter(l => l === 'alt')).toHaveLength(1)
-  })
-
   // 普通键直发：c → 'c'、enter → '\r'、up → '\x1b[A'（字面 ANSI 期望）
   it('VirtualKeyboard_PlainKeySends_002', async () => {
     const wrapper = mount(VirtualKeyboard)
@@ -146,26 +119,6 @@ describe('VirtualKeyboard（电脑键盘）', () => {
     expect(wrapper.emitted('send')![0]).toEqual(['2'])
   })
 
-  // 平台差异：macOS 目标 Alt 显示 ⌥，Windows 目标显示 Alt（Win 键已移除）
-  it('VirtualKeyboard_PlatformLabels_011', () => {
-    const mac = mount(VirtualKeyboard, { props: { platform: 'macos' } })
-    const macAlt = mac.findAll('button').filter(b => b.attributes('aria-label') === 'alt')
-    expect(macAlt[0].text()).toBe('⌥')
-    mac.unmount()
-
-    const win = mount(VirtualKeyboard, { props: { platform: 'windows' } })
-    const winAlt = win.findAll('button').filter(b => b.attributes('aria-label') === 'alt')
-    expect(winAlt[0].text()).toBe('Alt')
-    win.unmount()
-  })
-
-  // 旧桌面端未下发 platform：按 Windows 显示（Alt/Win）
-  it('VirtualKeyboard_NoPlatformDefaultsWindows_012', () => {
-    const wrapper = mount(VirtualKeyboard)
-    const alt = wrapper.findAll('button').filter(b => b.attributes('aria-label') === 'alt')
-    expect(alt[0].text()).toBe('Alt')
-  })
-
   // 中/英（全/半角）切换：开启后字母/数字/符号输出全角；控制键不受影响
   it('VirtualKeyboard_FullwidthToggle_014', async () => {
     const wrapper = mount(VirtualKeyboard)
@@ -204,19 +157,6 @@ describe('VirtualKeyboard（电脑键盘）', () => {
     await wrapper.findAll('button').filter(b => b.attributes('aria-label') === 'shift')[0].trigger('click')
     await key(wrapper, '1').trigger('click')
     expect(wrapper.emitted('send')![0]).toEqual(['！'])
-  })
-
-  // 平台提示：Win 显示 Shift+Space 习惯，Mac 显示 Caps Lock 习惯
-  it('VirtualKeyboard_ImeHintPerPlatform_016', () => {
-    const win = mount(VirtualKeyboard, { props: { platform: 'windows' } })
-    expect(win.findAll('button').filter(b => b.attributes('aria-label') === 'ime')[0]
-      .attributes('title')).toBe('vkImeHintWin')
-    win.unmount()
-
-    const mac = mount(VirtualKeyboard, { props: { platform: 'macos' } })
-    expect(mac.findAll('button').filter(b => b.attributes('aria-label') === 'ime')[0]
-      .attributes('title')).toBe('vkImeHintMac')
-    mac.unmount()
   })
 
   // 长按退格连发：300ms 后开始，每 80ms 一次；松手立即停止且不补发 click

@@ -192,32 +192,21 @@ describe('remote-transport 配对入口（hashchange）', () => {
     expect(remoteTransport.connState).toBe(stateBefore)
   })
 
-  // relay 文案「device offline」：码已被消费，原因归设备离线
-  it('RemoteTransport_PairOfflineReason_006', async () => {
-    pairResponse({ ok: false, error: 'device offline' })
+  // relay 拒绝配对的文案 → 对应失败原因：
+  // 「device offline」码已被消费，归设备离线；「too many attempts, try later」同 IP 连续失败被临时锁定；
+  // 「invalid or expired code」码无效 / 已使用 / 已过期
+  it.each([
+    ['device offline', 'pair-device-offline'],
+    ['too many attempts, try later', 'pair-locked'],
+    ['invalid or expired code', 'pair-rejected'],
+  ])('RemoteTransport_PairFailReason_006（%s）', async (error, reason) => {
+    pairResponse({ ok: false, error })
     navigate(`/#pair=${PAIR_CODE}`)
     await new Promise(r => setTimeout(r, 0))
 
+    expect(remoteTransport.failReason).toBe(reason)
+    // 配对码被拒：连接进入失效态（显示覆盖层），不能停留在连接中
     expect(remoteTransport.connState).toBe('denied')
-    expect(remoteTransport.failReason).toBe('pair-device-offline')
-  })
-
-  // relay 文案「too many attempts, try later」：同 IP 连续失败被临时锁定
-  it('RemoteTransport_PairLockedReason_007', async () => {
-    pairResponse({ ok: false, error: 'too many attempts, try later' })
-    navigate(`/#pair=${PAIR_CODE}`)
-    await new Promise(r => setTimeout(r, 0))
-
-    expect(remoteTransport.failReason).toBe('pair-locked')
-  })
-
-  // relay 文案「invalid or expired code」：码无效 / 已使用 / 已过期
-  it('RemoteTransport_PairExpiredReason_008', async () => {
-    pairResponse({ ok: false, error: 'invalid or expired code' })
-    navigate(`/#pair=${PAIR_CODE}`)
-    await new Promise(r => setTimeout(r, 0))
-
-    expect(remoteTransport.failReason).toBe('pair-rejected')
   })
 
   // 配对请求本身失败（断网）：不是码的问题

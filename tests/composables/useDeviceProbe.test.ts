@@ -26,20 +26,15 @@ describe('useDeviceProbe 探测编排', () => {
     mod = await import('@/composables/useDeviceProbe')
   })
 
-  // 当前连接设备不探测（状态由主连接 connState 提供）
-  it('DeviceProbe_SkipActive_001', () => {
+  // 当前连接设备不探测（状态由主连接 connState 提供）；其余设备探测结果写入内存状态
+  it('DeviceProbe_SkipActive_001', async () => {
     probeMock.mockResolvedValue('online')
     mod.probeAll([A, B], A.id)
     expect(probeMock).toHaveBeenCalledTimes(1)
     expect(probeMock).toHaveBeenCalledWith(B)
     expect(mod.probeStatusOf(B)).toBe('checking')
     expect(mod.probeStatusOf(A)).toBeUndefined()
-  })
 
-  // 探测结果写入内存状态
-  it('DeviceProbe_StoreResult_002', async () => {
-    probeMock.mockResolvedValue('online')
-    mod.probeAll([A, B], A.id)
     await flush()
     expect(mod.probeStatusOf(B)).toBe('online')
   })

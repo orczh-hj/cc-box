@@ -38,18 +38,22 @@ function seedActiveTab() {
   sessionStore.activeTabId = 't1'
 }
 
-describe('TerminalHeader（项目名显示 + 浏览器模式窗口按钮隐藏）', () => {
+describe('TerminalHeader（统一只显示会话名 + 窗口按钮仅桌面渲染）', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     seedActiveTab()
   })
 
-  // 软件端（Tauri）只显示会话名，不显示项目名（用户决策：软件端不显示项目名）
-  it('Header_ShowsProjectAndSession_001', () => {
+  // 桌面 Tauri：header 显示当前会话名，项目名由窗口标题承载不拼接；
+  // 窗口管理按钮（置顶/左半屏/右半屏）渲染
+  it('Header_TauriShowsSessionAndWindowBtns_001', () => {
     mockEnv.isTauri = true
     const wrapper = mountHeader()
-    expect(wrapper.find('.header-project').exists()).toBe(false)
     expect(wrapper.find('.header-title').text()).toBe('会话A')
+    expect(wrapper.find('.header-project').exists()).toBe(false)
+    expect(wrapper.findAll('.window-btn')).toHaveLength(3)
+    expect(wrapper.find('.home-btn').exists()).toBe(true)
+    expect(wrapper.find('.conn-indicator').exists()).toBe(false)
   })
 
   // 浏览器远程端：统一只显示会话名（项目名由 document.title 承载，header 不再拼接）
@@ -58,13 +62,6 @@ describe('TerminalHeader（项目名显示 + 浏览器模式窗口按钮隐藏�
     const wrapper = mountHeader()
     expect(wrapper.find('.header-project').exists()).toBe(false)
     expect(wrapper.find('.header-title').text()).toBe('会话A')
-  })
-
-  // 桌面 Tauri：窗口管理按钮（置顶/左/右半屏）+ 返回齐全
-  it('Header_TauriWindowButtons_002', () => {
-    mockEnv.isTauri = true
-    const wrapper = mountHeader()
-    expect(wrapper.findAll('.header-btn')).toHaveLength(4)
   })
 
   // 浏览器模式（任意宽度）：窗口管理按钮不渲染，仅保留返回

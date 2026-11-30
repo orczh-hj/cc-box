@@ -109,9 +109,23 @@ describe('searchCorpus', () => {
   const { corpus, sections } = parseCorpus(text)
 
   it('SearchCorpus_1 多关键词 AND 语义：只含一词的章节不返回', () => {
+    // 语料里没有章节同时含 MCP 与 配置（MCP 只在 DOC_B「快速开始」，配置只在 DOC_A）→ AND 结果为空
     const hits = searchCorpus(corpus, sections, 'MCP 配置')
-    // DOC_B「快速开始」同时含 MCP 与 配置？——「配置」只出现在 DOC_A，故 AND 结果为空
-    expect(hits.map((h) => h.sectionTitle)).not.toContain('快速开始')
+    expect(hits).toEqual([])
+  })
+
+  it('SearchCorpus_9 两词章节返回、只含一词的章节不返回（同语料对照）', () => {
+    const text9 = buildCorpusText([
+      {
+        ty: 'docs',
+        key: 'x',
+        title: 'X',
+        body: '## MCP 配置\n在配置文件里声明 MCP 服务器。\n\n## 面板\nMCP 面板在侧边栏。',
+      },
+    ])
+    const { corpus: c, sections: s } = parseCorpus(text9)
+    const hits = searchCorpus(c, s, 'MCP 配置')
+    expect(hits.map((h) => h.sectionTitle)).toEqual(['MCP 配置'])
   })
 
   it('SearchCorpus_2 两词都含的章节返回', () => {

@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { attachImePositionSync, type ImeTerminalLike } from '@/utils/ime'
 
 interface FixtureOptions {
@@ -86,11 +86,13 @@ describe('attachImePositionSync', () => {
     const { term, textarea } = createFixture({
       cols: 80, rows: 24, screenWidth: 800, screenHeight: 480, cursorX: 5, cursorY: 3,
     })
+    const addEventListener = vi.spyOn(textarea, 'addEventListener')
     attachImePositionSync(term)
     attachImePositionSync(term)
-    // 挂两次仍只响应一次 compositionstart（第二次 attach 被短路，行为不变）
-    textarea.dispatchEvent(new CompositionEvent('compositionstart'))
-    expect(textarea.style.left).toBe('50px')
+    attachImePositionSync(term)
+    // 渲染回调每帧 attach，compositionstart 监听只能挂一次（重复挂 = 一次输入多次重定位）
+    expect(addEventListener).toHaveBeenCalledTimes(1)
+    expect(addEventListener).toHaveBeenCalledWith('compositionstart', expect.any(Function))
   })
 
   // open 前无 textarea → 不抛错、不挂接；textarea 出现后可正常挂接

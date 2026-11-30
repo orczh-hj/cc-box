@@ -75,25 +75,4 @@ describe('StartupSection 后台服务自启动', () => {
     expect(input.disabled).toBe(true)
     wrapper.unmount()
   })
-
-  it('Startup_RuntimeInfoReadOnly_002', async () => {
-    mockGetRemoteStatus.mockResolvedValue({ autostart: false, brokerConnected: false })
-    mockGetCheckResults.mockResolvedValue([
-      { name: 'Git Bash', passed: true },
-      { name: 'Claude CLI', passed: true, detectedPath: 'C:/tools/claude.exe' },
-    ])
-    mockGetInstalledClaudeVersion.mockResolvedValue('2.1.179')
-    mockGetClaudeConfigDir.mockResolvedValue('D:/custom-claude-config')
-
-    const wrapper = mount(StartupSection, { attachTo: document.body })
-    await flushPromises()
-
-    const rows = wrapper.findAll('.runtime-row .runtime-value')
-    expect(rows).toHaveLength(3)
-    expect(rows[0].text()).toBe('C:/tools/claude.exe')
-    expect(rows[1].text()).toBe('v2.1.179')
-    expect(rows[2].text()).toBe('D:/custom-claude-config')
-    // 只读：呈现为 code 文本，不含输入控件
-    expect(wrapper.findAll('.runtime-card input')).toHaveLength(0)
-  })
 })

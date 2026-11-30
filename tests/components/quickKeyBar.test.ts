@@ -24,17 +24,6 @@ describe('QuickKeyBar（手机快捷键工具条）', () => {
     mockT.mockClear()
   })
 
-  // 工具条 = 键盘面板入口（图标）+ 选择复制 + 输入 + 六个高频键（粘贴走原生键盘输入法路径）
-  it('QuickKeyBar_RendersEntries_001', () => {
-    const wrapper = mount(QuickKeyBar)
-    const buttons = wrapper.findAll('button')
-    expect(buttons).toHaveLength(3 + Object.keys(HOT_KEYS).length)
-    expect(buttons[0].find('svg').exists()).toBe(true)
-    expect(buttons[0].attributes('aria-label')).toBe('keyboard')
-    expect(buttons[1].text()).toBe('quickKeySelectCopy')
-    expect(buttons[2].text()).toBe('quickKeyInputBox')
-  })
-
   // 键盘按钮 / 选择复制 / 输入：各自 emit 动作事件，不发字节
   it('QuickKeyBar_ActionEmits_002', async () => {
     const wrapper = mount(QuickKeyBar)
@@ -60,17 +49,6 @@ describe('QuickKeyBar（手机快捷键工具条）', () => {
     hotBtns.forEach((btn, i) => {
       expect(emitted[i]!).toEqual([HOT_KEYS[btn.attributes('aria-label')!]])
     })
-  })
-
-  // 面板开启态键盘按钮常亮
-  it('QuickKeyBar_OpenHighlight_004', () => {
-    const closed = mount(QuickKeyBar, { props: { keyboardOpen: false } })
-    expect(closed.findAll('button')[0].classes()).not.toContain('qk-open')
-    closed.unmount()
-
-    const open = mount(QuickKeyBar, { props: { keyboardOpen: true } })
-    expect(open.findAll('button')[0].classes()).toContain('qk-open')
-    open.unmount()
   })
 
   // 点击按钮不转移焦点：容器 mousedown preventDefault

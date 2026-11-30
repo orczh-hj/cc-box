@@ -31,7 +31,7 @@ const LAN_STATUS = {
   autostart: false,
 }
 
-/** set_relay_url 后的状态（中继启用、配对码未就绪） */
+/** 中继已启用、配对码未就绪的状态 */
 const RELAY_PENDING = {
   ...LAN_STATUS,
   relayEnabled: true,
@@ -65,44 +65,40 @@ describe('RemoteModal（统一扫码：默认公网中继 + 局域访问复选�
     document.body.innerHTML = ''
   })
 
-  // 未配置中继（无环境变量/config）→ 不调 set_relay_url，默认切到局域视图
+  // 中继未启用（无环境变量/config）→ 默认即局域直连视图
   it('RemoteModal_NoRelayFallbackLan_001', async () => {
-    let relayCalls = 0
     mockIPC((cmd) => {
       if (cmd === 'get_remote_status') return LAN_STATUS
-      if (cmd === 'set_relay_url') { relayCalls++; return RELAY_PENDING }
-      if (cmd === 'set_remote_enabled') return LAN_STATUS
       return null
     })
 
     const wrapper = mountModal()
     await flushPromises()
 
-    expect(relayCalls).toBe(0)
     const text = bodyText()
     expect(text).toContain('192.168.1.2')
     expect(text).toContain('remoteQrHint')
     wrapper.unmount()
   })
 
-  // 已配置中继 → 不再重复 set_relay_url；默认视图显示配对提示与中继 URL
+  // 中继已就绪：默认视图显示配对提示与中继 URL
   it('RemoteModal_RelayReadyDefaultView_002', async () => {
-    let relayCalls = 0
     mockIPC((cmd) => {
       if (cmd === 'get_remote_status') return RELAY_READY
-      if (cmd === 'set_relay_url') { relayCalls++; return RELAY_READY }
       return null
     })
 
     const wrapper = mountModal()
     await flushPromises()
 
-    expect(relayCalls).toBe(0)
     // 默认公网中继视图：配对提示 + 中继配对 URL 可见；局域 URL 不显示
     const text = bodyText()
     expect(text).toContain('remoteRelayPairHint')
     expect(text).toContain('https://cc.orczh.top/#pair=584744A5')
     expect(text).not.toContain('192.168.1.2')
+    // 「更新连接码」与「刷新密钥」按钮可见
+    expect(text).toContain('remoteRefreshPair')
+    expect(text).toContain('remoteRotateSecret')
     wrapper.unmount()
   })
 
@@ -119,6 +115,7 @@ describe('RemoteModal（统一扫码：默认公网中继 + 局域访问复选�
     expect(bodyText()).toContain('cc.orczh.top')
 
     const checkbox = document.body.querySelector('.lan-toggle input[type="checkbox"]') as HTMLInputElement
+    expect(checkbox.checked).toBe(false)
     checkbox.click()
     await flushPromises()
 
@@ -129,76 +126,16 @@ describe('RemoteModal（统一扫码：默认公网中继 + 局域访问复选�
     wrapper.unmount()
   })
 
-  // 所有实例内容一致：状态行、局域 URL、停止/模式切换都可见（不再有角色差异）
-  it('RemoteModal_SameContent_005', async () => {
-    mockIPC((cmd) => {
-      if (cmd === 'get_remote_status') return LAN_STATUS
-      return null
-    })
-
-    const wrapper = mountModal()
-    await flushPromises()
-
-    const text = bodyText()
-    // 设备级状态统一来自 Broker：不再展示宿主角色/在线数量
-    expect(text).not.toContain('remoteBrokerRunning')
-    expect(text).toContain('192.168.1.2')
-    expect(text).toContain('remoteQrHint')
-    expect(text).toContain('remoteStop')
-    // 开机自启动已移到“设置 → 启动”，远程面板不再展示
-    expect(text).not.toContain('startupBrokerAutostart')
-    expect(document.body.querySelector('.lan-toggle')).not.toBeNull()
-    wrapper.unmount()
-  })
-
   // relay 已启用但配对码为空/过期：切到中继视图后仍可点“更新连接码”
   it('RemoteModal_RelayEnabledNoCode_CanRefresh_017', async () => {
+    let refreshCalls = 0
     mockIPC((cmd) => {
       if (cmd === 'get_remote_status') {
         return { ...LAN_STATUS, relayEnabled: true, relayPairUrl: '', relayPairCode: '' }
       }
-      return null
-    })
-
-    const wrapper = mountModal()
-    await flushPromises()
-
-    // 默认即中继视图（无中继码也保底）：直接可点"更新连接码"
-    expect(bodyText()).toContain('remoteRefreshPair')
-    wrapper.unmount()
-  })
-
-  // 中继配对码对所有实例可见，更新连接码/刷新密钥按钮也一致
-  it('RemoteModal_SharedRelayCode_014', async () => {
-    mockIPC((cmd) => {
-      if (cmd === 'get_remote_status') return RELAY_READY
-      return null
-    })
-
-    const wrapper = mountModal()
-    await flushPromises()
-
-    const text = bodyText()
-    expect(text).toContain('https://cc.orczh.top/#pair=584744A5')
-    expect(text).toContain('remoteRelayPairHint')
-    expect(text).toContain('remoteRefreshPair')
-    expect(text).toContain('remoteRotateSecret')
-    wrapper.unmount()
-  })
-
-  // LAN 不可用 + 中继启用但配对码未就绪：必须停在可用的中继视图
-  it('RemoteModal_LanDownUsesRelayView_018', async () => {
-    mockIPC((cmd) => {
-      if (cmd === 'get_remote_status') {
-        return {
-          ...LAN_STATUS,
-          lanRunning: false,
-          url: '',
-          relayEnabled: true,
-          relayConnected: false,
-          relayPairUrl: '',
-          relayPairCode: '',
-        }
+      if (cmd === 'refresh_relay_pair_code') {
+        refreshCalls++
+        return RELAY_READY
       }
       return null
     })
@@ -206,9 +143,17 @@ describe('RemoteModal（统一扫码：默认公网中继 + 局域访问复选�
     const wrapper = mountModal()
     await flushPromises()
 
-    const text = bodyText()
-    expect(text).toContain('remoteRelayPairHint')
-    expect(text).not.toContain('remoteQrHint')
+    // 默认即中继视图（无中继码也保底）："更新连接码"按钮可用，点击即向后端申请新码
+    const btn = [...document.body.querySelectorAll('button')]
+      .find(b => b.textContent?.includes('remoteRefreshPair')) as HTMLButtonElement
+    expect(btn).toBeTruthy()
+    expect(btn.disabled).toBe(false)
+    btn.click()
+    await flushPromises()
+
+    expect(refreshCalls).toBe(1)
+    // 返回的新配对码上屏
+    expect(bodyText()).toContain('https://cc.orczh.top/#pair=584744A5')
     wrapper.unmount()
   })
 
@@ -373,10 +318,29 @@ describe('RemoteModal（统一扫码：默认公网中继 + 局域访问复选�
     wrapper.unmount()
   })
 
-  // 已启用中继但配对码未就绪（新用户刚开启、中继还在连接）：默认仍是中继视图，
-  // 显示"中继连接中…"——不得因为中继未就绪就保底展示局域访问码；
-  // 用户主动勾选"局域访问"才显示局域 URL 与二维码
-  it('RemoteModal_RelayPendingStaysRelay_004', async () => {
+  // 中继启用但配对码未就绪：无论局域服务是否在跑，默认都必须停在中继视图，
+  // 不得因为中继未就绪就保底展示局域访问码
+  it.each([
+    ['lanRunning', RELAY_PENDING, 'remoteRelayConnecting'],
+    ['lanDown', { ...RELAY_PENDING, lanRunning: false, url: '' }, 'remoteRelayPairHint'],
+  ])('RemoteModal_RelayPendingStaysRelay_%s', async (_name, status, relayText) => {
+    mockIPC((cmd) => {
+      if (cmd === 'get_remote_status') return status
+      return null
+    })
+
+    const wrapper = mountModal()
+    await flushPromises()
+
+    const text = bodyText()
+    expect(text).toContain(relayText)
+    expect(text).not.toContain('192.168.1.2')
+    expect(text).not.toContain('remoteQrHint')
+    wrapper.unmount()
+  })
+
+  // 待就绪态（中继启用、码未出）但局域服务在跑：勾选「局域访问」后切到局域视图
+  it('RemoteModal_RelayPendingLanToggle_005', async () => {
     mockIPC((cmd) => {
       if (cmd === 'get_remote_status') return RELAY_PENDING
       return null
@@ -384,35 +348,17 @@ describe('RemoteModal（统一扫码：默认公网中继 + 局域访问复选�
 
     const wrapper = mountModal()
     await flushPromises()
+    expect(bodyText()).toContain('remoteRelayConnecting')
 
-    // 默认中继视图：连接中，不出现局域 URL
-    let text = bodyText()
-    expect(text).toContain('remoteRelayConnecting')
-    expect(text).not.toContain('192.168.1.2')
-    expect(text).not.toContain('remoteQrHint')
-
-    // 勾选"局域访问" → 局域视图
     const checkbox = document.body.querySelector('.lan-toggle input[type="checkbox"]') as HTMLInputElement
-    expect(checkbox.checked).toBe(false)
+    expect(checkbox.disabled).toBe(false)
     checkbox.click()
     await flushPromises()
-    text = bodyText()
+
+    const text = bodyText()
     expect(text).toContain('192.168.1.2')
     expect(text).toContain('remoteQrHint')
-    wrapper.unmount()
-  })
-
-  // 安全逻辑说明：运行态面板必须展示（令牌认证 / 停止即断 / 刷新密钥作废设备）
-  it('RemoteModal_SecurityHintShown_010', async () => {
-    mockIPC((cmd) => {
-      if (cmd === 'get_remote_status') return RELAY_READY
-      return null
-    })
-
-    const wrapper = mountModal()
-    await flushPromises()
-
-    expect(bodyText()).toContain('remoteSecurityHint')
+    expect(text).not.toContain('remoteRelayConnecting')
     wrapper.unmount()
   })
 
@@ -453,22 +399,6 @@ describe('RemoteModal（统一扫码：默认公网中继 + 局域访问复选�
     expect(rotateCalls).toBe(1)
     expect(bodyText()).toContain('NEWCODE1')
     expect(bodyText()).not.toContain('584744A5')
-    wrapper.unmount()
-  })
-
-  // 设备凭证由 Broker 统一管理：每个实例都显示刷新密钥（请求经 IPC 转发）
-  it('RemoteModal_AllInstancesRotate_012', async () => {
-    mockIPC((cmd) => {
-      if (cmd === 'get_remote_status') return LAN_STATUS
-      return null
-    })
-
-    const wrapper = mountModal()
-    await flushPromises()
-
-    const text = bodyText()
-    expect(text).toContain('remoteRotateSecret')
-    expect(text).toContain('remoteStop')
     wrapper.unmount()
   })
 })

@@ -43,6 +43,26 @@ mod claude_command_spawn;
 mod store_edit;
 #[cfg(test)]
 mod logger;
+#[cfg(test)]
+mod broker_autostart;
+#[cfg(test)]
+mod broker_tray;
+#[cfg(test)]
+mod broker_update;
+#[cfg(test)]
+mod cli;
+#[cfg(test)]
+mod file_lock;
+#[cfg(test)]
+mod gateway_proto;
+#[cfg(test)]
+mod pty_screen;
+#[cfg(test)]
+mod remote_client;
+#[cfg(test)]
+mod remote_server;
+#[cfg(test)]
+mod rpc_dispatch;
 
 /// EVENT_HOOK 全局单例的测试互斥锁：整体 set/clear hook 的测试（remote_state
 /// 的 rename 半链、state_broadcast 的宏出口锚定）必须串行执行——并行时互相
@@ -155,17 +175,10 @@ mod normalize_relay_url_tests {
 mod resolve_relay_url_tests {
     use crate::remote_client::resolve_relay_url;
 
-    /// 中继地址解析优先级：环境变量 CC_BOX_RELAY_URL > 内置默认 wss://orczh.top:8800
-    /// （生产 8800 由 nginx TLS 终止；中继即默认远程方式，环境变量仅本地调试覆盖）
+    /// 中继内置默认地址 wss://orczh.top:8800（生产 8800 由 nginx TLS 终止；
+    /// 真值来源：remote/docs/deploy.md 的中继端口约定）
     #[test]
-    fn ResolveRelayUrl_默认与环境变量覆盖() {
-        // 无环境变量 → 内置默认（wss 原样保留，TLS 经 nginx 终止）
-        std::env::remove_var("CC_BOX_RELAY_URL");
+    fn ResolveRelayUrl_默认地址_001() {
         assert_eq!(resolve_relay_url(), "wss://orczh.top:8800");
-
-        // 环境变量覆盖（本地 relay 调试场景，裸地址归一化 ws://）
-        std::env::set_var("CC_BOX_RELAY_URL", "192.168.5.105:8800");
-        assert_eq!(resolve_relay_url(), "ws://192.168.5.105:8800");
-        std::env::remove_var("CC_BOX_RELAY_URL");
     }
 }

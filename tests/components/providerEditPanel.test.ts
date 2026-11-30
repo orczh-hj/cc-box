@@ -83,21 +83,19 @@ describe('ProviderEditPanel 分层合并', () => {
     vi.clearAllMocks()
   })
 
-  it('ProviderEditPanel_ShowsEffective_001', async () => {
+  it('ProviderEditPanel_ToggleReversible_001', async () => {
     const wrapper = await mountPanel()
-    const value = editorValue(wrapper)
+
+    // 勾选态：编辑器展示继承值 + Provider 自有值
+    let value = editorValue(wrapper)
     expect(value.env.CLAUDE_CODE_SCROLL_SPEED).toBe('5')
     expect(value.effortLevel).toBe('high')
     expect(value.env.ANTHROPIC_AUTH_TOKEN).toBe('sk-test')
-  })
-
-  it('ProviderEditPanel_ToggleReversible_001', async () => {
-    const wrapper = await mountPanel()
 
     // 取消勾选 → 隐藏继承值
     await wrapper.find('input.toggle-checkbox').setValue(false)
     await nextTick()
-    let value = editorValue(wrapper)
+    value = editorValue(wrapper)
     expect(value.env.CLAUDE_CODE_SCROLL_SPEED).toBeUndefined()
     expect(value.effortLevel).toBeUndefined()
 

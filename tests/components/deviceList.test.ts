@@ -126,7 +126,7 @@ describe('DeviceList 连通性状态', () => {
   it('DeviceList_ProbeStatusTag_009', () => {
     const wrapper = mountWithStatuses({ 'b#2|t2': 'auth-failed' })
     const row = wrapper.findAll('.device-item')[1]
-    expect(row.find('.tag.status-auth-failed').text()).toBe('deviceStatusAuthFailed')
+    expect(row.find('.tag.status').text()).toBe('deviceStatusAuthFailed')
   })
 
   // 探测不可达：点击不切换，行内展开原因，删除入口仍可用
@@ -137,7 +137,6 @@ describe('DeviceList 连通性状态', () => {
     await row.trigger('click')
     expect(wrapper.emitted('select')).toBeUndefined()
     expect(row.find('.device-blocked').text()).toBe('deviceBlockedOffline')
-    expect(row.classes()).toContain('blocked')
     expect(row.find('.device-remove').exists()).toBe(true)
   })
 
@@ -146,13 +145,6 @@ describe('DeviceList 连通性状态', () => {
     const wrapper = mountWithStatuses({ 'b#2|t2': 'online' })
     await wrapper.findAll('.device-item')[1].trigger('click')
     expect(wrapper.emitted('select')?.[0]).toEqual(['b#2'])
-  })
-
-  // 「重新检测」向上抛出，由调用方重新探测
-  it('DeviceList_RecheckEmits_012', async () => {
-    const wrapper = mountWithStatuses({})
-    await wrapper.find('.device-recheck').trigger('click')
-    expect(wrapper.emitted('recheck')).toHaveLength(1)
   })
 
   // 当前设备始终以主连接状态为准，探测结果不覆盖

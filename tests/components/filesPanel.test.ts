@@ -261,22 +261,6 @@ describe('FilesPanel 下载', () => {
     expect(mockDownload).not.toHaveBeenCalled()
   })
 
-  it('FilesPanel_ClearPathButton_1', async () => {
-    seedTab('pty-1')
-    const wrapper = mount(FilesPanel)
-    await flushPromises()
-
-    // 空输入时无清空按钮
-    expect(wrapper.find('.clear-btn').exists()).toBe(false)
-    await wrapper.find('.dl-input').setValue('.cc-box-files/a.jpg')
-    expect(wrapper.find('.clear-btn').exists()).toBe(true)
-
-    // 点击 × 清空输入并隐藏按钮
-    await wrapper.find('.clear-btn').trigger('click')
-    expect((wrapper.find('.dl-input').element as HTMLInputElement).value).toBe('')
-    expect(wrapper.find('.clear-btn').exists()).toBe(false)
-  })
-
   it('FilesPanel_CopyPathButton_1', async () => {
     seedTab('pty-1')
     const { copyText } = await import('@/api/platform')

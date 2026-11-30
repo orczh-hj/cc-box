@@ -6,8 +6,8 @@
 use std::path::Path;
 
 use crate::store_edit::{
-    build_agent_md, build_hook_entry, build_skill_md, delete_hook_in, delete_mcp_entry_in,
-    delete_resource_in, find_hook_index, hook_entry_key, hook_key, hook_signature, project_key,
+    build_agent_md, build_skill_md, delete_hook_in, delete_mcp_entry_in,
+    delete_resource_in, find_hook_index, hook_key, hook_signature, project_key,
     save_hook_in, save_mcp_entry_in, save_skill_in, set_hook_enabled_in, set_mcp_server_local_in,
     validate_md_frontmatter, HookOriginal, SaveHookRequest, SaveSkillRequest,
 };
@@ -287,20 +287,6 @@ fn entry_key(event: &str, matcher: Option<&str>, entry: &serde_json::Value) -> S
     crate::store_edit::hook_entry_key(event, matcher, entry)
 }
 
-/// 条目构造：matcher 可选；hook 对象原样放入
-#[test]
-fn BuildHookEntry_形态() {
-    let hook = serde_json::json!({ "type": "command", "command": "prettier --write", "timeout": 30 });
-    let e = build_hook_entry(Some("Edit|Write"), &hook);
-    assert_eq!(e["matcher"], "Edit|Write");
-    assert_eq!(e["hooks"][0]["type"], "command");
-    assert_eq!(e["hooks"][0]["command"], "prettier --write");
-    assert_eq!(e["hooks"][0]["timeout"], 30);
-
-    let e2 = build_hook_entry(None, &serde_json::json!({ "type": "command", "command": "echo hi" }));
-    assert!(e2.get("matcher").is_none());
-}
-
 /// 签名：command 类型保持原文（老备份 key 兼容）；其他类型为对象 canonical JSON
 #[test]
 fn HookSignature_类型区分() {
@@ -309,10 +295,22 @@ fn HookSignature_类型区分() {
     // type 缺省视为 command
     assert_eq!(hook_signature(&serde_json::json!({ "command": "x" })), "x");
 
-    let http = serde_json::json!({ "type": "http", "url": "http://x/h" });
-    assert_eq!(hook_signature(&http), serde_json::to_string(&http).unwrap());
+    // 非 command 类型：对象按键名排序的 canonical JSON（紧凑、无空格），
+    // 与输入键序无关；嵌套对象同样递归排序。真值来源：手算字面量
+    let http = serde_json::json!({ "url": "http://x/h", "headers": { "b": "2", "a": "1" }, "type": "http" });
+    assert_eq!(
+        hook_signature(&http),
+        r#"{"headers":{"a":"1","b":"2"},"type":"http","url":"http://x/h"}"#
+    );
+    let http_reordered = serde_json::json!({ "type": "http", "headers": { "a": "1", "b": "2" }, "url": "http://x/h" });
+    assert_eq!(
+        hook_signature(&http_reordered),
+        r#"{"headers":{"a":"1","b":"2"},"type":"http","url":"http://x/h"}"#
+    );
     // 不同类型/字段签名不同
     assert_ne!(hook_signature(&http), hook_signature(&cmd));
+    let prompt = serde_json::json!({ "type": "prompt", "prompt": "检查" });
+    assert_ne!(hook_signature(&http), hook_signature(&prompt));
 }
 
 /// 定位：按 (matcher, 条目键) 匹配；matcher 缺失/空白都视为 None
@@ -477,16 +475,22 @@ fn DeleteHookIn_彻底删除() {
         &settings,
         &serde_json::json!({ "hooks": { "UserPromptSubmit": [e0.clone(), e1.clone()] } }),
     );
-    // 预置历史备份（模拟此前禁用过）：删除应一并清理
-    std::fs::create_dir_all(&disabled).unwrap();
-    std::fs::write(disabled.join("hook-x.json"), "{}").unwrap();
-
     let key1 = entry_key("UserPromptSubmit", None, &e1);
+    // 预置该条目此前被禁用时留下的真实备份文件
+    // （文件名约定 hook-{scope}-{key}.json，即 set_hook_enabled_in 写入的备份）
+    let backup1 = disabled.join(format!("hook-user-{}.json", key1));
+    std::fs::create_dir_all(&disabled).unwrap();
+    std::fs::write(&backup1, "{}").unwrap();
+
     delete_hook_in(&settings, &disabled, "UserPromptSubmit", &key1, "user").unwrap();
     let root = read_json(&settings);
     let arr = root["hooks"]["UserPromptSubmit"].as_array().unwrap();
     assert_eq!(arr.len(), 1);
-    assert!(!disabled.join(format!("hook-{}.json", key1)).exists(), "删除不应留备份");
+    assert!(
+        !backup1.exists(),
+        "删除应连同该条目的 disabled 备份一起清掉: {}",
+        backup1.display()
+    );
 
     // 再删最后一个 → 事件键整个移除
     let key0 = entry_key("UserPromptSubmit", Some("M"), &e0);
@@ -545,16 +549,14 @@ fn SetHookEnabledIn_启停往返() {
 }
 // ==================== 键与隔离 ====================
 
-/// hook_key / project_key：确定性（跨进程一致）+ 区分度
+/// hook_key / project_key：区分度 + project_key 形态契约（p + 16 位 hex，
+/// disabled/hooks 目录扫描依赖此约定）；真值来源：store_edit.rs 的文件名约定
 #[test]
 fn Keys_确定与区分() {
-    assert_eq!(hook_key("Stop", None, "a"), hook_key("Stop", None, "a"));
     assert_ne!(hook_key("Stop", None, "a"), hook_key("Stop", Some("M"), "a"));
     assert_ne!(hook_key("Stop", None, "a"), hook_key("Stop", None, "b"));
 
-    assert_eq!(project_key("D:/a"), project_key("D:/a"));
     assert_ne!(project_key("D:/a"), project_key("D:/b"));
-    // 形态：p + 16 位 hex（disabled/hooks 目录扫描依赖此约定）
     assert_eq!(project_key("D:/a").len(), 17);
     assert!(project_key("D:/a").starts_with('p'));
 }

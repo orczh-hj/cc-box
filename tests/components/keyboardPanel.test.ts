@@ -34,29 +34,24 @@ describe('KeyboardPanel（手机键盘三模式）', () => {
     expect(wrapper.emitted('update:activeTab')![0]).toEqual(['pc'])
   })
 
-  // 快捷键项直发字面序列：中断 Ctrl+C → \x03；换行 Ctrl+J → \x0a；
-  // 和弦 Ctrl+X Ctrl+K → \x18\x0b（Claude Code 文档定义的键位）
-  it('KeyboardPanel_ShortcutSendsBytes_003', async () => {
+  // 快捷键按功能名点按，发到 PTY 的字节必须是手写字面量（真值：Ctrl+字母 = 该字母的
+  // ASCII 码减 0x40、Esc = 0x1B；方向键 = VT 序列 CSI A/B/C/D，上 A、下 B、右 C、左 D）。
+  // 此前按 aria-label===bytes 找按钮再断言 emit 同一个 bytes，键位配错也测不出
+  it.each([
+    ['scInterrupt', '\x03'], // Ctrl+C = 0x03
+    ['scNewline', '\x0a'], // Ctrl+J = 0x0A
+    ['scCancelDialog', '\x1b'], // Esc
+    ['scMoveLeft', '\x1b[D'],
+    ['scPrevHistory', '\x1b[A'],
+    ['scNextHistory', '\x1b[B'],
+    ['scMoveRight', '\x1b[C'],
+    ['scKillAgents', '\x18\x0b'], // 和弦 Ctrl+X Ctrl+K
+  ])('KeyboardPanel_ShortcutSendsBytes_%s', async (label, bytes) => {
     const wrapper = mount(KeyboardPanel, { props: { activeTab: 'shortcuts' } })
-    await shortcutBtn(wrapper, '\x03').trigger('click')
-    await shortcutBtn(wrapper, '\x0a').trigger('click')
-    await shortcutBtn(wrapper, '\x18\x0b').trigger('click')
-    const emitted = wrapper.emitted('send')!
-    expect(emitted[0]).toEqual(['\x03'])
-    expect(emitted[1]).toEqual(['\x0a'])
-    expect(emitted[2]).toEqual(['\x18\x0b'])
-  })
-
-  // Esc 必须在列表中且位于常规控制组首位（Claude Code 文档：Esc 中断/关闭对话框），
-  // 高频键前置保证首屏可见
-  it('KeyboardPanel_EscPresent_012', async () => {
-    const wrapper = mount(KeyboardPanel, { props: { activeTab: 'shortcuts' } })
-    const escBtn = shortcutBtn(wrapper, '\x1b')
-    expect(escBtn.find('.kp-item-keys').text()).toBe('Esc')
-    const controlItems = wrapper.findAll('.kp-group')[0].findAll('.kp-item')
-    expect(controlItems[0].attributes('aria-label')).toBe('\x1b')
-    await escBtn.trigger('click')
-    expect(wrapper.emitted('send')![0]).toEqual(['\x1b'])
+    const btn = wrapper.findAll('.kp-item').find(b => b.find('.kp-item-label').text() === label)
+    expect(btn, `快捷键 ${label} 应存在`).toBeDefined()
+    await btn!.trigger('click')
+    expect(wrapper.emitted('send')).toEqual([[bytes]])
   })
 
   // 功能名渲染为文案、键位作为副标题（不把组合键当主文案）
@@ -103,26 +98,6 @@ describe('KeyboardPanel（手机键盘三模式）', () => {
     const wrapper = mount(KeyboardPanel, { props: { activeTab: 'shortcuts' } })
     const pasteBtn = wrapper.findAll('button').find(b => b.attributes('aria-label') === 'paste')
     expect(pasteBtn).toBeUndefined()
-  })
-
-  // 终端范围外的键不收录：退出会话(Ctrl+D)、外部编辑器(Ctrl+G)、暂停(Ctrl+Z)、
-  // 图像粘贴(Alt+V)、外部编辑器和弦(Ctrl+X Ctrl+E)
-  it('KeyboardPanel_ExcludesOutOfScopeKeys_010', () => {
-    const wrapper = mount(KeyboardPanel, { props: { activeTab: 'shortcuts' } })
-    const labels = wrapper.findAll('button').map(b => b.attributes('aria-label'))
-    for (const bytes of ['\x04', '\x07', '\x1a', '\x1bv', '\x18\x05']) {
-      expect(labels).not.toContain(bytes)
-    }
-  })
-
-  // 补充的非官方操作：光标左移 / 右移（终端常用，Claude 文档绑定表外）
-  it('KeyboardPanel_ExtraCursorKeys_011', async () => {
-    const wrapper = mount(KeyboardPanel, { props: { activeTab: 'shortcuts' } })
-    await shortcutBtn(wrapper, '\x1b[D').trigger('click')
-    await shortcutBtn(wrapper, '\x1b[C').trigger('click')
-    const emitted = wrapper.emitted('send')!
-    expect(emitted[0]).toEqual(['\x1b[D'])
-    expect(emitted[1]).toEqual(['\x1b[C'])
   })
 
   // 关闭按钮：emit close，不发字节

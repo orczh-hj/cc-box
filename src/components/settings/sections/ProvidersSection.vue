@@ -79,18 +79,6 @@
       @open-common-config="handleOpenCommonConfig"
     />
 
-    <!-- 删除确认对话框 -->
-    <div v-if="deleteConfirm" class="confirm-overlay" @click.self="deleteConfirm = null">
-      <div class="confirm-dialog">
-        <p class="confirm-text">{{ t('confirmDeleteProvider', { name: deleteConfirm.name }) }}</p>
-        <p class="confirm-hint">{{ t('irreversible') }}</p>
-        <div class="confirm-actions">
-          <button class="btn-cancel" @click="deleteConfirm = null">{{ t('cancel') }}</button>
-          <button class="btn-danger" @click="confirmDelete">{{ t('delete') }}</button>
-        </div>
-      </div>
-    </div>
-
     <!-- 测试结果对话框 -->
     <div v-if="testResult" class="confirm-overlay" @click.self="testResult = null">
       <div class="confirm-dialog">
@@ -121,6 +109,7 @@ import CommonConfigPanel from '../providers/CommonConfigPanel.vue'
 import ProviderEditPanel from '../providers/ProviderEditPanel.vue'
 import type { Provider, ProviderPreset } from '@/types/provider'
 import { useToast } from '@/composables/useToast'
+import { uiConfirm } from '@/composables/useConfirm'
 import { openClaudeUserSettings } from '@/api/provider'
 import { isTauriEnv } from '@/api/platform'
 
@@ -136,7 +125,6 @@ const toast = useToast()
 const isNewProvider = ref(false)
 const commonPanelInitialSettings = ref<Record<string, any> | null>(null)
 const providerSourceJson = ref<Record<string, any> | null>(null)
-const deleteConfirm = ref<Provider | null>(null)
 const testingId = ref<string | null>(null)
 const testResult = ref<{ success: boolean; message: string; latencyMs: number | null } | null>(null)
 const openingUserConfig = ref(false)
@@ -176,21 +164,20 @@ function handleEdit(provider: Provider) {
   isNewProvider.value = false
 }
 
+/** 删除 Provider：破坏性操作，先经项目统一确认框（uiConfirm，红色确认键），取消不删 */
 async function handleDelete(id: string) {
   const provider = providersStore.providers.find(p => p.id === id)
-  if (provider) {
-    deleteConfirm.value = provider
-  }
-}
-
-async function confirmDelete() {
-  if (!deleteConfirm.value) return
+  if (!provider) return
+  const ok = await uiConfirm(`${t('confirmDeleteProvider', { name: provider.name })}\n${t('irreversible')}`, {
+    danger: true,
+    okText: t('delete'),
+  })
+  if (!ok) return
   try {
-    await providersStore.remove(deleteConfirm.value.id)
+    await providersStore.remove(id)
   } catch (err) {
     console.error('Delete failed:', err)
   }
-  deleteConfirm.value = null
 }
 
 function handleTest(provider: Provider) {
@@ -417,18 +404,6 @@ async function handleImportCcSwitch() {
   font-family: var(--font-sans);
 }
 .confirm-actions .btn-cancel:hover { background: var(--hover-bg); }
-
-.btn-danger {
-  padding: 7px 18px;
-  background: var(--status-error);
-  color: #fff;
-  border: none;
-  border-radius: var(--radius-md);
-  font-size: 13px;
-  cursor: pointer;
-  font-family: var(--font-sans);
-}
-.btn-danger:hover { opacity: 0.9; }
 
 .test-success { color: var(--status-success, #22c55e); }
 .test-fail { color: var(--status-error, #ef4444); }

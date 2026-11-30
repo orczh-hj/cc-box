@@ -7,7 +7,7 @@
  *   输入反复报错）；解析失败返回 null，调用方提示并保留上一次有效值
  * - 两个方向都加 syncing 守卫，避免 watcher 回环
  */
-import { watch, type Ref } from 'vue'
+import { nextTick, watch, type Ref } from 'vue'
 
 export interface EditorFormSyncOptions<F> {
   form: Ref<F>
@@ -21,14 +21,17 @@ export interface EditorFormSyncOptions<F> {
 }
 
 export function useEditorFormSync<F>(opts: EditorFormSyncOptions<F>) {
-  /** 程序化写入时置位，watcher 见到即跳过 */
+  /** 程序化写入时置位，watcher 见到即跳过；watch 默认 pre flush 在 nextTick 才回调，
+   *  所以要等到下一 tick 再复位，同步置位又复位拦不住 watcher */
   let syncing = false
 
   /** 由表单重新生成文本（打开编辑器 / 表单改动时调用） */
   function regenerate(): void {
     syncing = true
     opts.text.value = opts.build(opts.form.value)
-    syncing = false
+    void nextTick().then(() => {
+      syncing = false
+    })
   }
 
   watch(
@@ -40,14 +43,16 @@ export function useEditorFormSync<F>(opts: EditorFormSyncOptions<F>) {
     { deep: true }
   )
 
-  /** 失焦时调用：解析成功则回填表单并返回 true，结构非法返回 false */
+  /** 失焦时调用：解析成功则回填表单并返回 true，结构非法返回 false
+   *  （不从 watcher 调用，不需要靠 syncing 防重入；否则同一 tick 内第二次提交会被误吞） */
   function commitFromText(): boolean {
-    if (syncing) return true
     const next = opts.parse(opts.text.value, opts.form.value)
     if (!next) return false
     syncing = true
     opts.form.value = next
-    syncing = false
+    void nextTick().then(() => {
+      syncing = false
+    })
     return true
   }
 

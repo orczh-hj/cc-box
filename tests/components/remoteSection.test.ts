@@ -13,8 +13,13 @@ vi.mock('qrcode', () => ({
   default: { toDataURL: vi.fn(async () => 'data:image/png;base64,mock') },
 }))
 
+// 二次确认结果按用例切换（vi.mock 工厂不能引用普通外部变量）
+const confirmMock = vi.hoisted(() => ({ ok: true, calls: [] as unknown[] }))
 vi.mock('@/composables/useConfirm', () => ({
-  uiConfirm: vi.fn(async () => true),
+  uiConfirm: (...a: unknown[]) => {
+    confirmMock.calls.push(a)
+    return Promise.resolve(confirmMock.ok)
+  },
 }))
 
 import RemoteSection from '@/components/settings/sections/RemoteSection.vue'
@@ -57,6 +62,8 @@ describe('RemoteSection（设置-远程：总开关 + 已配对设备列表）',
   beforeEach(() => {
     mockT.mockClear()
     document.body.innerHTML = ''
+    confirmMock.ok = true
+    confirmMock.calls = []
   })
 
   // 开启远程成功 → 列表重新拉取；失败时开关回弹为未勾选
@@ -118,6 +125,35 @@ describe('RemoteSection（设置-远程：总开关 + 已配对设备列表）',
     expect(removedSecret).toBe('a'.repeat(32))
     expect(document.body.textContent).not.toContain('remoteDeviceOnline')
     expect(buttons().some(b => b.textContent?.includes('remoteDeviceRemove'))).toBe(true)
+    // 破坏性操作：经统一确认框，且标为 danger
+    expect(confirmMock.calls).toEqual([['remoteDeviceRemoveConfirm', { danger: true }]])
+    wrapper.unmount()
+  })
+
+  // 移除设备：二次确认框里取消 → 不调 remove_paired_device，设备原样保留
+  it('RemoteSection_RemoveCancelKeepsDevice_005', async () => {
+    confirmMock.ok = false
+    let removeCalls = 0
+    mockIPC((cmd) => {
+      if (cmd === 'list_paired_devices') return TWO_DEVICES
+      if (cmd === 'remove_paired_device') {
+        removeCalls++
+        return REMAINING
+      }
+      if (cmd === 'get_remote_status') return DISABLED_STATUS
+      return null
+    })
+
+    const wrapper = mountSection()
+    await flushPromises()
+
+    const removeBtn = buttons().find(b => b.textContent?.includes('remoteDeviceRemove')) as HTMLButtonElement
+    removeBtn.click()
+    await flushPromises()
+
+    expect(confirmMock.calls).toHaveLength(1)
+    expect(removeCalls).toBe(0)
+    expect(buttons().filter(b => b.classList.contains('device-name'))).toHaveLength(2)
     wrapper.unmount()
   })
 

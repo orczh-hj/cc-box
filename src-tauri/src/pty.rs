@@ -1091,7 +1091,7 @@ impl PtyScreen {
 
 /// bash / PowerShell 共用的单引号包裹：单引号串内无任何展开（$、反引号等
 /// 字面处理），内部单引号以 `''` 转义。两平台语义一致，注入面收敛到一处。
-fn shell_quote(arg: &str) -> String {
+pub(crate) fn shell_quote(arg: &str) -> String {
     format!("'{}'", arg.replace('\'', "''"))
 }
 
@@ -1334,95 +1334,5 @@ pub(crate) fn run_claude_pty_command(
     }
 
     Ok((status.success(), full))
-}
-
-#[cfg(test)]
-mod once_command_tests {
-    use super::{PtyOut, PtyScreen, shell_quote};
-
-    // bash / PowerShell 单引号包裹：内部单引号以 '' 转义（POSIX 与 PowerShell
-    // 同语义），包裹后 $、反引号等一律字面处理——注入面收敛点
-    #[test]
-    fn ShellQuote_单引号转义_001() {
-        assert_eq!(shell_quote("abc"), "'abc'");
-        assert_eq!(shell_quote("it's"), "'it''s'");
-        assert_eq!(shell_quote(""), "''");
-        // 含 shell 元字符的来源被完整字面包裹
-        assert_eq!(shell_quote("a$(rm -rf)b`c`d e"), "'a$(rm -rf)b`c`d e'");
-    }
-
-    // 手动实测（需本机 claude CLI）：cargo test PtyOnce_live_plugin_list -- --ignored --nocapture
-    // CCBOX_DEBUG_PTY_RAW=1 时额外打印原始 PTY 字节（排查 spinner 序列残留）
-    #[test]
-    #[ignore]
-    fn PtyOnce_live_plugin_list() {
-        // 任意命令可用环境变量注入：CCBOX_PTY_TEST_ARGS="plugin,list"
-        let args: Vec<String> = std::env::var("CCBOX_PTY_TEST_ARGS")
-            .unwrap_or_else(|_| "plugin,list".into())
-            .split(',')
-            .map(str::to_string)
-            .collect();
-        let argrefs: Vec<&str> = args.iter().map(String::as_str).collect();
-        let (ok, full) = super::run_claude_pty_command(
-            &argrefs,
-            None,
-            std::time::Duration::from_secs(120),
-            |out| match out {
-                PtyOut::Line(l) => println!("LINE: {l:?}"),
-                PtyOut::Screen(s) => println!("SCREEN-RESET:\n{s}"),
-            },
-        )
-        .expect("pty run failed");
-        println!("success={ok}\n---FULL---\n{}", full);
-    }
-
-    // ESC[nC（光标右移）在提取时表现为空格——Ink TUI 用它画词间空格（实测根因）
-    #[test]
-    fn PtyScreen_CUF画空格_001() {
-        let mut s = PtyScreen::default();
-        s.feed("Installed\u{1b}[1Cplugins:\u{1b}[1C2 items");
-        assert_eq!(s.dump_lines(), vec!["Installed plugins: 2 items"]);
-    }
-
-    // CUP 绝对定位写两处，dump 按行还原（跳过中间全空行）
-    #[test]
-    fn PtyScreen_CUP定位还原_002() {
-        let mut s = PtyScreen::default();
-        s.feed("\u{1b}[3;3H❯\u{1b}[1Cplugin-a\u{1b}[6;5HVersion:\u{1b}[1C1.2.3");
-        assert_eq!(s.dump_lines(), vec!["  ❯ plugin-a", "    Version: 1.2.3"]);
-    }
-
-    // 清屏后重写：旧内容消失，只剩新帧（spinner 重绘的矩阵语义）
-    #[test]
-    fn PtyScreen_清屏重绘_003() {
-        let mut s = PtyScreen::default();
-        s.feed("\u{1b}[2J\u{1b}[H⠙ Installing\u{1b}[2J\u{1b}[H✔ Done");
-        assert_eq!(s.dump_lines(), vec!["✔ Done"]);
-    }
-
-    // 底部滚动：超出屏高的行顶出首行；结尾 \r\n 在底部同样滚动（真实终端语义）
-    #[test]
-    fn PtyScreen_底部滚动_004() {
-        let mut s = PtyScreen::new(40, 3);
-        s.feed("row1\r\nrow2\r\nrow3\r\nrow4\r\n");
-        assert_eq!(s.dump_lines(), vec!["row3", "row4"]);
-    }
-
-    // OSC 标题与 SCS 字符集序列不残留字符（ESC]0;...BEL / ESC(B）
-    #[test]
-    fn PtyScreen_OSC与SCS不残留_005() {
-        let mut s = PtyScreen::default();
-        s.feed("\u{1b}]0;window title\u{7}\u{1b}(Bplain");
-        assert_eq!(s.dump_lines(), vec!["plain"]);
-    }
-
-    // 跨 chunk 半序列：CSI 拆在两个 feed 里仍正确解析
-    #[test]
-    fn PtyScreen_跨chunk序列拆分_006() {
-        let mut s = PtyScreen::default();
-        s.feed("A\u{1b}[1");
-        s.feed("CB");
-        assert_eq!(s.dump_lines(), vec!["A B"]);
-    }
 }
 

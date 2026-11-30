@@ -81,7 +81,10 @@ describe('AgentEditor 粘贴源码保存', () => {
     expect(req.name).toBe('research-agent')
   })
 
-  // 表单模式保存：buildAgentSource 拼全文含未知键，round-trip 可解析
+  // 表单模式保存：全文按 frontmatter → 正文 重建，未知键（memory / permission）保留。
+  // 期望全文手写（输出格式规范：name/tools/model 裸值，description 与未知键值一律
+  // JSON.stringify 双引号串，与后端 build_agent_md / yaml_quote 对应；文件以单个换行
+  // 结尾），不经实现自己的 parseFrontmatter 往返
   it('AgentPaste_FormModeSavesWithExtras_2', async () => {
     mockGetSource.mockResolvedValue([PASTED_SOURCE, 'C:/x/research-agent.md'])
     const w = mountEditor(agent)
@@ -93,13 +96,19 @@ describe('AgentEditor 粘贴源码保存', () => {
     expect(mockSave).toHaveBeenCalledTimes(1)
     const req = mockSave.mock.calls[0][0]
     expect(req.asSource).toBe(true)
-    expect(req.content).toContain('memory: "user"')
-    expect(req.content).toContain('permission: "ask"')
-    expect(req.content).toContain('tools: Read, Glob, Grep')
-    const { parseFrontmatter } = await import('@/components/editor/model')
-    const fm = parseFrontmatter(req.content)!
-    expect(fm.fields.name).toBe('research-agent')
-    expect(fm.fields.memory).toBe('user')
+    expect(req.content).toBe([
+      '---',
+      'name: research-agent',
+      'description: "Research assistant for paper review."',
+      'tools: Read, Glob, Grep',
+      'model: sonnet',
+      'memory: "user"',
+      'permission: "ask"',
+      '---',
+      '',
+      'Agent body.',
+      '',
+    ].join('\n'))
   })
 
   // 源码 frontmatter 的 name 同步进表单

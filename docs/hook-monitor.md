@@ -147,7 +147,7 @@ if (payload.detail.type === 'sessionStart') {
 | `PostToolUseFailure` | — | → thinking |
 | `Stop` | — | → idle |
 | `StopFailure` | — | → error |
-| `Notification` | — | → waiting_permission / waiting_input |
+| `Notification` | — | → waiting_permission（permission_prompt / worker_permission_prompt）/ idle（idle_prompt） |
 | `SubagentStart` | — | → subagent_running |
 | `SubagentStop` | — | → thinking |
 
@@ -176,7 +176,7 @@ if (payload.detail.type === 'sessionStart') {
 idle ──[UserPromptSubmit]──→ thinking
 thinking ──[PreToolUse]──→ tool_executing ──[PostToolUse]──→ thinking
 thinking ──[Notification:permission_prompt]──→ waiting_permission
-thinking ──[Notification:idle_prompt]──→ waiting_input
+thinking ──[Notification:idle_prompt]──→ idle（working = false、pending = true）
 thinking ──[Stop]──→ idle
 any ──[SubagentStart]──→ subagent_running ──[SubagentStop]──→ thinking
 any ──[StopFailure]──→ error

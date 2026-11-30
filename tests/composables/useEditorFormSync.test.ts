@@ -50,12 +50,25 @@ describe('useEditorFormSync', () => {
     expect(s.form.value.title).toBe('new')
   })
 
-  // 提交后表单 watcher 不应反向覆盖文本（syncing 守卫）
+  // 表单模式下失焦提交：回填表单触发的 form watcher 不得把用户刚输入的文本
+  // 重新生成为规范形式覆盖掉（syncing 守卫）——build 与原文格式不同时才测得出
   it('EditorSync_NoEchoAfterCommit_4', async () => {
-    const s = setup('text')
-    s.text.value = 'x'
-    s.commitFromText()
+    const form = ref<Form>({ title: 'a' })
+    const text = ref('a')
+    const { commitFromText } = useEditorFormSync({
+      form,
+      text,
+      isFormMode: () => true,
+      // 规范形式：去掉首尾空白（与用户输入不同）
+      build: f => f.title.trim(),
+      parse: (t, current) => (t.trim() ? { ...current, title: t } : null),
+    })
+
+    text.value = '  x  '
+    expect(commitFromText()).toBe(true)
+    expect(form.value.title).toBe('  x  ')
     await nextTick()
-    expect(s.text.value).toBe('x')
+
+    expect(text.value).toBe('  x  ')
   })
 })

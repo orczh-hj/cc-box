@@ -6,7 +6,7 @@ vi.mock('@tauri-apps/api/core', () => ({
   invoke: (...args: unknown[]) => mockInvoke(...args),
 }))
 
-import { setSkillEnabled, setPluginEnabled } from '@/api/tauri'
+import { setPluginEnabled } from '@/api/tauri'
 
 describe('setEnabled 系列 IPC 契约', () => {
   beforeEach(() => {
@@ -34,11 +34,5 @@ describe('setEnabled 系列 IPC 契约', () => {
       projectPath: undefined,
       actionId: 'cli-1',
     })
-  })
-
-  // 后端返回错误时，前端 promise reject 含错误字符串
-  it('SetSkillEnabled_ErrorPropagated_001', async () => {
-    mockInvoke.mockRejectedValue('Skill not found')
-    await expect(setSkillEnabled('ghost', false)).rejects.toBe('Skill not found')
   })
 })

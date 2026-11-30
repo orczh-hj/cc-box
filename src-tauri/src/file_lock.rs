@@ -89,24 +89,3 @@ fn unlock_file(file: &File) {
         let _ = libc::flock(file.as_raw_fd(), libc::LOCK_UN);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn FileLock_SecondAcquireFails_1() {
-        let dir = std::env::temp_dir().join(format!(
-            "cc-box-lock-test-{}-{}",
-            std::process::id(),
-            uuid::Uuid::new_v4().simple()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("test.lock");
-        let first = FileLock::try_exclusive(&path).expect("first lock");
-        assert!(FileLock::try_exclusive(&path).is_err(), "second must fail");
-        drop(first);
-        assert!(FileLock::try_exclusive(&path).is_ok(), "released lock reusable");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}

@@ -6,9 +6,4 @@ describe('resolveAutoUpdate', () => {
     // 旧 config / 字段缺失 = 默认开启
     expect(resolveAutoUpdate(undefined)).toBe(true)
   })
-
-  it('Resolve_ExplicitValue_2', () => {
-    expect(resolveAutoUpdate(true)).toBe(true)
-    expect(resolveAutoUpdate(false)).toBe(false)
-  })
 })

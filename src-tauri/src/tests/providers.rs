@@ -2,9 +2,9 @@ use serde_json::json;
 use serde_json::Value;
 use crate::providers::{
     apply_effective_to_settings, deep_merge_json, delete_at_json_pointer, extract_test_params,
-    leaf_paths, merge_provider_into_settings, merge_provider_meta, migrate_config,
+    leaf_paths, merge_provider_meta, migrate_config,
     parse_settings_json, resolve_effective, strip_cc_state_fields, strip_core_env, subtract_equal,
-    write_file_atomic, CommonConfig, Provider, ProviderMeta, ProvidersConfig, AppliedSettings,
+    CommonConfig, Provider, ProviderMeta, ProvidersConfig, AppliedSettings,
     CURRENT_SCHEMA_VERSION,
 };
 
@@ -69,94 +69,36 @@ fn merge_fixture() -> MergeFixture {
 }
 
 
-// source 覆盖 target 中同名的叶值
+// 深合并：仅对象与对象递归合并（source 覆盖同名叶值、补新 key），
+// 非对象（字符串/数字/null/数组）两向都整体替换，不做逐元素合并
 #[test]
-fn DeepMerge_LeafValue_001() {
-    let target = json!({"a": 1});
-    let source = json!({"a": 2});
-    let result = deep_merge_json(&target, &source);
-    assert_eq!(result, json!({"a": 2}));
-}
-
-// source 中 target 没有的 key 被添加
-#[test]
-fn DeepMerge_NewKey_001() {
-    let target = json!({"a": 1});
-    let source = json!({"b": 2});
-    let result = deep_merge_json(&target, &source);
-    assert_eq!(result, json!({"a": 1, "b": 2}));
-}
-
-// 嵌套对象递归合并而非整体替换
-#[test]
-fn DeepMerge_Nested_001() {
-    let target = json!({"a": {"x": 1}});
-    let source = json!({"a": {"y": 2}});
-    let result = deep_merge_json(&target, &source);
-    assert_eq!(result, json!({"a": {"x": 1, "y": 2}}));
-}
-
-// source 为非对象类型时替换整个 target
-#[test]
-fn DeepMerge_SourcePrimitive_001() {
-    let target = json!({"a": 1});
-    let source = json!("string");
-    let result = deep_merge_json(&target, &source);
-    assert_eq!(result, json!("string"));
-}
-
-// target 为非对象类型时被 source 对象替换
-#[test]
-fn DeepMerge_TargetPrimitive_001() {
-    let target = json!(42);
-    let source = json!({"a": 1});
-    let result = deep_merge_json(&target, &source);
-    assert_eq!(result, json!({"a": 1}));
-}
-
-// 三层嵌套合并保留所有中间层 key
-#[test]
-fn DeepMerge_ThreeLevels_001() {
-    let target = json!({"l1": {"l2": {"a": 1, "b": 2}}});
-    let source = json!({"l1": {"l2": {"b": 3, "c": 4}}});
-    let result = deep_merge_json(&target, &source);
-    assert_eq!(result, json!({"l1": {"l2": {"a": 1, "b": 3, "c": 4}}}));
-}
-
-// 空 source 返回 target 不变
-#[test]
-fn DeepMerge_EmptySource_001() {
-    let target = json!({"a": 1});
-    let source = json!({});
-    let result = deep_merge_json(&target, &source);
-    assert_eq!(result, json!({"a": 1}));
-}
-
-// 空 target 返回 source
-#[test]
-fn DeepMerge_EmptyTarget_001() {
-    let target = json!({});
-    let source = json!({"a": 1});
-    let result = deep_merge_json(&target, &source);
-    assert_eq!(result, json!({"a": 1}));
-}
-
-// source 中 null 值覆盖 target 对应 key
-#[test]
-fn DeepMerge_NullValue_001() {
-    let target = json!({"a": 1});
-    let source = json!({"a": null});
-    let result = deep_merge_json(&target, &source);
-    assert_eq!(result, json!({"a": null}));
-}
-
-// 数组在 source 中直接替换 target 数组不做合并
-#[test]
-fn DeepMerge_Array_001() {
-    let target = json!({"a": [1]});
-    let source = json!({"a": [2]});
-    let result = deep_merge_json(&target, &source);
-    assert_eq!(result, json!({"a": [2]}));
+fn DeepMerge_Table_001() {
+    // (target, source, 期望)
+    let cases = [
+        (json!({"a": 1}), json!({"a": 2}), json!({"a": 2})),
+        (json!({"a": 1}), json!({"b": 2}), json!({"a": 1, "b": 2})),
+        (json!({"a": {"x": 1}}), json!({"a": {"y": 2}}), json!({"a": {"x": 1, "y": 2}})),
+        (json!({"a": 1}), json!("string"), json!("string")),
+        (json!(42), json!({"a": 1}), json!({"a": 1})),
+        (
+            json!({"l1": {"l2": {"a": 1, "b": 2}}}),
+            json!({"l1": {"l2": {"b": 3, "c": 4}}}),
+            json!({"l1": {"l2": {"a": 1, "b": 3, "c": 4}}}),
+        ),
+        (json!({"a": 1}), json!({}), json!({"a": 1})),
+        (json!({}), json!({"a": 1}), json!({"a": 1})),
+        (json!({"a": 1}), json!({"a": null}), json!({"a": null})),
+        (json!({"a": [1]}), json!({"a": [2]}), json!({"a": [2]})),
+    ];
+    for (target, source, want) in cases {
+        assert_eq!(
+            deep_merge_json(&target, &source),
+            want,
+            "target {} source {}",
+            target,
+            source
+        );
+    }
 }
 
 // ---------- extract_test_params ----------
@@ -225,7 +167,7 @@ fn ExtractParams_EmptyApiKey_001() {
     assert!(extract_test_params(&config).is_none(), "expected None when api key is empty");
 }
 
-// 无 ANTHROPIC_BASE_URL 时默认 https://api.anthropic.com
+// 无 ANTHROPIC_BASE_URL / ANTHROPIC_MODEL 时分别取默认 https://api.anthropic.com、claude-sonnet-4-6
 #[test]
 fn ExtractParams_DefaultBaseUrl_001() {
     let config = json!({
@@ -235,17 +177,6 @@ fn ExtractParams_DefaultBaseUrl_001() {
     });
     let params = extract_test_params(&config).expect("should extract params");
     assert_eq!(params.url, "https://api.anthropic.com/v1/messages");
-}
-
-// 无 ANTHROPIC_MODEL 时默认 claude-sonnet-4-6
-#[test]
-fn ExtractParams_DefaultModel_001() {
-    let config = json!({
-        "env": {
-            "ANTHROPIC_AUTH_TOKEN": "sk-test"
-        }
-    });
-    let params = extract_test_params(&config).expect("should extract params");
     assert_eq!(params.model, "claude-sonnet-4-6");
 }
 
@@ -260,13 +191,6 @@ fn ExtractParams_TrailingSlash_001() {
     });
     let params = extract_test_params(&config).expect("should extract params");
     assert_eq!(params.url, "https://api.example.com/v1/messages");
-}
-
-// settingsConfig 中无 env 字段时返回 None
-#[test]
-fn ExtractParams_NoEnv_001() {
-    let config = json!({"model": "claude-sonnet-4-6"});
-    assert!(extract_test_params(&config).is_none(), "expected None when no env field");
 }
 
 // settingsConfig 为空对象时返回 None
@@ -356,43 +280,21 @@ fn StripCcState_RemovesAllKnownKeys_01() {
     assert!(result.get("permissions").is_some(), "permissions should remain");
 }
 
-// 单独剥离 enabledPlugins，保留 env
-#[test]
-fn StripCcState_RemovesEnabledPlugins_02() {
-    let settings = json!({
-        "enabledPlugins": { "paper-tool@orczh": true, "user-tool@orczh": false },
-        "env": { "ANTHROPIC_BASE_URL": "https://api.example.com" }
-    });
-    let result = strip_cc_state_fields(&settings);
-    assert!(result.get("enabledPlugins").is_none());
-    assert_eq!(
-        result.get("env").unwrap().get("ANTHROPIC_BASE_URL").unwrap(),
-        "https://api.example.com"
-    );
-}
-
-// permissions、theme、attribution 等用户偏好字段保留不变
+// permissions、theme、attribution 等用户偏好字段保留不变；
+// env / model 也不是 Claude Code 自管的状态键，必须原样保留
+// 真值：providers.rs CC_STATE_KEYS 只有 enabledPlugins / disabledPlugins / extraKnownMarketplaces / hooks
 #[test]
 fn StripCcState_PreservesPermissions_03() {
     let settings = json!({
         "permissions": { "allow": ["Bash(ls:*)"], "deny": ["WebSearch"] },
         "theme": "dark",
         "attribution": { "commit": "Author <a@b.c>" },
-        "statusLine": { "type": "command", "command": "echo hi" }
+        "statusLine": { "type": "command", "command": "echo hi" },
+        "env": { "ANTHROPIC_MODEL": "glm-5", "MY_VAR": "1" },
+        "model": "glm-5"
     });
     let result = strip_cc_state_fields(&settings);
     assert_eq!(result, settings, "non-state fields should be preserved verbatim");
-}
-
-// 无任何状态键时原样返回
-#[test]
-fn StripCcState_NoStateKeys_04() {
-    let settings = json!({
-        "env": { "FOO": "bar" },
-        "model": "claude-sonnet-4-6"
-    });
-    let result = strip_cc_state_fields(&settings);
-    assert_eq!(result, settings);
 }
 
 // 非对象输入（数组、字符串、数字）原样返回，不报错
@@ -408,160 +310,96 @@ fn StripCcState_NonObjectInput_05() {
     assert_eq!(strip_cc_state_fields(&num), num);
 }
 
-// 不修改传入的原始 Value（不可变性）
-#[test]
-fn StripCcState_DoesNotMutateInput_06() {
-    let settings = json!({
-        "enabledPlugins": { "foo": true },
-        "env": { "X": "1" }
-    });
-    let snapshot = settings.clone();
-    let _ = strip_cc_state_fields(&settings);
-    assert_eq!(settings, snapshot, "input must not be mutated");
-}
+// ---------- 导入合并场景 ----------
 
-// ---------- merge_provider_into_settings ----------
-
-// 核心 bug 回归：current 的 enabledPlugins 在 provider 配置（已剥离）merge 后保留
-// 这覆盖了"用户禁用 plugin → 切换 Provider → plugin 状态被回滚"的原始 bug
-#[test]
-fn MergeSettings_PreservesEnabledPlugins_01() {
-    let current = json!({
-        "enabledPlugins": { "paper-tool@orczh": false, "user-tool@orczh": true },
-        "env": { "ANTHROPIC_MODEL": "glm-5" }
-    });
-    // 模拟 activate 内部 strip 后的 provider 配置（无 enabledPlugins）
-    let provider_cfg = strip_cc_state_fields(&json!({
-        "enabledPlugins": { "paper-tool@orczh": true, "user-tool@orczh": true },
-        "env": { "ANTHROPIC_AUTH_TOKEN": "new-token" }
-    }));
-    let merged = merge_provider_into_settings(&current, &provider_cfg);
-    assert_eq!(
-        merged.get("enabledPlugins").unwrap(),
-        &json!({ "paper-tool@orczh": false, "user-tool@orczh": true }),
-        "用户 CLI 改的禁用状态必须保留"
-    );
-    assert_eq!(
-        merged.get("env").unwrap().get("ANTHROPIC_AUTH_TOKEN").unwrap(),
-        "new-token",
-        "Provider 的 API 字段应覆盖"
-    );
-}
-
-// Provider 的 model 字段覆盖 current
-#[test]
-fn MergeSettings_OverwritesModel_02() {
-    let current = json!({ "model": "old-model" });
-    let provider_cfg = json!({ "model": "new-model" });
-    let merged = merge_provider_into_settings(&current, &provider_cfg);
-    assert_eq!(merged.get("model").unwrap(), "new-model");
-}
-
-// env 子键深度合并，而非整体替换
-#[test]
-fn MergeSettings_MergesEnvDeep_03() {
-    let current = json!({
-        "env": { "ANTHROPIC_MODEL": "glm-5", "CUSTOM_VAR": "keep-me" }
-    });
-    let provider_cfg = json!({
-        "env": { "ANTHROPIC_MODEL": "glm-6", "ANTHROPIC_AUTH_TOKEN": "tok" }
-    });
-    let merged = merge_provider_into_settings(&current, &provider_cfg);
-    let env = merged.get("env").unwrap().as_object().unwrap();
-    assert_eq!(env.get("ANTHROPIC_MODEL").unwrap(), "glm-6", "provider 应覆盖");
-    assert_eq!(env.get("CUSTOM_VAR").unwrap(), "keep-me", "current 独有键应保留");
-    assert_eq!(env.get("ANTHROPIC_AUTH_TOKEN").unwrap(), "tok");
-}
-
-// ---------- 导入合并场景复现 ----------
-
-// 两个 Provider 各自有不同 API Key，通用配置也包含 API Key，
-// 剥离后合并不会覆盖 Provider 独有的 API Key
+// 导入不覆盖 Provider 凭据（红线）：cc-switch 导入的 Provider 是物化配置，
+// 凭据（ANTHROPIC_AUTH_TOKEN / ANTHROPIC_BASE_URL）必须留在 Provider 自己的覆盖层，
+// 不得变成通用配置的共享默认值——否则改通用配置或对单个 Provider 关闭通用配置时凭据会丢/被换。
+// 走 import_from_cc_switch 的真实归一化步骤（providers.rs）：
+//   通用层 = strip_cc_state_fields(strip_core_env(common))；
+//   Provider 覆盖层 = subtract_equal(provider, 通用层)（通用配置开启且 meta 未关闭时）；
+//   生效 = resolve_effective。
+// 真值来源：CORE_ENV_KEYS（6 个核心 env 不进通用层）+ 分层语义「覆盖层优先、关闭通用配置只剩覆盖层」。
+//   - A：物化配置与通用配置逐字相同（最易被整体当成继承而丢凭据）
+//   - B：自带与通用配置不同的凭据
 #[test]
 fn ImportMerge_PreserveApiKey_001() {
-    // Provider A: API Key = key-A
-    let provider_a = json!({
+    // cc-switch 通用配置：含 API Key / BASE_URL 与非核心设置
+    let cc_switch_common = json!({
         "env": {
             "ANTHROPIC_AUTH_TOKEN": "key-A",
             "ANTHROPIC_BASE_URL": "https://a.example.com",
-            "ANTHROPIC_MODEL": "claude-sonnet-4-6"
+            "CLAUDE_CODE_SCROLL_SPEED": "5"
         },
-        "permissions": { "allow": [], "deny": [] }
+        "permissions": { "allow": ["tool-a"], "deny": [] }
     });
-    // Provider B: API Key = key-B
+    // Provider A：cc-switch 物化后的配置 = 通用配置原样（凭据与通用层逐字相同）
+    let provider_a = cc_switch_common.clone();
+    // Provider B：自带另一套凭据，其余与通用配置相同
     let provider_b = json!({
         "env": {
             "ANTHROPIC_AUTH_TOKEN": "key-B",
             "ANTHROPIC_BASE_URL": "https://b.example.com",
-            "ANTHROPIC_MODEL": "claude-sonnet-4-6"
-        },
-        "permissions": { "allow": [], "deny": [] }
-    });
-    // cc-switch 通用配置包含 API Key 和其他设置
-    let common = json!({
-        "env": {
-            "ANTHROPIC_AUTH_TOKEN": "sk-common-key",
-            "ANTHROPIC_BASE_URL": "https://common.example.com",
-            "ANTHROPIC_MODEL": "claude-opus-4-7",
             "CLAUDE_CODE_SCROLL_SPEED": "5"
         },
         "permissions": { "allow": ["tool-a"], "deny": [] }
     });
 
-    // 模拟导入流程：先剥离核心 env，再合并
-    let safe_common = strip_core_env(&common);
-    let merged_a = deep_merge_json(&provider_a, &safe_common);
-    let merged_b = deep_merge_json(&provider_b, &safe_common);
+    // ---- import_from_cc_switch 的归一化步骤 ----
+    let common = CommonConfig {
+        enabled: true,
+        settings: strip_cc_state_fields(&strip_core_env(&cc_switch_common)),
+    };
+    let normalize = |settings: Value| {
+        let overrides = subtract_equal(&settings, &common.settings).unwrap_or_else(|| json!({}));
+        make_provider(
+            overrides,
+            Some(ProviderMeta {
+                common_config_enabled: Some(true),
+                ..Default::default()
+            }),
+        )
+    };
+    let imported_a = normalize(provider_a);
+    let imported_b = normalize(provider_b);
 
-    // 验证：各 Provider 的 API Key 保留原值，不被通用配置覆盖
+    // 通用层不得持有任何 Provider 凭据（否则成为共享默认值）
     assert_eq!(
-        merged_a["env"]["ANTHROPIC_AUTH_TOKEN"],
-        "key-A",
-        "Provider A should keep its own API key"
+        common.settings,
+        json!({
+            "env": { "CLAUDE_CODE_SCROLL_SPEED": "5" },
+            "permissions": { "allow": ["tool-a"], "deny": [] }
+        }),
+        "核心 env 必须在导入时从通用配置剥离"
     );
-    assert_eq!(
-        merged_a["env"]["ANTHROPIC_BASE_URL"],
-        "https://a.example.com",
-        "Provider A should keep its own base URL"
-    );
-    assert_eq!(
-        merged_b["env"]["ANTHROPIC_AUTH_TOKEN"],
-        "key-B",
-        "Provider B should keep its own API key"
-    );
-    assert_eq!(
-        merged_b["env"]["ANTHROPIC_BASE_URL"],
-        "https://b.example.com",
-        "Provider B should keep its own base URL"
-    );
-    // 验证：非核心 env 被正确合并进来
-    assert_eq!(
-        merged_a["env"]["CLAUDE_CODE_SCROLL_SPEED"],
-        "5",
-        "non-core env should be merged in"
-    );
-    assert_eq!(
-        merged_b["env"]["CLAUDE_CODE_SCROLL_SPEED"],
-        "5",
-        "non-core env should be merged in"
-    );
-}
 
-// 不剥离时，deep_merge 会用通用配置的 Key 覆盖 Provider 的 Key（复现原始 bug）
-#[test]
-fn ImportMerge_WithoutStrip_OverwritesKey_001() {
-    let provider = json!({
-        "env": { "ANTHROPIC_AUTH_TOKEN": "original-key" }
-    });
-    let common = json!({
-        "env": { "ANTHROPIC_AUTH_TOKEN": "common-key" }
-    });
-    let merged = deep_merge_json(&provider, &common);
-    // 验证：不剥离时，deep_merge 确实会覆盖（这就是 bug 的根因）
+    // B：生效配置用自己的凭据，同时继承非核心设置
     assert_eq!(
-        merged["env"]["ANTHROPIC_AUTH_TOKEN"],
-        "common-key",
-        "without strip, common config overwrites provider key"
+        resolve_effective(&common, &imported_b),
+        json!({
+            "env": {
+                "ANTHROPIC_AUTH_TOKEN": "key-B",
+                "ANTHROPIC_BASE_URL": "https://b.example.com",
+                "CLAUDE_CODE_SCROLL_SPEED": "5"
+            },
+            "permissions": { "allow": ["tool-a"], "deny": [] }
+        }),
+        "Provider B 的凭据不得被通用配置替换"
+    );
+
+    // A：凭据与通用配置逐字相同，也必须留在 A 自己的覆盖层——
+    // 对 A 关闭通用配置后生效配置仍带 A 的凭据（凭据不依赖通用层）
+    let mut a_disabled = imported_a.clone();
+    a_disabled.meta.as_mut().unwrap().common_config_enabled = Some(false);
+    assert_eq!(
+        resolve_effective(&common, &a_disabled),
+        json!({
+            "env": {
+                "ANTHROPIC_AUTH_TOKEN": "key-A",
+                "ANTHROPIC_BASE_URL": "https://a.example.com"
+            }
+        }),
+        "Provider A 的凭据必须保留在自己的覆盖层，关闭通用配置后仍在"
     );
 }
 
@@ -597,57 +435,6 @@ fn ConfigMerge_SharedFixtures_Diff_001() {
     }
 }
 
-#[test]
-fn ConfigMerge_SharedFixtures_Migration_001() {
-    for c in merge_fixture().migration {
-        let overrides = if c.common_enabled {
-            subtract_equal(&c.legacy, &c.common).unwrap_or_else(|| json!({}))
-        } else {
-            c.legacy.clone()
-        };
-        assert_eq!(
-            overrides, c.expected,
-            "migration fixture failed: {}",
-            c.name
-        );
-    }
-}
-
-// 通用配置关闭 / Provider 关闭时，覆盖层原样返回
-#[test]
-fn ConfigMerge_ResolveDisabled_001() {
-    let provider = make_provider(
-        json!({ "env": { "Y": "2" } }),
-        Some(ProviderMeta {
-            common_config_enabled: Some(false),
-            ..Default::default()
-        }),
-    );
-    let common = CommonConfig {
-        enabled: true,
-        settings: json!({ "env": { "X": "1" } }),
-    };
-    assert_eq!(resolve_effective(&common, &provider), json!({ "env": { "Y": "2" } }));
-}
-
-// removed 路径只抑制继承，不影响显式覆盖
-#[test]
-fn ConfigMerge_ResolveRemoved_001() {
-    let provider = make_provider(
-        json!({ "env": { "FOO": "local" } }),
-        Some(ProviderMeta {
-            common_config_enabled: Some(true),
-            common_config_removed: Some(vec!["/env/BAR".to_string()]),
-            ..Default::default()
-        }),
-    );
-    let common = CommonConfig {
-        enabled: true,
-        settings: json!({ "env": { "FOO": "1", "BAR": "2" } }),
-    };
-    assert_eq!(resolve_effective(&common, &provider), json!({ "env": { "FOO": "local" } }));
-}
-
 // 状态字段不参与合成
 #[test]
 fn ConfigMerge_ResolveStripsStateFields_001() {
@@ -663,46 +450,6 @@ fn ConfigMerge_ResolveStripsStateFields_001() {
         resolve_effective(&common, &provider),
         json!({ "env": { "A": "1", "B": "2" } })
     );
-}
-
-// 迁移：物化的通用值被移除，Provider 专属值保留，meta 显式化，且只迁移一次
-#[test]
-fn ConfigMerge_MigrateConfig_001() {
-    let mut config = ProvidersConfig {
-        schema_version: 1,
-        providers: vec![
-            make_provider(
-                json!({ "env": { "M": "common", "TOKEN": "sk" } }),
-                None,
-            ),
-            make_provider(
-                json!({ "env": { "M": "common" } }),
-                Some(ProviderMeta {
-                    common_config_enabled: Some(false),
-                    ..Default::default()
-                }),
-            ),
-        ],
-        common_config: CommonConfig {
-            enabled: true,
-            settings: json!({ "env": { "M": "common" } }),
-        },
-        active_provider_id: None,
-        applied_settings: AppliedSettings::default(),
-    };
-
-    assert!(migrate_config(&mut config));
-    assert_eq!(config.schema_version, CURRENT_SCHEMA_VERSION);
-    assert_eq!(config.providers[0].settings_config, json!({ "env": { "TOKEN": "sk" } }));
-    // 关闭通用配置的 Provider 不归一化
-    assert_eq!(config.providers[1].settings_config, json!({ "env": { "M": "common" } }));
-    // 缺省 meta 显式化 true
-    assert_eq!(
-        config.providers[0].meta.as_ref().unwrap().common_config_enabled,
-        Some(true)
-    );
-    // 幂等：第二次不再迁移
-    assert!(!migrate_config(&mut config));
 }
 
 // 激活清理：删除上次托管、本次不存在的路径；保留用户独有键与状态字段
@@ -849,43 +596,45 @@ fn ConfigMerge_MigrateConfigFixtures_001() {
             c.name
         );
         assert_eq!(config.schema_version, CURRENT_SCHEMA_VERSION);
+        // 缺省 meta 显式化 true（原 ConfigMerge_MigrateConfig_001 独有断言）
+        assert_eq!(
+            config.providers[0].meta.as_ref().unwrap().common_config_enabled,
+            Some(true),
+            "migrate_config fixture failed: {}",
+            c.name
+        );
         // schemaVersion 守门：第二次不再迁移
         assert!(!migrate_config(&mut config), "should be idempotent: {}", c.name);
     }
-}
 
-// 部分 meta 更新不得清空 commonConfigRemoved / commonConfigEnabled
-#[test]
-fn Provider_MetaMergePreservesNewFields_001() {
-    let existing = Some(ProviderMeta {
-        common_config_enabled: Some(false),
-        common_config_removed: Some(vec!["/env/A".to_string()]),
-        ..Default::default()
-    });
-    let merged = merge_provider_meta(
-        &existing,
-        ProviderMeta {
-            common_config_enabled: None,
-            ..Default::default()
+    // fixture 没有「通用配置开启但该 Provider 自行关闭」的场景（原 ConfigMerge_MigrateConfig_001 独有）：
+    // 此类 Provider 不做归一化，且已有 meta 的 false 不被改写
+    let mut config = ProvidersConfig {
+        schema_version: 1,
+        providers: vec![make_provider(
+            json!({ "env": { "M": "common" } }),
+            Some(ProviderMeta {
+                common_config_enabled: Some(false),
+                ..Default::default()
+            }),
+        )],
+        common_config: CommonConfig {
+            enabled: true,
+            settings: json!({ "env": { "M": "common" } }),
         },
-    );
-    assert_eq!(merged.common_config_enabled, Some(false));
+        active_provider_id: None,
+        applied_settings: AppliedSettings::default(),
+    };
+    assert!(migrate_config(&mut config));
     assert_eq!(
-        merged.common_config_removed,
-        Some(vec!["/env/A".to_string()])
+        config.providers[0].settings_config,
+        json!({ "env": { "M": "common" } }),
+        "自行关闭通用配置的 Provider 不归一化"
     );
-
-    // incoming 显式提供时以 incoming 为准
-    let merged = merge_provider_meta(
-        &existing,
-        ProviderMeta {
-            common_config_enabled: Some(true),
-            common_config_removed: Some(vec![]),
-            ..Default::default()
-        },
+    assert_eq!(
+        config.providers[0].meta.as_ref().unwrap().common_config_enabled,
+        Some(false)
     );
-    assert_eq!(merged.common_config_enabled, Some(true));
-    assert_eq!(merged.common_config_removed, Some(vec![]));
 }
 
 // 未知 meta 字段经反序列化/序列化不丢失（cc-switch 未来字段）

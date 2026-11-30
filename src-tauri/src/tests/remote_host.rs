@@ -3,31 +3,8 @@
 
 use crate::remote_server;
 
-/// 复现 8747 孤儿端口缺陷的直接原因：Windows 上 socket 句柄默认可继承
-/// （HANDLE_FLAG_INHERIT=1）——宿主实例 spawn 新实例/WebView2 子进程时
-/// （bInheritHandles=TRUE）listener 句柄被连带继承，宿主退出后端口被
-/// 存活子实例拖住（netstat 显示已死 PID 持有 LISTEN，bind 10048）
-#[cfg(target_os = "windows")]
-#[tokio::test]
-async fn Listener_默认句柄可继承_复现孤儿端口_001() {
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn GetHandleInformation(object: isize, flags: *mut u32) -> i32;
-    }
-    const HANDLE_FLAG_INHERIT: u32 = 0x1;
-
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    use std::os::windows::io::AsRawSocket;
-    let mut flags = 0u32;
-    let ok = unsafe { GetHandleInformation(listener.as_raw_socket() as isize, &mut flags) };
-    assert_eq!(ok, 1, "GetHandleInformation 应成功");
-    assert_ne!(
-        flags & HANDLE_FLAG_INHERIT,
-        0,
-        "tokio listener 默认可继承（缺陷存在）"
-    );
-}
-
+/// 背景：Windows 上监听句柄默认可被子进程继承，宿主 spawn 新实例/WebView2 子进程时
+/// 8747 的 listener 被连带继承，宿主退出后端口被存活子实例拖住（bind 10048）。
 /// 修复验证：clear_socket_inherit 后句柄不可继承——spawn 子实例不再
 /// 拖住宿主端口，宿主退出后端口随进程释放，新实例可正常 bind 接管
 #[cfg(target_os = "windows")]

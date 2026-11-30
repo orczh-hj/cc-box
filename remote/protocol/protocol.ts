@@ -250,6 +250,7 @@ export function parseServerMessage(raw: unknown): ServerMessage | null {
             isObject(item) && str(item.id) && str(item.type) &&
             str(item.cwd) && bool(item.working) && bool(item.pending) &&
             (item.sessionId === undefined || str(item.sessionId)) &&
+            (item.name === undefined || str(item.name)) &&
             (item.instanceId === undefined || str(item.instanceId)) &&
             (item.instanceName === undefined || str(item.instanceName))
           ) {
@@ -260,6 +261,7 @@ export function parseServerMessage(raw: unknown): ServerMessage | null {
               working: item.working,
               pending: item.pending,
               ...(item.sessionId !== undefined ? { sessionId: item.sessionId } : {}),
+              ...(item.name !== undefined ? { name: item.name } : {}),
               ...(item.instanceId !== undefined ? { instanceId: item.instanceId } : {}),
               ...(item.instanceName !== undefined ? { instanceName: item.instanceName } : {}),
             })

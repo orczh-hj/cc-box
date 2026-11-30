@@ -286,7 +286,7 @@ function cancelRename() {
   animation: status-pulse 2.5s ease-in-out infinite;
 }
 
-/* 待处理（waiting_permission/waiting_input） */
+/* 待处理（waiting_permission/idle） */
 .status-dot.pending {
   background: var(--accent-gold);
   animation: status-pulse 2s ease-in-out infinite;

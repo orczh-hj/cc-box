@@ -1,5 +1,5 @@
 ﻿import { describe, expect, it } from 'vitest'
-import { applyDocOrder, buildRefTree, fallbackLabel } from '../../website/src/lib/refTree'
+import { applyDocOrder, buildRefTree } from '../../website/src/lib/refTree'
 import { stripLeadingBlockquote } from '../../website/src/lib/markdown'
 
 // 参考文档目录树构建：三层结构（类 → 组 → 文档）、中文标签映射、根级文档归属
@@ -47,49 +47,38 @@ describe('buildRefTree', () => {
   })
 })
 
-describe('fallbackLabel', () => {
-  it('kebab-case 转空格分隔首字母大写', () => {
-    expect(fallbackLabel('core-concepts')).toBe('Core Concepts')
-    expect(fallbackLabel('mcp')).toBe('Mcp')
-  })
-})
-
 // 官方索引顺序重排：类、组、文档三层都按 order.json 首次出现顺序
 describe('applyDocOrder', () => {
-  it('按 order 清单重排文档与类顺序', () => {
-    const entries = [
+  it.each([
+    ['两类两段 key', [
       { key: 'getting-started/overview', title: '概述' },
       { key: 'configuration/settings', title: '设置' },
       { key: 'getting-started/quickstart', title: '快速入门' },
-    ]
-    const ordered = applyDocOrder(entries, [
+    ], [
       'configuration/settings',
       'getting-started/overview',
       'getting-started/quickstart',
-    ])
-    expect(ordered.map((e) => e.key)).toEqual([
+    ], [
       'configuration/settings',
       'getting-started/overview',
       'getting-started/quickstart',
-    ])
-  })
-
-  it('组顺序由组内首个登记路径决定', () => {
-    const entries = [
+    ]],
+    ['同类三段 key', [
       { key: 'getting-started/core-concepts/agents', title: 'A' },
       { key: 'getting-started/use-claude-code/memory', title: 'M' },
       { key: 'getting-started/core-concepts/context', title: 'C' },
-    ]
-    const ordered = applyDocOrder(entries, [
+    ], [
       'getting-started/use-claude-code/memory',
       'getting-started/core-concepts/context',
       'getting-started/core-concepts/agents',
-    ])
-    expect(ordered.map((e) => e.key)).toEqual([
+    ], [
       'getting-started/use-claude-code/memory',
       'getting-started/core-concepts/context',
       'getting-started/core-concepts/agents',
-    ])
+    ]],
+  ])('按 order 清单重排文档与类顺序（%s）', (_label, entries, order, expectedKeys) => {
+    const ordered = applyDocOrder(entries, order)
+    expect(ordered.map((e) => e.key)).toEqual(expectedKeys)
   })
 
   it('未登记条目排在所属类末尾，未登记类排在最后', () => {

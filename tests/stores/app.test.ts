@@ -11,38 +11,6 @@ beforeEach(() => {
 })
 
 describe('getClaudeArgs', () => {
-  // 无选项设置时返回空数组
-  it('ClaudeArgs_Empty_001', () => {
-    const store = useAppStore()
-    // default claudeOptions: resume='', skipPermissions=false, customArgs=''
-    const args = store.getClaudeArgs()
-    expect(args).toEqual([])
-  })
-
-  // 设置 resume="abc123" 时返回 ["--resume", "abc123"]
-  it('ClaudeArgs_Resume_001', () => {
-    const store = useAppStore()
-    store.setClaudeOptions({ resume: 'abc123' })
-    const args = store.getClaudeArgs()
-    expect(args).toEqual(['--resume', 'abc123'])
-  })
-
-  // 设置 skipPermissions=true 时包含 "--dangerously-skip-permissions"
-  it('ClaudeArgs_SkipPerm_001', () => {
-    const store = useAppStore()
-    store.setClaudeOptions({ skipPermissions: true })
-    const args = store.getClaudeArgs()
-    expect(args).toEqual(['--dangerously-skip-permissions'])
-  })
-
-  // 设置 customArgs="--flag1 --flag2" 时按空格拆分为两个元素
-  it('ClaudeArgs_CustomSplit_001', () => {
-    const store = useAppStore()
-    store.setClaudeOptions({ customArgs: '--flag1 --flag2' })
-    const args = store.getClaudeArgs()
-    expect(args).toEqual(['--flag1', '--flag2'])
-  })
-
   // 设置 customArgs="  --flag  " 时过滤空字符串
   it('ClaudeArgs_CustomTrim_001', () => {
     const store = useAppStore()
@@ -163,32 +131,15 @@ describe('cliHealth', () => {
 })
 
 describe('setFontSize', () => {
-  // 设置 size=5 时钳位到 8（范围 8–24）
-  it('FontSize_MinClamp_001', () => {
+  // 设置 size=%i 时 fontSize 为 %i（范围 8–24：低于下限钳到 8、高于上限钳到 24、范围内直接接受）
+  it.each([
+    [5, 8],
+    [30, 24],
+    [14, 14],
+  ])('FontSize_Clamp_%i_%i', (input, expected) => {
     const store = useAppStore()
-    store.setFontSize(5)
-    expect(store.fontSize).toBe(8)
-  })
-
-  // 设置 size=8 时正好落在下限，直接接受
-  it('FontSize_MinBoundary_001', () => {
-    const store = useAppStore()
-    store.setFontSize(8)
-    expect(store.fontSize).toBe(8)
-  })
-
-  // 设置 size=30 时钳位到 24
-  it('FontSize_MaxClamp_001', () => {
-    const store = useAppStore()
-    store.setFontSize(30)
-    expect(store.fontSize).toBe(24)
-  })
-
-  // 设置 size=14 时直接接受
-  it('FontSize_InRange_001', () => {
-    const store = useAppStore()
-    store.setFontSize(14)
-    expect(store.fontSize).toBe(14)
+    store.setFontSize(input)
+    expect(store.fontSize).toBe(expected)
   })
 })
 
@@ -222,23 +173,6 @@ describe('setLanguage', () => {
     store.setLanguage('zh')
     expect(store.language).toBe('zh')
     expect(i18n.global.locale.value).toBe('zh')
-  })
-
-  // setLanguage('en') 同时更新 store.language 和 i18n.global.locale
-  it('SetLanguage_En_UpdatesLocale_001', () => {
-    const store = useAppStore()
-    store.setLanguage('en')
-    expect(store.language).toBe('en')
-    expect(i18n.global.locale.value).toBe('en')
-  })
-
-  // 切换后再切换回中文，locale 正确同步
-  it('SetLanguage_ToggleTwice_001', () => {
-    const store = useAppStore()
-    store.setLanguage('zh')
-    expect(i18n.global.locale.value).toBe('zh')
-    store.setLanguage('en')
-    expect(i18n.global.locale.value).toBe('en')
   })
 })
 

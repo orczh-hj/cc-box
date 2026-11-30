@@ -18,11 +18,6 @@ describe('isUndoShortcut', () => {
     expect(isUndoShortcut(mk({ metaKey: true }), true)).toBe(true)
   })
 
-  // macOS: Ctrl+Z 不命中（保留终端 SIGTSTP 行为）
-  it('IsUndoShortcut_Mac_CtrlZ_NotMatch_001', () => {
-    expect(isUndoShortcut(mk({ ctrlKey: true }), true)).toBe(false)
-  })
-
   // macOS: Cmd+Shift+Z 不命中（预留给 redo）
   it('IsUndoShortcut_Mac_CmdShiftZ_NotMatch_001', () => {
     expect(isUndoShortcut(mk({ metaKey: true, shiftKey: true }), true)).toBe(false)
@@ -33,19 +28,14 @@ describe('isUndoShortcut', () => {
     expect(isUndoShortcut(mk({ ctrlKey: true }), false)).toBe(true)
   })
 
-  // Windows: Ctrl+Shift+Z 不命中
-  it('IsUndoShortcut_Win_CtrlShiftZ_NotMatch_001', () => {
-    expect(isUndoShortcut(mk({ ctrlKey: true, shiftKey: true }), false)).toBe(false)
-  })
-
-  // Windows: Ctrl+Alt+Z 不命中
-  it('IsUndoShortcut_Win_CtrlAltZ_NotMatch_001', () => {
-    expect(isUndoShortcut(mk({ ctrlKey: true, altKey: true }), false)).toBe(false)
-  })
-
-  // 非 Z 键不命中
-  it('IsUndoShortcut_OtherKey_NotMatch_001', () => {
-    expect(isUndoShortcut(mk({ ctrlKey: true, key: 'a' }), false)).toBe(false)
+  // 带多余修饰键或非 Z 键时不命中
+  it.each([
+    ['macOS Ctrl+Z（保留终端 SIGTSTP 行为）', { ctrlKey: true }, true],
+    ['Windows Ctrl+Shift+Z', { ctrlKey: true, shiftKey: true }, false],
+    ['Windows Ctrl+Alt+Z', { ctrlKey: true, altKey: true }, false],
+    ['Windows Ctrl+A（非 Z 键）', { ctrlKey: true, key: 'a' }, false],
+  ])('IsUndoShortcut_NotMatch_001 %s', (_, partial, isMac) => {
+    expect(isUndoShortcut(mk(partial), isMac)).toBe(false)
   })
 
   // CapsLock 开启时 key='Z' 但 shiftKey=false，应正常命中（用户仍想触发 undo）

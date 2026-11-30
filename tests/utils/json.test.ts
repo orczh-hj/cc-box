@@ -2,20 +2,15 @@ import { describe, it, expect } from 'vitest'
 import { deepMergeSettings, replaceInSettings } from '@/utils/json'
 
 describe('deepMergeSettings', () => {
-  // source 覆盖 target 中同名的叶值
-  it('DeepMerge_LeafValue_001', () => {
-    const target = { a: 1 }
-    const source = { a: 2 }
-    const result = deepMergeSettings(target, source)
-    expect(result).toEqual({ a: 2 })
-  })
-
-  // source 中 target 没有的 key 被添加
-  it('DeepMerge_NewKey_001', () => {
-    const target = { a: 1 }
-    const source = { b: 2 }
-    const result = deepMergeSettings(target, source)
-    expect(result).toEqual({ a: 1, b: 2 })
+  // 顶层覆盖/新增/空对象：叶值覆盖、新 key 添加、null 覆盖、空 source/target 原样
+  it.each([
+    ['source 覆盖同名叶值', { a: 1 }, { a: 2 }, { a: 2 }],
+    ['source 新 key 被添加', { a: 1 }, { b: 2 }, { a: 1, b: 2 }],
+    ['source null 值覆盖 target', { a: 1 }, { a: null }, { a: null }],
+    ['空 source 返回 target 不变', { a: 1 }, {}, { a: 1 }],
+    ['空 target 返回 source', {}, { a: 1 }, { a: 1 }],
+  ])('DeepMerge_TopLevel_001 %s', (_, target, source, expected) => {
+    expect(deepMergeSettings(target, source)).toEqual(expected)
   })
 
   // 嵌套对象递归合并而非整体替换
@@ -34,14 +29,6 @@ describe('deepMergeSettings', () => {
     expect(result).toEqual({ a: [2] })
   })
 
-  // source 中 null 值覆盖 target 对应 key
-  it('DeepMerge_NullValue_001', () => {
-    const target = { a: 1 }
-    const source = { a: null }
-    const result = deepMergeSettings(target, source)
-    expect(result).toEqual({ a: null })
-  })
-
   // source 为非对象类型时替换整个 target
   it('DeepMerge_SourcePrimitive_001', () => {
     const target = { a: 1 }
@@ -49,30 +36,16 @@ describe('deepMergeSettings', () => {
     const result = deepMergeSettings(target, source)
     expect(result).toBe('str')
   })
-
-  // 空 source 返回 target 不变
-  it('DeepMerge_EmptySource_001', () => {
-    const target = { a: 1 }
-    const source = {}
-    const result = deepMergeSettings(target, source)
-    expect(result).toEqual({ a: 1 })
-  })
-
-  // 空 target 返回 source
-  it('DeepMerge_EmptyTarget_001', () => {
-    const target = {}
-    const source = { a: 1 }
-    const result = deepMergeSettings(target, source)
-    expect(result).toEqual({ a: 1 })
-  })
 })
 
 describe('replaceInSettings', () => {
-  // 替换字符串值中的 ${TOKEN} 占位符
-  it('ReplaceInSettings_String_001', () => {
-    const obj = { url: 'https://api.example.com/${TOKEN}' }
-    const result = replaceInSettings(obj, '${TOKEN}', 'abc123')
-    expect(result).toEqual({ url: 'https://api.example.com/abc123' })
+  // 顶层字符串 / 数组元素中的 ${TOKEN} 被替换；不含占位符的值不修改
+  it.each([
+    ['顶层字符串值', { url: 'https://api.example.com/${TOKEN}' }, { url: 'https://api.example.com/abc123' }],
+    ['数组元素', { items: ['${TOKEN}', 'static'] }, { items: ['abc123', 'static'] }],
+    ['不含占位符', { key: 'no placeholder here' }, { key: 'no placeholder here' }],
+  ])('ReplaceInSettings_Flat_001 %s', (_, obj, expected) => {
+    expect(replaceInSettings(obj, '${TOKEN}', 'abc123')).toEqual(expected)
   })
 
   // 替换嵌套对象中的 ${TOKEN} 占位符
@@ -80,20 +53,6 @@ describe('replaceInSettings', () => {
     const obj = { config: { endpoint: 'https://${TOKEN}/v1' } }
     const result = replaceInSettings(obj, '${TOKEN}', 'myhost')
     expect(result).toEqual({ config: { endpoint: 'https://myhost/v1' } })
-  })
-
-  // 替换数组元素中的 ${TOKEN} 占位符
-  it('ReplaceInSettings_Array_001', () => {
-    const obj = { items: ['${TOKEN}', 'static'] }
-    const result = replaceInSettings(obj, '${TOKEN}', 'replaced')
-    expect(result).toEqual({ items: ['replaced', 'static'] })
-  })
-
-  // 不含占位符的字符串值不修改
-  it('ReplaceInSettings_NoMatch_001', () => {
-    const obj = { key: 'no placeholder here' }
-    const result = replaceInSettings(obj, '${TOKEN}', 'value')
-    expect(result).toEqual({ key: 'no placeholder here' })
   })
 
   // 同一字符串中 ${TOKEN} 出现两次时全部替换

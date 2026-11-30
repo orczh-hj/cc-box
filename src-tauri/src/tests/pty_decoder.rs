@@ -2,12 +2,19 @@ use crate::pty_decoder::PtyDecoder;
 
 // ===================== 单次解码 =====================
 
-// 纯 UTF-8 中文单次 decode 返回完整字符串
+// 单次 decode 纯 UTF-8：中文、4 字节 emoji 各自完整解码，空输入返回空串；
+// 真值：UTF-8 码表（"你好"=E4 BD A0 E5 A5 BD，🎉=F0 9F 8E 89）
 #[test]
 fn PtyDecoder_PureUtf8_001() {
-    let mut dec = PtyDecoder::new();
-    let out = dec.decode("你好".as_bytes());
-    assert_eq!(out, "你好");
+    let cases: Vec<(Vec<u8>, &str)> = vec![
+        ("你好".as_bytes().to_vec(), "你好"),
+        ("🎉".as_bytes().to_vec(), "🎉"),
+        (Vec::new(), ""),
+    ];
+    for (bytes, want) in cases {
+        let mut dec = PtyDecoder::new();
+        assert_eq!(dec.decode(&bytes), want, "input {:02x?}", bytes);
+    }
 }
 
 // 纯 GBK 中文单次 decode 返回完整字符串（兼容 v0.12.2 修复）
@@ -45,22 +52,6 @@ fn PtyDecoder_MixedThree_001() {
     assert_eq!(out, "A中国Z");
 }
 
-// 空输入返回空字符串，无 panic
-#[test]
-fn PtyDecoder_Empty_001() {
-    let mut dec = PtyDecoder::new();
-    let out = dec.decode(&[]);
-    assert_eq!(out, "");
-}
-
-// 4 字节 UTF-8 emoji 正确解码
-#[test]
-fn PtyDecoder_FourByteUtf8_001() {
-    let mut dec = PtyDecoder::new();
-    let out = dec.decode("🎉".as_bytes());
-    assert_eq!(out, "🎉");
-}
-
 // 孤立非法字节（0x80）替换为 U+FFFD，前后 ASCII 不污染
 #[test]
 fn PtyDecoder_IsolatedInvalid_001() {
@@ -81,31 +72,24 @@ fn PtyDecoder_CrossRead_Utf8Incomplete_001() {
     assert_eq!(out2, "中", "拼接后应输出完整字符");
 }
 
-// GBK "你" 拆成 [0xC4] + [0xE3]，跨 read 拼成完整 GBK 字符（根源 3 修复）
+// GBK 跨 read 边界：首字节孤立时保留到下次，与后续字节拼成完整字符（根源 3 修复）；
+// 未落在字符中间的 read 不改变输出。真值：GBK "你"=C4 E3
 #[test]
-fn PtyDecoder_CrossRead_GbkFirstByte_001() {
-    let mut dec = PtyDecoder::new();
-    let out1 = dec.decode(&[0xC4]);
-    assert_eq!(out1, "", "GBK 首字节孤立时应保留到下次");
-    let out2 = dec.decode(&[0xE3]);
-    assert_eq!(out2, "你");
-}
-
-// "AB" + GBK "你好" + "CD" 拆三次 decode，拼接结果完整
-#[test]
-fn PtyDecoder_CrossRead_GbkFullChar_001() {
-    let mut dec = PtyDecoder::new();
+fn PtyDecoder_CrossRead_Gbk_001() {
     let (gbk_cow, _, _) = encoding_rs::GBK.encode("你好");
     let gbk_bytes = gbk_cow.into_owned();
-
-    let out1 = dec.decode(b"AB");
-    assert_eq!(out1, "AB");
-
-    let out2 = dec.decode(&gbk_bytes);
-    assert_eq!(out2, "你好");
-
-    let out3 = dec.decode(b"CD");
-    assert_eq!(out3, "CD");
+    let cases: Vec<(Vec<Vec<u8>>, Vec<&str>)> = vec![
+        (vec![vec![0xC4], vec![0xE3]], vec!["", "你"]),
+        (
+            vec![b"AB".to_vec(), gbk_bytes, b"CD".to_vec()],
+            vec!["AB", "你好", "CD"],
+        ),
+    ];
+    for (chunks, want) in cases {
+        let mut dec = PtyDecoder::new();
+        let got: Vec<String> = chunks.iter().map(|c| dec.decode(c)).collect();
+        assert_eq!(got, want, "input {:02x?}", chunks);
+    }
 }
 
 // UTF-8 "中" 在 GBK 首字节之前跨 read：[0xE4,0xB8,0xAD,0xC4] + [0xE3]
@@ -140,16 +124,8 @@ fn PtyDecoder_Flush_GbkLeadOnly_001() {
     let flushed = dec.flush();
     // 0xC4 单独不是合法 GBK 字符，替换为 U+FFFD
     assert_eq!(flushed, "\u{FFFD}");
-}
-
-// flush 后再 flush 返回空
-#[test]
-fn PtyDecoder_Flush_Twice_001() {
-    let mut dec = PtyDecoder::new();
-    dec.decode(b"hello");
-    let _ = dec.flush();
-    let second = dec.flush();
-    assert_eq!(second, "");
+    // pending 已清空：再次 flush 返回空
+    assert_eq!(dec.flush(), "");
 }
 
 // EOF 后 flush 把 pending 残留按 GBK 兜底解码（不完整 UTF-8 + 合法 GBK → GBK 字符）
@@ -182,8 +158,11 @@ fn PtyDecoder_NoDeadlock_ContinuousGbk_001() {
 
 // ===================== 性能基线 =====================
 
-// 10KB 混合输入应在 100ms 内完成（防止 O(n²) 退化）
+// 10KB 混合输入应在 100ms 内完成（防止 O(n²) 退化）。
+// 默认不跑：断言的是墙钟时间，机器负载高（并行测试、CI、杀毒扫描）时会偶发红，
+// 而这种红不代表解码退化。手动运行：cargo test -- --ignored PtyDecoder_Performance_001
 #[test]
+#[ignore = "墙钟阈值在负载高时偶发失败，手动运行"]
 fn PtyDecoder_Performance_001() {
     let mut bytes = Vec::with_capacity(10240);
     for i in 0..1024 {
