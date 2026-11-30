@@ -60,6 +60,7 @@
                 class="name-input"
                 maxlength="64"
                 spellcheck="false"
+                @input="fitNameInput($event.target as HTMLInputElement)"
                 @keydown.enter.prevent="commitRename(device)"
                 @keydown.esc.prevent="cancelRename"
                 @blur="commitRename(device)"
@@ -67,10 +68,9 @@
               <button
                 v-else
                 class="device-name"
-                :class="{ auto: !device.name }"
                 :title="t('remoteRenameHint')"
                 :disabled="editing !== null"
-                @click="startRename(device)"
+                @click="startRename(device, index)"
               >
                 {{ displayNames[index] }}
               </button>
@@ -135,9 +135,10 @@ const removing = ref<string | null>(null)
 let pollTimer: number | null = null
 let unlistenDevices: (() => void) | null = null
 
-/** 就地重命名：editing = 正在编辑的设备 secret */
+/** 就地重命名：editing = 正在编辑的设备 secret；editingOriginal = 进入编辑时的显示名 */
 const editing = ref<string | null>(null)
 const editingValue = ref('')
+const editingOriginal = ref('')
 const editInput = ref<HTMLInputElement | null>(null)
 let renameSeq = 0
 
@@ -211,15 +212,26 @@ async function handleToggle(e: Event) {
   input.checked = !!rc.status.value?.enabled
 }
 
-async function startRename(device: PairedDevice) {
+/** 进入编辑：输入框预填当前显示名（自动标签/「设备 N」也照原样显示） */
+async function startRename(device: PairedDevice, index: number) {
   const seq = ++renameSeq
+  editingOriginal.value = displayNames.value[index] ?? ''
+  editingValue.value = editingOriginal.value
   editing.value = device.secret
-  editingValue.value = device.name ?? ''
   await nextTick()
   // 快速连点两台设备时，只聚焦最后一次
   if (seq !== renameSeq) return
-  editInput.value?.focus()
-  editInput.value?.select()
+  const el = editInput.value
+  if (!el) return
+  fitNameInput(el)
+  el.focus()
+  el.select()
+}
+
+/** 输入框宽度跟随文字：与原文字占位一致，不撑开也不留空白框 */
+function fitNameInput(el: HTMLInputElement) {
+  el.style.width = '0'
+  el.style.width = `${Math.max(el.scrollWidth, 24) + 2}px`
 }
 
 function cancelRename() {
@@ -227,13 +239,15 @@ function cancelRename() {
   editing.value = null
 }
 
+/** 回车/失焦退出编辑：内容有变化才保存，没变化直接退出 */
 async function commitRename(device: PairedDevice) {
   // enter 提交后 blur 再次触发：editing 已清空，直接返回
   if (editing.value !== device.secret) return
   renameSeq++
+  const original = editingOriginal.value
   const next = editingValue.value.trim()
   editing.value = null
-  if (next === (device.name ?? '')) return
+  if (next === original) return
   try {
     devices.value = await renamePairedDevice(device.secret, next)
     error.value = ''
@@ -493,7 +507,9 @@ onUnmounted(() => {
   padding: 0;
   border: none;
   background: transparent;
-  font: inherit;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
   color: var(--text-primary);
   cursor: text;
   text-align: left;
@@ -508,17 +524,21 @@ onUnmounted(() => {
   border-bottom-color: var(--text-tertiary);
 }
 
+/* 改名输入框：外观与原文字一致（同字号/字重/颜色、无边框盒子），
+   仅以一条细下划线示意可编辑 */
 .name-input {
+  font: inherit;
   font-size: 14px;
   font-weight: 500;
-  font-family: var(--font-sans);
   color: var(--text-primary);
-  background: var(--bg-primary);
-  border: 1px solid var(--accent-color);
-  border-radius: 4px;
-  padding: 1px 6px;
-  min-width: 160px;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--accent-color);
+  border-radius: 0;
+  padding: 0 0 1px;
+  margin-bottom: 1px;
   max-width: 100%;
+  min-width: 24px;
   outline: none;
 }
 
