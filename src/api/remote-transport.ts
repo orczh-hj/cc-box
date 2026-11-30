@@ -28,6 +28,7 @@ import {
   isRelayToken,
   listDesktops,
   migrateLegacyToken,
+  requestPersistentStorage,
   touchDesktop,
 } from './remote-desktops'
 
@@ -142,6 +143,9 @@ class RemoteTransportImpl implements Transport {
 
   /** 设备列表变化通知（add/touch 时触发，TokenGate 重读列表刷新） */
   onDesktopsChanged: () => void = () => {}
+
+  /** 本次页面加载是否已申请过持久化存储（每次加载只申请一次，重连不重复） */
+  private _persistRequested = false
 
   /** 当前连接对应的设备条目 id（设备列表模型；null = 票据/未知来源） */
   private _activeDesktopId: string | null = null
@@ -538,6 +542,12 @@ class RemoteTransportImpl implements Transport {
           this.onDesktopsChanged()
         }
         this.appliedRevision = msg.revision
+        // 认证成功 = 凭证已存入 localStorage：为其所在站点申请持久化存储。
+        // 不阻塞连接；票据页是受限会话、不存凭证，不申请
+        if (!this._persistRequested && !this.downloadTicket) {
+          this._persistRequested = true
+          void requestPersistentStorage()
+        }
         // 重连：订阅集按连接划分，旧 attach 失效；序号基线等待新的 attached
         this.lastSeq.clear()
         if (msg.downloadScope) {

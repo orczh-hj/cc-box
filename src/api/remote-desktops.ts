@@ -174,6 +174,41 @@ export function removeDesktop(id: string): void {
 }
 
 /**
+ * 为凭证所在站点申请持久化存储：浏览器豁免它在空间不足时的站点数据淘汰，
+ * 避免「手机存储紧张 → 设备列表被清 → 必须回电脑旁重新扫码」。
+ *
+ * 适用范围有限，各分支都不能抛错：
+ * - 仅安全上下文有 `navigator.storage`：局域直连的 http://IP:端口 页面下不存在 → unsupported
+ * - `persist()` 由浏览器按站点使用情况自动判定，Chrome/Edge 不弹窗、Firefox 弹一次授权
+ * - Safari 不支持或直接拒绝；用户手动「清除站点数据」、无痕模式不受此保护
+ * 个别浏览器 `persist()` 可能永不返回：超时按 denied 处理，不挂起调用方
+ */
+export type PersistentStorageResult = 'granted' | 'denied' | 'unsupported'
+
+const PERSIST_TIMEOUT_MS = 2000
+
+export async function requestPersistentStorage(): Promise<PersistentStorageResult> {
+  const storage = typeof navigator !== 'undefined' ? navigator.storage : undefined
+  if (!storage || typeof storage.persist !== 'function') return 'unsupported'
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const result = await Promise.race([
+      storage.persist().then(ok => (ok ? 'granted' : 'denied')),
+      new Promise<PersistentStorageResult>(resolve => {
+        timer = setTimeout(() => resolve('denied'), PERSIST_TIMEOUT_MS)
+      }),
+    ])
+    if (result !== 'granted') console.info('[cc-box] persistent storage not granted:', result)
+    return result
+  } catch {
+    console.info('[cc-box] persistent storage request failed')
+    return 'denied'
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
  * 旧单值 token 一次性迁移为列表条目（列表为空时执行；旧 key 保留不删，
  * 旧版前端回滚仍可读）。kind 按格式判定：v2 → relay，其余（LAN token）→ lan。
  */

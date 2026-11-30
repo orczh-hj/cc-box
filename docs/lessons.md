@@ -33,6 +33,7 @@
 | v-for 里的输入框不聚焦 | 字符串 `ref` 在 `v-for` 内被收集成数组，取到的是数组而非元素，后续 `.focus()` 抛错被吞 | `v-for` 内用函数 ref；组件测试断言 `document.activeElement`，否则「通过」是假的 |
 | 持状态锁时发事件 | `remove_conn` 在锁内 `emit`，当前不出事，但回调一旦回访状态即死锁 | 锁内只记标记，释放后再发 |
 | 旧版用户功能异常 | 用了新版 CLI 特性 | 以旧版 CLI 为兼容基线 |
+| 远程凭证「关闭浏览器就丢」 | 浏览器 localStorage 本身不持久化：Edge 配置的 LevelDB 损坏后半修复（2024-06 起所有站点的 localStorage 都不落盘）；同类还有 iPhone Safari 7 天清理、微信内置浏览器清缓存、存储不足淘汰 | 先判断范围：整个浏览器配置目录搜不到任何站点的 localStorage → 浏览器问题，不是 CC-Box 的。修法是把 `Default\Local Storage` 改名让浏览器重建。产品侧认证成功后调 `navigator.storage.persist()`（仅中继 HTTPS 有效，Safari 无效） |
 
 ## 开发新功能
 
