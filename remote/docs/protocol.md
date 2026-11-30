@@ -205,7 +205,7 @@
 
 ### 已配对设备存储
 
-`~/.cc-box/config.json` 的 `remote.pairedDevices` 为正本：`[{secret, pairedAt?, lastSeenAt?}]`（Unix 毫秒）。`remote.pairedSecrets` 是其 secret 投影、每次同次写回，供旧版桌面校验 token。旧配置只有 `pairedSecrets` 时读取处按 secret 合并（`pairedAt` 未知）。`lastSeenAt` 在中继连接 hello 校验通过时更新，60 秒内不重复写盘。
+`~/.cc-box/config.json` 的 `remote.pairedDevices` 为正本：`[{secret, pairedAt?, lastSeenAt?}]`（Unix 毫秒）。`remote.pairedSecrets` 是其 secret 投影、每次同次写回，供旧版桌面校验 token。旧配置只有 `pairedSecrets` 时读取处按 secret 合并（`pairedAt` 未知）。`lastSeenAt` 在中继连接 hello 校验通过时更新，60 秒内不重复写盘。写入只经 `remote_server::mutate_paired_devices`（读-改-写全程持锁）。旧版本 CC-Box 写配置时会整体替换 `remote` 段、抹掉 `pairedDevices`，新版读回时按 `pairedSecrets` 重建——只丢时间与标签，不丢配对。
 
 ### 队列与可靠性
 

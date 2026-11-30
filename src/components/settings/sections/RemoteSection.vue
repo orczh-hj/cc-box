@@ -55,7 +55,7 @@
               <!-- 设备名：点击就地编辑（回车保存，Esc 取消，清空回退自动标签） -->
               <input
                 v-if="editing === device.secret"
-                ref="editInput"
+                :ref="setEditInput"
                 v-model="editingValue"
                 class="name-input"
                 maxlength="64"
@@ -129,6 +129,9 @@ const { open: openRemotePanel } = useRemotePanel()
 
 const devices = ref<PairedDevice[]>([])
 const loading = ref(false)
+/** 拉取在途时又来了刷新请求（设备上线/断开事件）：在途那次可能已返回旧在线态，
+ *  结束后补拉一次，不让这次事件被吞掉 */
+const dirty = ref(false)
 const error = ref('')
 /** 正在移除的设备 secret（同一时间只处理一台） */
 const removing = ref<string | null>(null)
@@ -186,7 +189,10 @@ function formatTime(ms: number | null): string {
 }
 
 async function load() {
-  if (loading.value) return
+  if (loading.value) {
+    dirty.value = true
+    return
+  }
   loading.value = true
   try {
     devices.value = await listPairedDevices()
@@ -195,6 +201,10 @@ async function load() {
     error.value = String(err)
   } finally {
     loading.value = false
+    if (dirty.value) {
+      dirty.value = false
+      void load()
+    }
   }
 }
 
@@ -210,6 +220,19 @@ async function handleToggle(e: Event) {
   else await rc.stopRemote()
   // 失败时回弹到真实状态
   input.checked = !!rc.status.value?.enabled
+}
+
+/**
+ * 函数 ref：输入框位于 v-for 内，字符串 ref 会被 Vue 收集成数组（取到的是数组而非元素）。
+ * 卸载回调（el 为 null）只在当前引用已脱离 DOM 时才清空——切换编辑另一台设备时，
+ * 新输入框可能先挂载、旧的后卸载，不能把新的清掉
+ */
+function setEditInput(el: unknown) {
+  if (el) {
+    editInput.value = el as HTMLInputElement
+  } else if (editInput.value && !editInput.value.isConnected) {
+    editInput.value = null
+  }
 }
 
 /** 进入编辑：输入框预填当前显示名（自动标签/「设备 N」也照原样显示） */

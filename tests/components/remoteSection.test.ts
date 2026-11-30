@@ -143,6 +143,12 @@ describe('RemoteSection（设置-远程：总开关 + 已配对设备列表）',
     await flushPromises()
     const input = document.body.querySelector('input.name-input') as HTMLInputElement
     expect(input).toBeTruthy()
+    // 进入编辑即聚焦并全选（v-for 内须用函数 ref，字符串 ref 会拿到数组导致不聚焦）
+    expect(document.activeElement).toBe(input)
+    expect(input.selectionStart).toBe(0)
+    expect(input.selectionEnd).toBe('iPhone · Safari'.length)
+    // 预填的是当前显示名
+    expect(input.value).toBe('iPhone · Safari')
 
     input.value = '  我的手机 '
     input.dispatchEvent(new Event('input'))
@@ -154,6 +160,52 @@ describe('RemoteSection（设置-远程：总开关 + 已配对设备列表）',
     const after = buttons().filter(b => b.classList.contains('device-name'))
     // 手动名字优先；另一台恢复为不带序号的自动标签
     expect(after.map(b => b.textContent?.trim())).toEqual(['我的手机', 'iPhone · Safari'])
+    wrapper.unmount()
+  })
+
+  // 拉取在途时又来了刷新请求（设备上线事件）：不被吞掉，在途结束后补拉一次，
+  // 拿到最新的在线状态
+  it('RemoteSection_LoadInFlightThenReload_004', async () => {
+    let resolveFirst: (v: unknown) => void = () => {}
+    let listCalls = 0
+    mockIPC((cmd) => {
+      if (cmd === 'list_paired_devices') {
+        listCalls++
+        // 第一次挂起，模拟在途
+        if (listCalls === 1) return new Promise(resolve => { resolveFirst = resolve })
+        return RENAMED
+      }
+      if (cmd === 'get_remote_status') return DISABLED_STATUS
+      return null
+    })
+
+    const wrapper = mountSection()
+    await flushPromises()
+    expect(listCalls).toBe(1)
+
+    // 在途期间触发一次刷新（走开关开启 → changed 回调）
+    const toggle = document.body.querySelector('input[type="checkbox"]') as HTMLInputElement
+    mockIPC((cmd) => {
+      if (cmd === 'list_paired_devices') {
+        listCalls++
+        if (listCalls === 1) return new Promise(resolve => { resolveFirst = resolve })
+        return RENAMED
+      }
+      if (cmd === 'set_remote_enabled') return DISABLED_STATUS
+      if (cmd === 'get_remote_status') return DISABLED_STATUS
+      return null
+    })
+    toggle.checked = true
+    toggle.dispatchEvent(new Event('change'))
+    await flushPromises()
+    // 被标记为待补拉，尚未发起第二次
+    expect(listCalls).toBe(1)
+
+    resolveFirst(TWO_DEVICES)
+    await flushPromises()
+    expect(listCalls).toBe(2)
+    expect(buttons().filter(b => b.classList.contains('device-name')).map(b => b.textContent?.trim()))
+      .toEqual(['我的手机', 'iPhone · Safari'])
     wrapper.unmount()
   })
 })

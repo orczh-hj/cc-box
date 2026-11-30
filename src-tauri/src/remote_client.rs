@@ -23,7 +23,7 @@ use crate::remote_state::{next_conn_id, REMOTE_STATE};
 /// 桥接的手机中继连接：relay conn_id → 本地 conn_id。
 /// 本地 id 来自全局分配器（与局域网共用同一命名空间），避免两种模式
 /// 同时启用时 add_conn 相互覆盖 / remove_conn 误回收对方持有的会话。
-static BRIDGED_CONNS: LazyLock<Mutex<HashMap<u64, u64>>> =
+pub(crate) static BRIDGED_CONNS: LazyLock<Mutex<HashMap<u64, u64>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// run_loop 代际：每次启停/换 URL +1，旧 loop 感知变化后整体退出
@@ -34,14 +34,14 @@ static RELAY_GEN: LazyLock<(watch::Sender<u64>, watch::Receiver<u64>)> =
 const KEEPALIVE: Duration = Duration::from_secs(25);
 
 /// 配对 secret 预生成有效期（与配对码 TTL 5 分钟对齐并留余量）
-const PENDING_SECRET_TTL: Duration = Duration::from_secs(6 * 60);
+pub(crate) const PENDING_SECRET_TTL: Duration = Duration::from_secs(6 * 60);
 /// 持久化已配对设备上限（LRU：超限淘汰最旧 = 最久未配对的设备掉线，重扫即可）
-const MAX_PAIRED_SECRETS: usize = 16;
+pub(crate) const MAX_PAIRED_SECRETS: usize = 16;
 
 /// 配对流程预生成的 secret（随 pair.create 携带给 relay 组 v2 token；
 /// 手机首次 hello 命中时固化为持久设备）。仅内存暂存：桌面每次重连 relay
 /// 都会申请配对码，落盘推迟到真实配对（首连命中）以免持久列表被垃圾灌满
-static PENDING_SECRETS: LazyLock<Mutex<Vec<(String, Instant)>>> =
+pub(crate) static PENDING_SECRETS: LazyLock<Mutex<Vec<(String, Instant)>>> =
     LazyLock::new(|| Mutex::new(Vec::new()));
 
 
@@ -52,7 +52,7 @@ const DEFAULT_RELAY_URL: &str = "wss://orczh.top:8800";
 
 /// 设备出站通道（run_once 注册成功后挂载，断开时摘除）：
 /// 供按需重申配对码等设备侧主动请求使用
-static DEVICE_TX: LazyLock<Mutex<Option<mpsc::Sender<String>>>> =
+pub(crate) static DEVICE_TX: LazyLock<Mutex<Option<mpsc::Sender<String>>>> =
     LazyLock::new(|| Mutex::new(None));
 
 /// 解析中继地址：环境变量 CC_BOX_RELAY_URL > 内置默认 wss://orczh.top:8800。
@@ -69,7 +69,7 @@ pub(crate) fn resolve_relay_url() -> String {
 
 /// 生成新配对 secret：懒清理过期项后插入 pending 暂存并返回。
 /// secret 随 pair.create 先于配对码消费而生，固化推迟到手机首次 hello 命中
-fn new_pending_secret() -> String {
+pub(crate) fn new_pending_secret() -> String {
     let secret = uuid::Uuid::new_v4().simple().to_string();
     let mut pending = PENDING_SECRETS.lock();
     pending.retain(|(_, at)| at.elapsed() < PENDING_SECRET_TTL);
@@ -82,7 +82,7 @@ fn is_32_hex(s: &str) -> bool {
 }
 
 /// token 判定结果（纯逻辑，不碰配置与全局态）
-enum TokenVerdict {
+pub(crate) enum TokenVerdict {
     Pass,
     /// 命中 pending：需移除 pending 项并固化为持久设备
     Persist(String),
@@ -93,7 +93,7 @@ enum TokenVerdict {
 /// - 无 `.`：v1 token 放行（「新桌面 + 旧 relay」过渡窗口，旧 relay 内存表
 ///   已完成校验；新 relay 对无点 token 一律拒绝，此分支在新 relay 下不可达）
 /// - 前缀须为本机 device_id；secret 须已配对（持久列表或 pending）
-fn judge_relay_token(
+pub(crate) fn judge_relay_token(
     token: &str,
     device_id: &str,
     persisted: &[String],
@@ -118,15 +118,24 @@ fn judge_relay_token(
 /// hello 命中 pending、relay fallback 配对下发 pair.granted（旧桌面升级后
 /// 手机不失效的保障）。写盘为每台手机仅一次的低频同步小文件 IO
 pub fn persist_granted_secret(secret: &str) {
-    let mut list = paired_secrets_from_config();
-    if list.iter().any(|s| s == secret) {
-        return;
-    }
-    list.push(secret.to_string());
-    if list.len() > MAX_PAIRED_SECRETS {
-        list.drain(..list.len() - MAX_PAIRED_SECRETS);
-    }
-    if let Err(e) = crate::remote_server::save_paired_secrets(&list) {
+    if let Err(e) = crate::remote_server::mutate_paired_devices(|devices| {
+        // 只追加新条目；保留仍在线条目的时间信息
+        let now = crate::remote_server::now_ms();
+        if devices.iter().any(|d| d.secret == secret) {
+            return;
+        }
+        devices.push(crate::store::PairedDevice {
+            secret: secret.to_string(),
+            paired_at: Some(now),
+            last_seen_at: None,
+            auto_label: None,
+            name: None,
+        });
+        if devices.len() > MAX_PAIRED_SECRETS {
+            let drop_n = devices.len() - MAX_PAIRED_SECRETS;
+            devices.drain(..drop_n);
+        }
+    }) {
         log::warn!("[remote] failed to persist paired secret: {}", e);
     }
 }
@@ -134,10 +143,13 @@ pub fn persist_granted_secret(secret: &str) {
 /// 自动标签长度上限（浏览器上报的 hello.name；超长截断）
 const MAX_AUTO_LABEL_CHARS: usize = 64;
 
-/// 清洗浏览器上报的设备标签：去控制字符、折叠空白、截断；清洗后为空返回 None
+/// 清洗浏览器上报的设备标签：控制字符转空格、剔除 bidi 控制与零宽等格式字符
+/// （U+202E 反向覆盖之类可让名字显示成欺骗样式）、折叠空白、截断；
+/// 清洗后为空返回 None
 pub(crate) fn sanitize_auto_label(raw: &str) -> Option<String> {
     let cleaned: String = raw
         .chars()
+        .filter(|c| !is_format_char(*c))
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect::<String>()
         .split_whitespace()
@@ -154,22 +166,38 @@ pub(crate) fn sanitize_auto_label(raw: &str) -> Option<String> {
     }
 }
 
+/// 不可见但影响显示的格式字符：零宽/软连字符、bidi 嵌入与覆盖、双向隔离
+fn is_format_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}'
+    )
+}
+
 /// 记录已配对设备的自动标签（设备尚无标签时写入一次；不改用户手动设置的名字）。
 /// 未配对条目/票据连接/标签为空 → no-op
 pub fn record_paired_device_label(secret: &str, label: Option<&str>) {
     let Some(label) = label.and_then(sanitize_auto_label) else {
         return;
     };
-    let mut devices = crate::remote_server::load_paired_devices();
-    let Some(entry) = devices.iter_mut().find(|d| d.secret == secret) else {
-        return;
-    };
-    // 只在该设备尚无标签时写一次：已有标签不随浏览器升级/文案变化而漂移
-    if entry.auto_label.is_some() {
-        return;
+    // 只读预检：已有标签/条目不存在时不进写锁（hello 是热路径）
+    match crate::remote_server::load_paired_devices().into_iter().find(|d| d.secret == secret) {
+        Some(entry) if entry.auto_label.is_none() => {}
+        _ => return,
     }
-    entry.auto_label = Some(label);
-    if let Err(e) = crate::remote_server::save_paired_devices(&devices) {
+    if let Err(e) = crate::remote_server::mutate_paired_devices(|devices| {
+        // 只在该设备尚无标签时写一次：已有标签不随浏览器升级/文案变化而漂移
+        if let Some(entry) = devices.iter_mut().find(|d| d.secret == secret) {
+            if entry.auto_label.is_none() {
+                entry.auto_label = Some(label.clone());
+            }
+        }
+    }) {
         log::warn!("[remote] failed to record paired device label: {}", e);
     }
 }
@@ -177,14 +205,16 @@ pub fn record_paired_device_label(secret: &str, label: Option<&str>) {
 /// 设置已配对设备的显示名（空串 = 清除，回退到自动标签）；条目不存在 → no-op。
 /// 返回最新列表
 pub fn rename_paired_device(secret: &str, name: &str) -> Vec<crate::store::PairedDevice> {
-    let mut devices = crate::remote_server::load_paired_devices();
-    if let Some(entry) = devices.iter_mut().find(|d| d.secret == secret) {
-        entry.name = sanitize_auto_label(name);
-        if let Err(e) = crate::remote_server::save_paired_devices(&devices) {
-            log::warn!("[remote] failed to rename paired device: {}", e);
+    let name = sanitize_auto_label(name);
+    crate::remote_server::mutate_paired_devices(|devices| {
+        if let Some(entry) = devices.iter_mut().find(|d| d.secret == secret) {
+            entry.name = name.clone();
         }
-    }
-    devices
+    })
+    .unwrap_or_else(|e| {
+        log::warn!("[remote] failed to rename paired device: {}", e);
+        crate::remote_server::load_paired_devices()
+    })
 }
 
 /// 最近连接时间的落盘节流：60 秒内重复连接不重复写盘
@@ -193,25 +223,25 @@ const SEEN_WRITE_INTERVAL_MS: u64 = 60_000;
 /// 更新已配对设备的最近连接时间（未配对条目/票据连接 → no-op）
 fn touch_paired_device_seen(secret: &str) {
     let now = crate::remote_server::now_ms();
-    let mut devices = crate::remote_server::load_paired_devices();
-    let Some(entry) = devices.iter_mut().find(|d| d.secret == secret) else {
-        return;
-    };
-    if entry.last_seen_at.is_some_and(|t| now.saturating_sub(t) < SEEN_WRITE_INTERVAL_MS) {
-        return;
+    // 只读预检节流：60 秒内已写过/条目不存在时不进写锁（hello 是热路径）
+    match crate::remote_server::load_paired_devices().into_iter().find(|d| d.secret == secret) {
+        Some(entry) if entry.last_seen_at.map_or(true, |t| now.saturating_sub(t) >= SEEN_WRITE_INTERVAL_MS) => {}
+        _ => return,
     }
-    entry.last_seen_at = Some(now);
-    if let Err(e) = crate::remote_server::save_paired_devices(&devices) {
+    if let Err(e) = crate::remote_server::mutate_paired_devices(|devices| {
+        if let Some(entry) = devices.iter_mut().find(|d| d.secret == secret) {
+            entry.last_seen_at = Some(now);
+        }
+    }) {
         log::warn!("[remote] failed to update paired device lastSeen: {}", e);
     }
 }
 
 /// 移除一台已配对设备：删除凭证并断开其现有连接（之后须重新配对才能连接）
 pub fn remove_paired_device(secret: &str) {
-    let devices = crate::remote_server::load_paired_devices();
-    let kept: Vec<crate::store::PairedDevice> =
-        devices.into_iter().filter(|d| d.secret != secret).collect();
-    if let Err(e) = crate::remote_server::save_paired_devices(&kept) {
+    if let Err(e) = crate::remote_server::mutate_paired_devices(|devices| {
+        devices.retain(|d| d.secret != secret);
+    }) {
         log::warn!("[remote] failed to remove paired device: {}", e);
     }
     PENDING_SECRETS.lock().retain(|(s, _)| s != secret);
@@ -223,7 +253,7 @@ pub fn remove_paired_device(secret: &str) {
 }
 
 /// 读取持久化已配对 secret 列表
-fn paired_secrets_from_config() -> Vec<String> {
+pub(crate) fn paired_secrets_from_config() -> Vec<String> {
     crate::remote_server::load_paired_devices()
         .into_iter()
         .map(|d| d.secret)
@@ -363,7 +393,7 @@ pub async fn refresh_pair_code() -> Result<String, String> {
 }
 
 /// 中继运行状态（设置页展示）
-static RELAY: LazyLock<Mutex<RelayStatus>> = LazyLock::new(|| {
+pub(crate) static RELAY: LazyLock<Mutex<RelayStatus>> = LazyLock::new(|| {
     Mutex::new(RelayStatus {
         enabled: false,
         connected: false,
@@ -1116,6 +1146,8 @@ mod tests {
     fn AutoLabel_Sanitize_9() {
         assert_eq!(sanitize_auto_label("  iPhone \u{1}·\n Safari  "), Some("iPhone · Safari".into()));
         assert_eq!(sanitize_auto_label("\u{7}\t "), None);
+        // bidi 覆盖/零宽等格式字符直接剔除，不占位
+        assert_eq!(sanitize_auto_label("iPh\u{200B}one\u{202E}"), Some("iPhone".into()));
         let long = "a".repeat(70);
         assert_eq!(sanitize_auto_label(&long).map(|s| s.chars().count()), Some(64));
     }

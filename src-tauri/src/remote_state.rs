@@ -722,13 +722,11 @@ impl RemoteState {
         crate::file_transfer::cleanup_conn(conn_id);
         // Gateway 侧：清 rpc 粘连路由（file_upload 后续命令不再跟随）
         crate::gateway::conn_dropped(conn_id);
-        let reclaimed = {
+        let (reclaimed, was_paired) = {
             let mut inner = self.inner.lock();
-            // 已配对设备断开：仅桌面通知「设置-远程」即时刷新（LAN 直连/票据连接不算）
+            // 已配对设备断开：仅桌面通知「设置-远程」即时刷新（LAN 直连/票据连接不算）。
+            // 事件在锁释放后再发：持状态锁时发事件，回调一旦回访 REMOTE_STATE 即死锁
             let was_paired = inner.conns.remove(&conn_id).and_then(|e| e.secret).is_some();
-            if was_paired {
-                emit_desktop_only(crate::events::names::PAIRED_DEVICES_CHANGED, "", "");
-            }
             for subs in inner.subscribers.values_mut() {
                 subs.remove(&conn_id);
             }
@@ -739,8 +737,11 @@ impl RemoteState {
                     ids.push(id.clone());
                 }
             }
-            ids
+            (ids, was_paired)
         };
+        if was_paired {
+            emit_desktop_only(crate::events::names::PAIRED_DEVICES_CHANGED, "", "");
+        }
         for id in &reclaimed {
             // 手机断连：自动归还桌面（持有权不赖在手机上）
             emit_event("session-reclaimed", id, "");

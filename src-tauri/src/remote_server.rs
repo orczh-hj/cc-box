@@ -442,18 +442,15 @@ pub fn save_device_code(
     Ok(())
 }
 
-/// 读取已配对设备明细。`paired_devices` 是正本；旧配置只有 `paired_secrets`
-/// （无时间信息）时按 secret 合并迁移，重复条目只留一份
-pub fn load_paired_devices() -> Vec<crate::store::PairedDevice> {
-    let Some(remote) = crate::store::get_app_config().ok().and_then(|c| c.remote) else {
-        return Vec::new();
-    };
-    let mut devices = remote.paired_devices.unwrap_or_default();
-    if let Some(secrets) = remote.paired_secrets {
+/// 从配置的 remote 段合并出已配对设备明细。`paired_devices` 是正本；旧配置只有
+/// `paired_secrets`（无时间信息）时按 secret 合并迁移，重复条目只留一份
+fn paired_devices_of(remote: &crate::store::RemoteConfig) -> Vec<crate::store::PairedDevice> {
+    let mut devices = remote.paired_devices.clone().unwrap_or_default();
+    if let Some(secrets) = &remote.paired_secrets {
         for secret in secrets {
-            if !devices.iter().any(|d| d.secret == secret) {
+            if !devices.iter().any(|d| &d.secret == secret) {
                 devices.push(crate::store::PairedDevice {
-                    secret,
+                    secret: secret.clone(),
                     paired_at: None,
                     last_seen_at: None,
                     auto_label: None,
@@ -465,37 +462,63 @@ pub fn load_paired_devices() -> Vec<crate::store::PairedDevice> {
     devices
 }
 
-/// 写回已配对设备明细。`pairedSecrets`（secret 投影）同次写入，
+/// 读取已配对设备明细（只读快照）
+pub fn load_paired_devices() -> Vec<crate::store::PairedDevice> {
+    crate::store::get_app_config()
+        .ok()
+        .and_then(|c| c.remote)
+        .map(|r| paired_devices_of(&r))
+        .unwrap_or_default()
+}
+
+/// 已配对设备明细的**唯一写入口**：读-改-写全程持锁（进程内 + 跨进程文件锁）。
+/// 回调拿到当前列表就地修改，返回修改后的列表。
+///
+/// 不这样做会丢更新：`update_app_config` 的锁只覆盖写入，若「读 → 改 → 写」分三步，
+/// 两个连接同时 hello、或移除设备与另一台重连交错时，后写者会用旧列表覆盖先写者
+/// 的结果（如把刚移除的 secret 写回）。`pairedSecrets`（secret 投影）同次写入，
 /// 旧版桌面仍能据此校验 token
-pub fn save_paired_devices(devices: &[crate::store::PairedDevice]) -> anyhow::Result<()> {
-    let current = crate::store::get_app_config()?;
-    let mut remote: serde_json::Value =
-        serde_json::to_value(current.remote.clone().unwrap_or_default())?;
-    remote["pairedDevices"] = serde_json::json!(devices);
-    remote["pairedSecrets"] = serde_json::json!(devices.iter().map(|d| d.secret.clone()).collect::<Vec<_>>());
-    crate::store::update_app_config(serde_json::json!({ "remote": remote }))?;
-    Ok(())
+pub fn mutate_paired_devices<F>(f: F) -> anyhow::Result<Vec<crate::store::PairedDevice>>
+where
+    F: FnOnce(&mut Vec<crate::store::PairedDevice>),
+{
+    let mut result = Vec::new();
+    crate::store::update_app_config_with(|config| {
+        let current = config.remote.clone().unwrap_or_default();
+        let mut devices = paired_devices_of(&current);
+        f(&mut devices);
+        let mut remote = serde_json::to_value(&current)?;
+        remote["pairedDevices"] = serde_json::json!(devices);
+        remote["pairedSecrets"] =
+            serde_json::json!(devices.iter().map(|d| d.secret.clone()).collect::<Vec<_>>());
+        result = devices;
+        Ok(serde_json::json!({ "remote": remote }))
+    })?;
+    Ok(result)
 }
 
 /// 按 secret 列表整体替换（保留仍在线条目的时间信息，新条目录入配对时间）
 pub fn save_paired_secrets(secrets: &[String]) -> anyhow::Result<()> {
     let now = now_ms();
-    let mut devices: Vec<crate::store::PairedDevice> = load_paired_devices()
-        .into_iter()
-        .filter(|d| secrets.contains(&d.secret))
-        .collect();
-    for secret in secrets {
-        if !devices.iter().any(|d| &d.secret == secret) {
-            devices.push(crate::store::PairedDevice {
-                secret: secret.clone(),
-                paired_at: Some(now),
-                last_seen_at: None,
-                auto_label: None,
-                name: None,
-            });
+    mutate_paired_devices(|devices| {
+        let mut next: Vec<crate::store::PairedDevice> = std::mem::take(devices)
+            .into_iter()
+            .filter(|d| secrets.contains(&d.secret))
+            .collect();
+        for secret in secrets {
+            if !next.iter().any(|d| &d.secret == secret) {
+                next.push(crate::store::PairedDevice {
+                    secret: secret.clone(),
+                    paired_at: Some(now),
+                    last_seen_at: None,
+                    auto_label: None,
+                    name: None,
+                });
+            }
         }
-    }
-    save_paired_devices(&devices)
+        *devices = next;
+    })?;
+    Ok(())
 }
 
 /// Unix 毫秒时间戳
@@ -600,7 +623,7 @@ async fn handle_socket(mut socket: WebSocket) {
 
 // ==================== 一次性票据直链 ====================
 
-enum RangeSpec {
+pub(crate) enum RangeSpec {
     Full,
     Partial(u64, u64),
     /// 起点 >= 文件长度：按 RFC 返回 416 + `Content-Range: bytes */size`
@@ -708,7 +731,7 @@ fn dl_error(status: StatusCode, msg: &str) -> Response {
 }
 
 /// 单区间 Range（多区间与 `bytes=-N` 尾部范围不支持 → 回退全量 200）
-fn parse_range(headers: &HeaderMap, size: u64) -> RangeSpec {
+pub(crate) fn parse_range(headers: &HeaderMap, size: u64) -> RangeSpec {
     if size == 0 {
         return RangeSpec::Full;
     }
@@ -745,7 +768,7 @@ fn parse_range(headers: &HeaderMap, size: u64) -> RangeSpec {
 }
 
 /// RFC 5987 文件名（中文/空格等）+ ASCII fallback，保证各下载器都能存对名字
-fn content_disposition(name: &str) -> String {
+pub(crate) fn content_disposition(name: &str) -> String {
     let ascii: String = name
         .chars()
         .map(|c| {
@@ -774,80 +797,4 @@ fn rfc5987_encode(s: &str) -> String {
         }
     }
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn range_header(v: &str) -> HeaderMap {
-        let mut h = HeaderMap::new();
-        h.insert(header::RANGE, v.parse().unwrap());
-        h
-    }
-
-    #[test]
-    fn RemoteServer_Range_Partial_1() {
-        assert!(matches!(
-            parse_range(&range_header("bytes=10-19"), 100),
-            RangeSpec::Partial(10, 19)
-        ));
-        assert!(matches!(
-            parse_range(&range_header("bytes=10-"), 100),
-            RangeSpec::Partial(10, 99)
-        ));
-    }
-
-    #[test]
-    fn RemoteServer_Range_ClampsEnd_1() {
-        assert!(matches!(
-            parse_range(&range_header("bytes=90-200"), 100),
-            RangeSpec::Partial(90, 99)
-        ));
-    }
-
-    #[test]
-    fn RemoteServer_Range_Unsatisfiable_1() {
-        // 起点越界 → 416
-        assert!(matches!(
-            parse_range(&range_header("bytes=100-"), 100),
-            RangeSpec::Unsatisfiable
-        ));
-        assert!(matches!(
-            parse_range(&range_header("bytes=1000-1200"), 100),
-            RangeSpec::Unsatisfiable
-        ));
-    }
-
-    #[test]
-    fn RemoteServer_Range_UnsupportedFallsBackFull_1() {
-        // 多区间 / 尾部范围 / 反向 / 无 Range / 空文件 → 全量 200
-        assert!(matches!(
-            parse_range(&range_header("bytes=0-1,5-6"), 100),
-            RangeSpec::Full
-        ));
-        assert!(matches!(
-            parse_range(&range_header("bytes=-10"), 100),
-            RangeSpec::Full
-        ));
-        assert!(matches!(
-            parse_range(&range_header("bytes=10-5"), 100),
-            RangeSpec::Full
-        ));
-        assert!(matches!(parse_range(&HeaderMap::new(), 100), RangeSpec::Full));
-        assert!(matches!(
-            parse_range(&range_header("bytes=0-"), 0),
-            RangeSpec::Full
-        ));
-    }
-
-    #[test]
-    fn RemoteServer_ContentDisposition_Rfc5987_1() {
-        let cd = content_disposition("报告 2024.pdf");
-        assert!(cd.starts_with("attachment; "));
-        assert!(cd.contains("filename*=UTF-8''"));
-        // 中文百分号编码（报 = E6 8A A5）
-        assert!(cd.contains("%E6%8A%A5%E5%91%8A"));
-        assert!(cd.contains("filename=\""));
-    }
 }

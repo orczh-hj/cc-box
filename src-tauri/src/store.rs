@@ -1724,6 +1724,16 @@ fn acquire_config_file_lock(dir: &std::path::Path) -> Option<ConfigFileLock> {
 /// 直接 fs::write 截断写会让并发读者拿到半截 JSON，进而触发身份重建
 /// 等灾难性默认值）
 pub fn update_app_config(updates: serde_json::Value) -> Result<()> {
+    update_app_config_with(|_| Ok(updates))
+}
+
+/// 读-改-写更新：回调拿到锁内读到的当前配置，返回要合并的 updates。
+/// 「先 get_app_config 再 update_app_config」两步之间的读不在锁内，并发写会互相
+/// 覆盖（丢失更新）；需要依据现有值修改的写入一律走这里
+pub fn update_app_config_with<F>(f: F) -> Result<()>
+where
+    F: FnOnce(&AppConfig) -> Result<serde_json::Value>,
+{
     let _guard = CONFIG_WRITE_LOCK.lock();
 
     let config_path = get_gui_config_path()?;
@@ -1738,6 +1748,7 @@ pub fn update_app_config(updates: serde_json::Value) -> Result<()> {
     let _file_lock = acquire_config_file_lock(config_dir);
 
     let existing = get_app_config()?;
+    let updates = f(&existing)?;
     let existing_json = serde_json::to_value(existing)?;
 
     let merged = merge_json_values(existing_json, updates);
