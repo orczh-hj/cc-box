@@ -365,6 +365,7 @@ function handleReset() {
   display: flex;
   align-items: center;
   gap: 12px;
+  min-width: 0;
 }
 
 .card-left input[type="checkbox"] {
@@ -378,6 +379,7 @@ function handleReset() {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 
 .setting-label {

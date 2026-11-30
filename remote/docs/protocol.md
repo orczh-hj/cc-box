@@ -165,7 +165,7 @@
 
 - 帧：4 字节大端长度 + UTF-8 JSON（上限 16 MiB）。
 - 首帧 `member.hello`（v2）：`{ver:2, instanceId, secret, label?, pid, windowTitle?, sessions[]}`；`secret` 来自 `~/.cc-box/broker.secret`（与旧版 `gateway.secret` 分离）。`pid` 用于托盘关闭/重启窗口的强杀兜底；`windowTitle` 是托盘窗口列表展示名。v1 两者缺省。
-- 首帧 `{"type":"admin", "id", "secret", "op": {...}}`：一次管理操作（`getStatus` / `setEnabled` / `restartRemote` / `refreshPairCode` / `rotateSecret` / `setRelayUrl` / `setAutostart` / `quit` / `prepareForUpdate{keepInstanceId?}`），执行后关闭。
+- 首帧 `{"type":"admin", "id", "secret", "op": {...}}`：一次管理操作（`getStatus` / `setEnabled` / `restartRemote` / `refreshPairCode` / `rotateSecret` / `removePairedDevice{secret}` / `setRelayUrl` / `setAutostart` / `quit` / `prepareForUpdate{keepInstanceId?}`），执行后关闭。`removePairedDevice` 删除该设备的配对凭证并断开其连接（其他设备不受影响；全部作废用 `rotateSecret`）。
 - 认证/版本/重复 instanceId 失败 → `reject` + 断开；首帧 10s 超时。
 - 旧版 GUI 仍可用 `/internal/gw-ws` v1（`gateway.secret`）注册；Broker 对 v1 只发 v1 消息。
 
@@ -197,9 +197,15 @@
   "instanceCount": 2, "port": 8747,
   "relayEnabled": true, "relayConnected": true, "relayUrl": "wss://...", "relayPairCode": "...",
   "revision": 3, "appVersion": "0.16.10", "brokerPid": 1234,
-  "autostart": false
+  "autostart": false, "onlineSecrets": ["0123…"]
 }
 ```
+
+`onlineSecrets`（旧 Broker 缺省为 `[]`）：当前有连接在线的已配对设备 secret，仅进程间传递，供桌面「设置-远程」标记在线状态；**不得下发远程浏览器**（`list_paired_devices` / `remove_paired_device` 均在 rpc_dispatch `EXCLUDED`）。
+
+### 已配对设备存储
+
+`~/.cc-box/config.json` 的 `remote.pairedDevices` 为正本：`[{secret, pairedAt?, lastSeenAt?}]`（Unix 毫秒）。`remote.pairedSecrets` 是其 secret 投影、每次同次写回，供旧版桌面校验 token。旧配置只有 `pairedSecrets` 时读取处按 secret 合并（`pairedAt` 未知）。`lastSeenAt` 在中继连接 hello 校验通过时更新，60 秒内不重复写盘。
 
 ### 队列与可靠性
 

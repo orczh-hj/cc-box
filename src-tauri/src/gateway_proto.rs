@@ -174,6 +174,10 @@ pub struct BrokerStatus {
     /// 开机自启动是否已启用
     #[serde(default)]
     pub autostart: bool,
+    /// 当前有连接在线的已配对设备 secret（桌面「设置-远程」设备列表用；
+    /// 仅进程间 IPC 传递，不进远程下发的 RemoteStatus）
+    #[serde(default)]
+    pub online_secrets: Vec<String>,
 }
 
 /// 管理操作（与成员上行帧共用连接，首帧 type = "admin"）
@@ -208,6 +212,8 @@ pub enum BrokerOp {
     },
     /// 开/关开机自启动
     SetAutostart { enabled: bool },
+    /// 移除一台已配对设备（删凭证 + 断开其连接）
+    RemovePairedDevice { secret: String },
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]

@@ -651,6 +651,7 @@ mod tests {
             app_version: "test".to_string(),
             broker_pid: 1,
             autostart: false,
+            online_secrets: Vec::new(),
         }
     }
 

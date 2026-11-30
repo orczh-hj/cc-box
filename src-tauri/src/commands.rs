@@ -665,6 +665,55 @@ pub async fn rotate_remote_secret() -> Result<RemoteStatus, String> {
     Ok(build_remote_status(&config, status.or_else(broker_status_now)))
 }
 
+/// 已配对设备条目（桌面「设置-远程」列表；桌面专属命令，不进远程下发）
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairedDeviceInfo {
+    /// 配对凭证（仅供移除时回传，前端不展示）
+    pub secret: String,
+    /// 配对时间（Unix 毫秒）；旧配置迁移的条目为 None
+    pub paired_at: Option<u64>,
+    /// 最近连接时间（Unix 毫秒）
+    pub last_seen_at: Option<u64>,
+    /// 当前是否有连接在线（Broker 未连接时一律 false）
+    pub online: bool,
+}
+
+fn build_paired_devices(
+    online: &[String],
+) -> Result<Vec<PairedDeviceInfo>, String> {
+    Ok(crate::remote_server::load_paired_devices()
+        .into_iter()
+        .map(|d| PairedDeviceInfo {
+            online: online.contains(&d.secret),
+            secret: d.secret,
+            paired_at: d.paired_at,
+            last_seen_at: d.last_seen_at,
+        })
+        .collect())
+}
+
+/// 列出已配对设备（桌面「设置-远程」）。在线状态取 Broker 状态镜像
+#[tauri::command]
+pub async fn list_paired_devices() -> Result<Vec<PairedDeviceInfo>, String> {
+    let online = broker_status_now().map(|s| s.online_secrets).unwrap_or_default();
+    build_paired_devices(&online)
+}
+
+/// 移除一台已配对设备并断开其连接，返回最新列表。
+/// 桌面专属 → rpc_dispatch EXCLUDED
+#[tauri::command]
+pub async fn remove_paired_device(secret: String) -> Result<Vec<PairedDeviceInfo>, String> {
+    let status =
+        crate::broker_client::control(crate::gateway_proto::BrokerOp::RemovePairedDevice { secret })
+            .await?;
+    let online = status
+        .or_else(broker_status_now)
+        .map(|s| s.online_secrets)
+        .unwrap_or_default();
+    build_paired_devices(&online)
+}
+
 /// 开/关开机自启动（设备级；桌面专属 → rpc_dispatch EXCLUDED）。
 /// Linux 无托盘时由此面板开关替代托盘菜单项。
 #[tauri::command]

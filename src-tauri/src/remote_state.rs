@@ -140,6 +140,9 @@ pub(crate) struct ConnEntry {
     /// 票据连接（`<device_id>.<ticket>` 认证）：只允许拉取该文件分块与心跳，
     /// 不支持会话/控制权等任何其他消息
     pub download_scope: Option<DownloadScope>,
+    /// 中继连接认证所用的已配对设备 secret（Hello 校验通过时记录；
+    /// LAN 直连与票据连接为 None）——移除设备时据此断开其连接
+    pub secret: Option<String>,
 }
 
 #[derive(Default)]
@@ -653,6 +656,7 @@ impl RemoteState {
                 via_relay,
                 authed: !via_relay,
                 download_scope: None,
+                secret: None,
             },
         );
     }
@@ -669,6 +673,7 @@ impl RemoteState {
                 via_relay,
                 authed: true,
                 download_scope: None,
+                secret: None,
             },
         );
     }
@@ -685,6 +690,30 @@ impl RemoteState {
     /// 连接是否经中继（文件传输限额选档；未知连接返回 None，调用方按中继从严处理）
     pub fn conn_via_relay(&self, conn_id: u64) -> Option<bool> {
         self.inner.lock().conns.get(&conn_id).map(|e| e.via_relay)
+    }
+
+    /// 使用指定已配对 secret 认证的连接（移除设备时逐个断开）
+    pub fn conns_using_secret(&self, secret: &str) -> Vec<u64> {
+        self.inner
+            .lock()
+            .conns
+            .iter()
+            .filter(|(_, e)| e.secret.as_deref() == Some(secret))
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    /// 当前有连接在线的已配对设备 secret（去重）
+    pub fn online_paired_secrets(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for e in self.inner.lock().conns.values() {
+            if let Some(s) = &e.secret {
+                if !s.is_empty() && !out.contains(s) {
+                    out.push(s.clone());
+                }
+            }
+        }
+        out
     }
 
     /// 连接断开后清理全部订阅，并归还其接管的会话
@@ -826,12 +855,14 @@ impl RemoteState {
             // 错误继续发消息，必须门闩 + 真断连）
             ClientMessage::Hello { token, .. } => {
                 let mut download_scope = None;
+                let mut paired_secret = None;
                 // via_relay：None（未知连接）按中继从严处理
                 if self.conn_via_relay(conn_id) != Some(false) {
                     // 先按普通 token v2 校验；失败再看是否是下载票据
                     // （`<device_id>.<ticket>`，relay 只按前缀路由不校验）
-                    if !crate::remote_client::verify_relay_token(token) {
-                        match crate::remote_client::verify_download_ticket(token) {
+                    match crate::remote_client::verify_relay_token_secret(token) {
+                        Some(secret) => paired_secret = Some(secret),
+                        None => match crate::remote_client::verify_download_ticket(token) {
                             Some(scope) => download_scope = Some(scope),
                             None => {
                                 crate::remote_client::kick_relay_client(
@@ -841,7 +872,7 @@ impl RemoteState {
                                 self.remove_conn(conn_id);
                                 return;
                             }
-                        }
+                        },
                     }
                 }
                 let revision = {
@@ -849,6 +880,7 @@ impl RemoteState {
                     if let Some(e) = inner.conns.get_mut(&conn_id) {
                         e.authed = true;
                         e.download_scope = download_scope.clone();
+                        e.secret = paired_secret.clone().filter(|s| !s.is_empty());
                     }
                     inner.revision
                 };

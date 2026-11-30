@@ -5,11 +5,13 @@
       <ProviderIcon :icon="provider.icon" />
     </div>
     <div class="provider-info">
-      <span class="provider-name">{{ provider.name }}</span>
+      <div class="provider-title-row">
+        <span class="provider-name">{{ provider.name }}</span>
+        <span class="active-badge" v-if="isActive">{{ t('activeBadge') }}</span>
+      </div>
       <span class="provider-notes" v-if="provider.notes">{{ provider.notes }}</span>
     </div>
     <div class="card-actions">
-      <span class="active-badge" v-if="isActive">{{ t('activeBadge') }}</span>
       <button
         class="action-btn primary"
         @click.stop="$emit('activate')"
@@ -106,6 +108,13 @@ defineEmits<{
   min-width: 0;
 }
 
+.provider-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .provider-name {
   font-size: 14px;
   font-weight: 500;
@@ -139,7 +148,9 @@ defineEmits<{
   flex-shrink: 0;
 }
 
+/* 按钮文字不断行：窄屏放不下时整颗按钮换行 */
 .action-btn {
+  white-space: nowrap;
   padding: 4px 12px;
   background: transparent;
   color: var(--text-secondary);
@@ -174,7 +185,7 @@ defineEmits<{
   font-size: 12px;
   color: var(--accent-gold-dark);
   font-weight: 600;
-  padding: 4px 12px;
+  flex-shrink: 0;
 }
 
 /* 窄屏内容自适应（与设备能力无关，桌面窄窗同样适用）：
@@ -188,6 +199,7 @@ defineEmits<{
     opacity: 1;
     flex-basis: 100%;
     justify-content: flex-end;
+    flex-wrap: wrap;
   }
 }
 </style>

@@ -76,6 +76,18 @@ export interface RemoteStatus {
   autostart: boolean
 }
 
+/** 已配对的远程设备（设置-远程；桌面专属，远程端不可见） */
+export interface PairedDevice {
+  /** 配对凭证（仅供移除时回传，不展示） */
+  secret: string
+  /** 配对时间（Unix 毫秒）；旧配置迁移的条目为 null */
+  pairedAt: number | null
+  /** 最近连接时间（Unix 毫秒） */
+  lastSeenAt: number | null
+  /** 当前是否有连接在线 */
+  online: boolean
+}
+
 export interface DefaultClaudeOptions {
   skipPermissions?: boolean
   customArgs?: string

@@ -64,6 +64,10 @@ pub const EXCLUDED: &[&str] = &[
     "prepare_for_update",
     // 桌面专属：开机自启动是本机配置，远程设备不应改动宿主登录项
     "set_broker_autostart",
+    // 桌面专属：已配对设备列表含配对凭证 secret，不得下发给远程浏览器；
+    // 移除设备会断开对应连接（远程设备不应能踢别的设备）
+    "list_paired_devices",
+    "remove_paired_device",
 ];
 
 /// 状态广播 section（state-changed 事件 payload 的 id 字段）。

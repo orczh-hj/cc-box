@@ -131,47 +131,101 @@ pub fn persist_granted_secret(secret: &str) {
     }
 }
 
+/// 最近连接时间的落盘节流：60 秒内重复连接不重复写盘
+const SEEN_WRITE_INTERVAL_MS: u64 = 60_000;
+
+/// 更新已配对设备的最近连接时间（未配对条目/票据连接 → no-op）
+fn touch_paired_device_seen(secret: &str) {
+    let now = crate::remote_server::now_ms();
+    let mut devices = crate::remote_server::load_paired_devices();
+    let Some(entry) = devices.iter_mut().find(|d| d.secret == secret) else {
+        return;
+    };
+    if entry.last_seen_at.is_some_and(|t| now.saturating_sub(t) < SEEN_WRITE_INTERVAL_MS) {
+        return;
+    }
+    entry.last_seen_at = Some(now);
+    if let Err(e) = crate::remote_server::save_paired_devices(&devices) {
+        log::warn!("[remote] failed to update paired device lastSeen: {}", e);
+    }
+}
+
+/// 移除一台已配对设备：删除凭证并断开其现有连接（之后须重新配对才能连接）
+pub fn remove_paired_device(secret: &str) {
+    let devices = crate::remote_server::load_paired_devices();
+    let kept: Vec<crate::store::PairedDevice> =
+        devices.into_iter().filter(|d| d.secret != secret).collect();
+    if let Err(e) = crate::remote_server::save_paired_devices(&kept) {
+        log::warn!("[remote] failed to remove paired device: {}", e);
+    }
+    PENDING_SECRETS.lock().retain(|(s, _)| s != secret);
+    let state = &*crate::remote_state::REMOTE_STATE;
+    for conn in state.conns_using_secret(secret) {
+        kick_relay_client(conn, "device removed");
+        state.remove_conn(conn);
+    }
+}
+
 /// 读取持久化已配对 secret 列表
 fn paired_secrets_from_config() -> Vec<String> {
-    crate::store::get_app_config()
-        .ok()
-        .and_then(|c| c.remote)
-        .and_then(|r| r.paired_secrets)
-        .unwrap_or_default()
+    crate::remote_server::load_paired_devices()
+        .into_iter()
+        .map(|d| d.secret)
+        .collect()
 }
 
 /// 一次读 config 取设备身份与已配对 secret 列表（verify 热路径合并 IO；
 /// device_id 缺失 = 中继未注册，返回 None 由调用方从严拒绝）
 fn relay_identity_and_secrets() -> Option<(String, Vec<String>)> {
-    let remote = crate::store::get_app_config().ok()?.remote?;
+    let remote = crate::store::get_app_config().ok()?;
+    let remote = remote.remote?;
     let device_id = remote.device_id.filter(|s| !s.is_empty())?;
-    let secrets = remote.paired_secrets.unwrap_or_default();
+    let secrets = remote
+        .paired_secrets
+        .unwrap_or_default()
+        .into_iter()
+        .chain(remote.paired_devices.unwrap_or_default().into_iter().map(|d| d.secret))
+        .fold(Vec::new(), |mut acc, s| {
+            if !acc.contains(&s) {
+                acc.push(s);
+            }
+            acc
+        });
     Some((device_id, secrets))
 }
 
-/// 校验中继手机 hello 的 token（remote_state Hello 分支调用，via_relay 连接）。
-/// 命中 pending 时顺带固化（每台手机仅首次连接触发一次写盘）
-pub fn verify_relay_token(token: &str) -> bool {
+/// 校验中继手机 hello 的 token，通过时返回其配对 secret（v1 token 无 secret
+/// 段 → 空串）。命中 pending 时顺带固化（每台手机仅首次连接触发一次写盘）
+pub fn verify_relay_token_secret(token: &str) -> Option<String> {
     // 一次读 config 同时取 device_id 与已配对列表（热路径避免双份文件 IO）
-    let Some((device_id, persisted)) = relay_identity_and_secrets() else {
-        return false;
-    };
+    let (device_id, persisted) = relay_identity_and_secrets()?;
     let pending: Vec<String> = PENDING_SECRETS
         .lock()
         .iter()
         .map(|(s, _)| s.clone())
         .collect();
     match judge_relay_token(token, &device_id, &persisted, &pending) {
-        TokenVerdict::Pass => true,
+        TokenVerdict::Pass => {
+            if let Some((_, secret)) = token.split_once('.') {
+                touch_paired_device_seen(secret);
+            }
+            Some(token.split_once('.').map(|(_, s)| s).unwrap_or_default().to_string())
+        }
         TokenVerdict::Persist(secret) => {
             // 先固化再摘 pending：并发双连接同 token 首连时，后到者不会在
             // 窗口期误判 Fail（固化幂等，重复无害）
             persist_granted_secret(&secret);
             PENDING_SECRETS.lock().retain(|(s, _)| *s != secret);
-            true
+            Some(secret)
         }
-        TokenVerdict::Fail => false,
+        TokenVerdict::Fail => None,
     }
+}
+
+/// 校验中继手机 hello 的 token（测试用；生产调用方取 `verify_relay_token_secret`）
+#[cfg(test)]
+pub fn verify_relay_token(token: &str) -> bool {
+    verify_relay_token_secret(token).is_some()
 }
 
 /// 票据连接认证：token v2 格式 `<device_id>.<ticket>`。
@@ -906,6 +960,94 @@ mod tests {
         // 二次校验走持久列表依然通过
         assert!(verify_relay_token(&token));
         PENDING_SECRETS.lock().clear();
+    }
+
+    /// 旧配置（只有 pairedSecrets、无 pairedDevices）读取时迁移：条目可校验、
+    /// 配对时间未知；连接后记最近连接时间，且两个字段同次写回（旧版仍可读）
+    #[test]
+    fn PairedDevice_LegacyMigration_7() {
+        let _g = TEST_LOCK.lock();
+        let _cfg_lock = crate::tests::CONFIG_DIR_TEST_LOCK.lock();
+        let _cfg = crate::tests::TestConfigDirGuard::new("paired-legacy");
+        PENDING_SECRETS.lock().clear();
+        crate::store::update_app_config(serde_json::json!({
+            "remote": {
+                "deviceId": TEST_DEVICE_ID,
+                "pairedSecrets": [TEST_SECRET],
+            }
+        }))
+        .unwrap();
+
+        let devices = crate::remote_server::load_paired_devices();
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].secret, TEST_SECRET);
+        assert_eq!(devices[0].paired_at, None, "旧条目无配对时间");
+        assert_eq!(devices[0].last_seen_at, None);
+
+        let token = format!("{}.{}", TEST_DEVICE_ID, TEST_SECRET);
+        assert_eq!(
+            verify_relay_token_secret(&token).as_deref(),
+            Some(TEST_SECRET),
+            "迁移后的条目应通过校验"
+        );
+        // 2026-01-01 00:00:00 UTC = 1767225600000 ms；最近连接时间应晚于它
+        let seen = crate::remote_server::load_paired_devices()[0].last_seen_at;
+        assert!(seen.unwrap() > 1_767_225_600_000, "连接后应记录最近连接时间");
+
+        let raw = crate::store::get_app_config().unwrap().remote.unwrap();
+        assert_eq!(raw.paired_secrets, Some(vec![TEST_SECRET.to_string()]), "secret 投影同步写回");
+    }
+
+    /// 移除设备：凭证删除、该设备的在线连接被标记清除、其他设备不受影响
+    #[tokio::test]
+    async fn RemovePairedDevice_DropsItsConns_8() {
+        let _g = TEST_LOCK.lock();
+        let _cfg_lock = crate::tests::CONFIG_DIR_TEST_LOCK.lock();
+        let _cfg = crate::tests::TestConfigDirGuard::new("paired-remove");
+        PENDING_SECRETS.lock().clear();
+        crate::remote_server::save_relay_config(None, Some((TEST_DEVICE_ID, TEST_DEVICE_KEY)))
+            .unwrap();
+        let other = "fedcba9876543210fedcba9876543210";
+        persist_granted_secret(TEST_SECRET);
+        persist_granted_secret(other);
+
+        let state = &*crate::remote_state::REMOTE_STATE;
+        let conn_a = crate::remote_state::next_conn_id();
+        let conn_b = crate::remote_state::next_conn_id();
+        let (tx_a, _ra) = mpsc::channel::<cc_box_remote_protocol::ServerMessage>(8);
+        let (tx_b, _rb) = mpsc::channel::<cc_box_remote_protocol::ServerMessage>(8);
+        state.add_conn(conn_a, tx_a, true);
+        state.add_conn(conn_b, tx_b, true);
+        state.handle_client_message(
+            conn_a,
+            &cc_box_remote_protocol::ClientMessage::Hello {
+                ver: 1,
+                client: "web".into(),
+                token: format!("{}.{}", TEST_DEVICE_ID, TEST_SECRET),
+            },
+        );
+        state.handle_client_message(
+            conn_b,
+            &cc_box_remote_protocol::ClientMessage::Hello {
+                ver: 1,
+                client: "web".into(),
+                token: format!("{}.{}", TEST_DEVICE_ID, other),
+            },
+        );
+        let mut online = state.online_paired_secrets();
+        online.sort();
+        assert_eq!(online, vec![TEST_SECRET.to_string(), other.to_string()]);
+
+        remove_paired_device(TEST_SECRET);
+
+        assert!(state.conns_using_secret(TEST_SECRET).is_empty(), "被移除设备的连接应清除");
+        assert_eq!(state.conns_using_secret(other), vec![conn_b], "其他设备连接保留");
+        assert_eq!(
+            paired_secrets_from_config(),
+            vec![other.to_string()],
+            "仅删除目标凭证"
+        );
+        state.remove_conn(conn_b);
     }
 
     /// LRU 上限：固化超过 MAX_PAIRED_SECRETS 后保留最新 16 条（最旧淘汰）

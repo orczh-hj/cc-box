@@ -342,8 +342,8 @@ export const useAppStore = defineStore('app', () => {
   }
 
   function setFontSize(size: number) {
-    fontSize.value = Math.max(10, Math.min(24, size))
-    updateAppConfig({ fontSize: size })
+    fontSize.value = Math.max(8, Math.min(24, size))
+    updateAppConfig({ fontSize: fontSize.value })
   }
 
   function setLanguage(lang: string) {

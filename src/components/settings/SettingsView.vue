@@ -53,6 +53,7 @@
       <ProvidersSection v-if="sidebarStore.activeSettingsSection === 'providers'" />
       <ShortcutsSection v-if="sidebarStore.activeSettingsSection === 'shortcuts'" />
       <UpdateSection v-if="sidebarStore.activeSettingsSection === 'update'" />
+      <RemoteSection v-if="sidebarStore.activeSettingsSection === 'remote'" />
       <AboutSection v-if="sidebarStore.activeSettingsSection === 'about'" />
     </div>
   </div>
@@ -69,6 +70,7 @@ import StartupSection from './sections/StartupSection.vue'
 import ProvidersSection from './sections/ProvidersSection.vue'
 import ShortcutsSection from './sections/ShortcutsSection.vue'
 import UpdateSection from './sections/UpdateSection.vue'
+import RemoteSection from './sections/RemoteSection.vue'
 import AboutSection from './sections/AboutSection.vue'
 
 const { t } = useI18n()
@@ -86,6 +88,8 @@ const navItems = computed(() => [
   { id: 'shortcuts', label: t('shortcuts') },
   // 更新/安装器为系统级操作，仅桌面可用
   ...(isTauriEnv ? [{ id: 'update', label: t('update') }] : []),
+  // 已配对设备含配对凭证，仅桌面可管理（远程端不可见）
+  ...(isTauriEnv ? [{ id: 'remote', label: t('remoteManage') }] : []),
   { id: 'about', label: t('about') },
 ])
 </script>
@@ -213,6 +217,7 @@ const navItems = computed(() => [
 /* 右侧内容 */
 .settings-content {
   flex: 1;
+  min-width: 0;
   overflow-y: auto;
   padding: 28px 36px;
 }

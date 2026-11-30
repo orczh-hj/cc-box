@@ -33,5 +33,6 @@ pub(crate) fn snapshot() -> Option<BrokerStatus> {
         app_version: env!("APP_VERSION").to_string(),
         broker_pid: std::process::id(),
         autostart: super::autostart::is_enabled(),
+        online_secrets: crate::remote_state::REMOTE_STATE.online_paired_secrets(),
     })
 }

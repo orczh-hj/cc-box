@@ -76,7 +76,7 @@ font-size: 14px;
 
 /* 终端 */
 font-family: var(--font-mono);  /* Cascadia Code / Fira Code / JetBrains Mono / Consolas */
-font-size: 12px (默认，可调节 10-24)
+font-size: 12px (默认，可调节 8-24)
 ```
 
 ## 圆角与阴影

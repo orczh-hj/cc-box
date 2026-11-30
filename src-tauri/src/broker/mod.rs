@@ -358,6 +358,10 @@ pub async fn control(op: BrokerOp) -> Result<Option<BrokerStatus>, String> {
             rotate_secret().await?;
             Ok(status_snapshot())
         }
+        BrokerOp::RemovePairedDevice { secret } => {
+            crate::remote_client::remove_paired_device(&secret);
+            Ok(status_snapshot())
+        }
         BrokerOp::SetRelayUrl { url } => {
             crate::remote_client::set_relay(url).await?;
             Ok(status_snapshot())

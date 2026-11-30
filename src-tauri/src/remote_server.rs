@@ -442,14 +442,64 @@ pub fn save_device_code(
     Ok(())
 }
 
-/// 保存中继已配对设备 secret 列表（整体替换），保留其他字段
-pub fn save_paired_secrets(secrets: &[String]) -> anyhow::Result<()> {
+/// 读取已配对设备明细。`paired_devices` 是正本；旧配置只有 `paired_secrets`
+/// （无时间信息）时按 secret 合并迁移，重复条目只留一份
+pub fn load_paired_devices() -> Vec<crate::store::PairedDevice> {
+    let Some(remote) = crate::store::get_app_config().ok().and_then(|c| c.remote) else {
+        return Vec::new();
+    };
+    let mut devices = remote.paired_devices.unwrap_or_default();
+    if let Some(secrets) = remote.paired_secrets {
+        for secret in secrets {
+            if !devices.iter().any(|d| d.secret == secret) {
+                devices.push(crate::store::PairedDevice {
+                    secret,
+                    paired_at: None,
+                    last_seen_at: None,
+                });
+            }
+        }
+    }
+    devices
+}
+
+/// 写回已配对设备明细。`pairedSecrets`（secret 投影）同次写入，
+/// 旧版桌面仍能据此校验 token
+pub fn save_paired_devices(devices: &[crate::store::PairedDevice]) -> anyhow::Result<()> {
     let current = crate::store::get_app_config()?;
     let mut remote: serde_json::Value =
         serde_json::to_value(current.remote.clone().unwrap_or_default())?;
-    remote["pairedSecrets"] = serde_json::json!(secrets);
+    remote["pairedDevices"] = serde_json::json!(devices);
+    remote["pairedSecrets"] = serde_json::json!(devices.iter().map(|d| d.secret.clone()).collect::<Vec<_>>());
     crate::store::update_app_config(serde_json::json!({ "remote": remote }))?;
     Ok(())
+}
+
+/// 按 secret 列表整体替换（保留仍在线条目的时间信息，新条目录入配对时间）
+pub fn save_paired_secrets(secrets: &[String]) -> anyhow::Result<()> {
+    let now = now_ms();
+    let mut devices: Vec<crate::store::PairedDevice> = load_paired_devices()
+        .into_iter()
+        .filter(|d| secrets.contains(&d.secret))
+        .collect();
+    for secret in secrets {
+        if !devices.iter().any(|d| &d.secret == secret) {
+            devices.push(crate::store::PairedDevice {
+                secret: secret.clone(),
+                paired_at: Some(now),
+                last_seen_at: None,
+            });
+        }
+    }
+    save_paired_devices(&devices)
+}
+
+/// Unix 毫秒时间戳
+pub(crate) fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 /// 当前有效 token（供 WS 认证与状态查询；未生成时返回空）

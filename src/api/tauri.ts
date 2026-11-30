@@ -44,6 +44,7 @@ import type {
   HookEventPayload,
   HookStatusPayload,
   RemoteStatus,
+  PairedDevice,
 } from '@/types';
 
 // 重新导出类型（保持兼容性）
@@ -291,6 +292,14 @@ export const refreshRelayPairCode = (): Promise<RemoteStatus> =>
  *  所有已配对设备失效须重新扫码，返回最新状态 */
 export const rotateRemoteSecret = (): Promise<RemoteStatus> =>
   invoke<RemoteStatus>('rotate_remote_secret');
+
+/** 列出已配对设备（桌面专属，设置-远程） */
+export const listPairedDevices = (): Promise<PairedDevice[]> =>
+  invoke<PairedDevice[]>('list_paired_devices');
+
+/** 移除一台已配对设备并断开其连接，返回最新列表（桌面专属） */
+export const removePairedDevice = (secret: string): Promise<PairedDevice[]> =>
+  invoke<PairedDevice[]>('remove_paired_device', { secret });
 
 /** 开/关开机自启动（仅 Broker；桌面专属命令） */
 export const setBrokerAutostart = (enabled: boolean): Promise<RemoteStatus> =>

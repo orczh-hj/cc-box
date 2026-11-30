@@ -124,8 +124,27 @@ pub struct RemoteConfig {
     /// 文件大小：双程 + base64 膨胀 1.33×；局域网自建 relay 可调高）；0 = 禁用
     pub file_transfer_max_relay: Option<u64>,
     /// 中继已配对设备 secret 列表（token v2 `<device_id>.<secret>` 的桌面校验依据；
-    /// 首次连接时固化，LRU 上限 16；rotate 设备身份时清空）
+    /// 首次连接时固化，LRU 上限 16；rotate 设备身份时清空）。
+    /// 与 `paired_devices` 同步写入（secret 投影），供旧版桌面读取
     pub paired_secrets: Option<Vec<String>>,
+    /// 已配对设备明细（`paired_secrets` 的正本：secret + 配对时间 + 最近连接时间）；
+    /// 旧配置只有 `paired_secrets` 时读取处合并迁移
+    #[serde(default)]
+    pub paired_devices: Option<Vec<PairedDevice>>,
+}
+
+/// 已配对的远程设备（经中继连接的手机/电脑浏览器）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairedDevice {
+    /// 配对凭证（32 hex），token v2 的校验依据
+    pub secret: String,
+    /// 配对时间（Unix 毫秒）；旧配置迁移来的条目为 None
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paired_at: Option<u64>,
+    /// 最近一次连接时间（Unix 毫秒）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_seen_at: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

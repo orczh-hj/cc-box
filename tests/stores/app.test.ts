@@ -163,11 +163,18 @@ describe('cliHealth', () => {
 })
 
 describe('setFontSize', () => {
-  // 设置 size=5 时钳位到 10
+  // 设置 size=5 时钳位到 8（范围 8–24）
   it('FontSize_MinClamp_001', () => {
     const store = useAppStore()
     store.setFontSize(5)
-    expect(store.fontSize).toBe(10)
+    expect(store.fontSize).toBe(8)
+  })
+
+  // 设置 size=8 时正好落在下限，直接接受
+  it('FontSize_MinBoundary_001', () => {
+    const store = useAppStore()
+    store.setFontSize(8)
+    expect(store.fontSize).toBe(8)
   })
 
   // 设置 size=30 时钳位到 24

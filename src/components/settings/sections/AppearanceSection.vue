@@ -9,7 +9,7 @@
           <span class="setting-desc">{{ t('fontSizeDesc') }}</span>
         </div>
         <div class="font-size-control">
-          <button class="size-btn" @click="decreaseFontSize" :disabled="fontSize <= 10">−</button>
+          <button class="size-btn" @click="decreaseFontSize" :disabled="fontSize <= 8">−</button>
           <span class="size-value">{{ fontSize }}px</span>
           <button class="size-btn" @click="increaseFontSize" :disabled="fontSize >= 24">+</button>
         </div>
