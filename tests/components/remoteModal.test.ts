@@ -163,11 +163,7 @@ describe('RemoteModal（统一扫码：默认公网中继 + 局域访问复选�
     const wrapper = mountModal()
     await flushPromises()
 
-    // 默认局域视图（无中继码）；手动切到中继视图
-    const checkbox = document.body.querySelector('.lan-toggle input[type="checkbox"]') as HTMLInputElement
-    checkbox.click()
-    await flushPromises()
-
+    // 默认即中继视图（无中继码也保底）：直接可点"更新连接码"
     expect(bodyText()).toContain('remoteRefreshPair')
     wrapper.unmount()
   })
@@ -377,9 +373,10 @@ describe('RemoteModal（统一扫码：默认公网中继 + 局域访问复选�
     wrapper.unmount()
   })
 
-  // 已启用中继但配对码未就绪（连接中/已过期）→ 保底默认局域视图（URL 常可见）；
-  // 手动切回中继视图才显示"中继连接中…"
-  it('RemoteModal_RelayPendingFallbackLan_004', async () => {
+  // 已启用中继但配对码未就绪（新用户刚开启、中继还在连接）：默认仍是中继视图，
+  // 显示"中继连接中…"——不得因为中继未就绪就保底展示局域访问码；
+  // 用户主动勾选"局域访问"才显示局域 URL 与二维码
+  it('RemoteModal_RelayPendingStaysRelay_004', async () => {
     mockIPC((cmd) => {
       if (cmd === 'get_remote_status') return RELAY_PENDING
       return null
@@ -388,18 +385,20 @@ describe('RemoteModal（统一扫码：默认公网中继 + 局域访问复选�
     const wrapper = mountModal()
     await flushPromises()
 
-    // 默认保底：局域 URL 与二维码提示可见
+    // 默认中继视图：连接中，不出现局域 URL
     let text = bodyText()
-    expect(text).toContain('192.168.1.2')
-    expect(text).toContain('remoteQrHint')
+    expect(text).toContain('remoteRelayConnecting')
+    expect(text).not.toContain('192.168.1.2')
+    expect(text).not.toContain('remoteQrHint')
 
-    // 取消勾选"局域访问" → 中继视图显示"连接中"
+    // 勾选"局域访问" → 局域视图
     const checkbox = document.body.querySelector('.lan-toggle input[type="checkbox"]') as HTMLInputElement
+    expect(checkbox.checked).toBe(false)
     checkbox.click()
     await flushPromises()
     text = bodyText()
-    expect(text).toContain('remoteRelayConnecting')
-    expect(text).not.toContain('remoteQrHint')
+    expect(text).toContain('192.168.1.2')
+    expect(text).toContain('remoteQrHint')
     wrapper.unmount()
   })
 

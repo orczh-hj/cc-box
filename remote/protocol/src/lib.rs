@@ -20,6 +20,10 @@ pub enum ClientMessage {
         ver: u32,
         client: String,
         token: String,
+        /// 设备自动标签（浏览器端由 userAgent 推导，如 `iPhone · Safari`）：
+        /// 桌面在该设备尚无标签时记为默认显示名。可选，旧手机不发
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
     },
     /// 请求会话列表
     #[serde(rename = "sessions.list")]

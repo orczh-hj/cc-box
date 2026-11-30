@@ -10,7 +10,7 @@ export const PROTOCOL_VERSION = 1
 
 /** 手机 → 桌面消息 */
 export type ClientMessage =
-  | { type: 'hello'; ver: number; client: string; token: string }
+  | { type: 'hello'; ver: number; client: string; token: string; name?: string }
   | { type: 'sessions.list' }
   | { type: 'projects.list' }
   | { type: 'session.create'; path: string; sessionId?: string; skipPermissions?: boolean; customArgs?: string; sessionName?: string; instanceId?: string }
@@ -127,11 +127,14 @@ function bool(v: unknown): v is boolean {
 export function parseClientMessage(raw: unknown): ClientMessage | null {
   if (!isObject(raw) || !str(raw.type)) return null
   switch (raw.type) {
-    case 'hello':
+    case 'hello': {
       if (num(raw.ver) && str(raw.client) && str(raw.token)) {
-        return { type: 'hello', ver: raw.ver, client: raw.client, token: raw.token }
+        // name 为可选的设备标签：非字符串或空串一律视为未上报
+        const name = typeof raw.name === 'string' && raw.name ? raw.name : undefined
+        return { type: 'hello', ver: raw.ver, client: raw.client, token: raw.token, ...(name ? { name } : {}) }
       }
       return null
+    }
     case 'sessions.list':
       return { type: 'sessions.list' }
     case 'projects.list':

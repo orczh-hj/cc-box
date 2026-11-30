@@ -456,6 +456,8 @@ pub fn load_paired_devices() -> Vec<crate::store::PairedDevice> {
                     secret,
                     paired_at: None,
                     last_seen_at: None,
+                    auto_label: None,
+                    name: None,
                 });
             }
         }
@@ -488,6 +490,8 @@ pub fn save_paired_secrets(secrets: &[String]) -> anyhow::Result<()> {
                 secret: secret.clone(),
                 paired_at: Some(now),
                 last_seen_at: None,
+                auto_label: None,
+                name: None,
             });
         }
     }

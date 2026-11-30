@@ -712,7 +712,7 @@ async fn RemoteState_Hello_统一回复HelloOk() {
 
     state.handle_client_message(
         conn,
-        &ClientMessage::Hello { ver: 1, client: "web".into(), token: "t".into() },
+        &ClientMessage::Hello { name: None, ver: 1, client: "web".into(), token: "t".into() },
     );
     match recv_timeout(&mut rx).await {
         ServerMessage::HelloOk { ver, device_name, .. } => {
@@ -1209,6 +1209,7 @@ async fn Controller_HelloOk控制权恒null() {
     let (conn_a, mut rx_a) = setup_conn(&state);
 
     state.handle_client_message(conn_a, &ClientMessage::Hello {
+        name: None,
         ver: 1,
         client: "web-test".into(),
         token: "t".into(),
@@ -1257,6 +1258,7 @@ async fn RemoteState_Hello_ViaRelay_未知secret被拒() {
     let (conn, mut rx) = setup_conn_via(&state, true);
     // 前缀正确但 secret 不在已配对列表（伪造场景）
     state.handle_client_message(conn, &ClientMessage::Hello {
+        name: None,
         ver: 1,
         client: "web".into(),
         token: format!("{}.ffffffffffffffffffffffffffffffff", V2_DEVICE_ID),
@@ -1280,6 +1282,7 @@ async fn RemoteState_Hello_ViaRelay_已配对secret通过() {
     let state = RemoteState::new();
     let (conn, mut rx) = setup_conn_via(&state, true);
     state.handle_client_message(conn, &ClientMessage::Hello {
+        name: None,
         ver: 1,
         client: "web".into(),
         token: format!("{}.{}", V2_DEVICE_ID, V2_SECRET),
@@ -1296,6 +1299,7 @@ async fn RemoteState_Hello_Lan_不走v2校验() {
     let state = RemoteState::new();
     let (conn, mut rx) = setup_conn_via(&state, false);
     state.handle_client_message(conn, &ClientMessage::Hello {
+        name: None,
         ver: 1,
         client: "web".into(),
         token: "any-lan-token".into(),
@@ -1319,6 +1323,7 @@ async fn RemoteState_Hello_ViaRelay_校验失败后拒绝后续消息() {
     let (conn, mut rx) = setup_conn_via(&state, true);
     // 假 secret 的 v2 token → 连接被移除（错误帧由 relay 经 client.kick 下发）
     state.handle_client_message(conn, &ClientMessage::Hello {
+        name: None,
         ver: 1,
         client: "web".into(),
         token: format!("{}.ffffffffffffffffffffffffffffffff", V2_DEVICE_ID),

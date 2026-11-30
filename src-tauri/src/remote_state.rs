@@ -853,7 +853,7 @@ impl RemoteState {
             // token v2 由本端校验（relay 只按前缀路由不校验）——校验失败经
             // client.kick 让 relay 下发 hello.error 并断连（恶意客户端可无视
             // 错误继续发消息，必须门闩 + 真断连）
-            ClientMessage::Hello { token, .. } => {
+            ClientMessage::Hello { token, name, .. } => {
                 let mut download_scope = None;
                 let mut paired_secret = None;
                 // via_relay：None（未知连接）按中继从严处理
@@ -884,6 +884,13 @@ impl RemoteState {
                     }
                     inner.revision
                 };
+                // 设备自动标签：该已配对设备尚无标签时记下（用户手动名字不被覆盖）
+                if let Some(secret) = &paired_secret {
+                    crate::remote_client::record_paired_device_label(
+                        secret,
+                        name.as_deref(),
+                    );
+                }
                 self.try_send(
                     conn_id,
                     ServerMessage::HelloOk {

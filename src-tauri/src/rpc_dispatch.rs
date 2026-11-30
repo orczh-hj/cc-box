@@ -68,6 +68,7 @@ pub const EXCLUDED: &[&str] = &[
     // 移除设备会断开对应连接（远程设备不应能踢别的设备）
     "list_paired_devices",
     "remove_paired_device",
+    "rename_paired_device",
 ];
 
 /// 状态广播 section（state-changed 事件 payload 的 id 字段）。

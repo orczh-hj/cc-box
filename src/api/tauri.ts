@@ -301,6 +301,10 @@ export const listPairedDevices = (): Promise<PairedDevice[]> =>
 export const removePairedDevice = (secret: string): Promise<PairedDevice[]> =>
   invoke<PairedDevice[]>('remove_paired_device', { secret });
 
+/** 设置已配对设备的显示名（空串 = 清除，回退到自动标签），返回最新列表（桌面专属） */
+export const renamePairedDevice = (secret: string, name: string): Promise<PairedDevice[]> =>
+  invoke<PairedDevice[]>('rename_paired_device', { secret, name });
+
 /** 开/关开机自启动（仅 Broker；桌面专属命令） */
 export const setBrokerAutostart = (enabled: boolean): Promise<RemoteStatus> =>
   invoke<RemoteStatus>('set_broker_autostart', { enabled });

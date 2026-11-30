@@ -131,6 +131,62 @@ pub fn persist_granted_secret(secret: &str) {
     }
 }
 
+/// 自动标签长度上限（浏览器上报的 hello.name；超长截断）
+const MAX_AUTO_LABEL_CHARS: usize = 64;
+
+/// 清洗浏览器上报的设备标签：去控制字符、折叠空白、截断；清洗后为空返回 None
+pub(crate) fn sanitize_auto_label(raw: &str) -> Option<String> {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut out = cleaned;
+    if out.chars().count() > MAX_AUTO_LABEL_CHARS {
+        out = out.chars().take(MAX_AUTO_LABEL_CHARS).collect();
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+/// 记录已配对设备的自动标签（设备尚无标签时写入一次；不改用户手动设置的名字）。
+/// 未配对条目/票据连接/标签为空 → no-op
+pub fn record_paired_device_label(secret: &str, label: Option<&str>) {
+    let Some(label) = label.and_then(sanitize_auto_label) else {
+        return;
+    };
+    let mut devices = crate::remote_server::load_paired_devices();
+    let Some(entry) = devices.iter_mut().find(|d| d.secret == secret) else {
+        return;
+    };
+    // 只在该设备尚无标签时写一次：已有标签不随浏览器升级/文案变化而漂移
+    if entry.auto_label.is_some() {
+        return;
+    }
+    entry.auto_label = Some(label);
+    if let Err(e) = crate::remote_server::save_paired_devices(&devices) {
+        log::warn!("[remote] failed to record paired device label: {}", e);
+    }
+}
+
+/// 设置已配对设备的显示名（空串 = 清除，回退到自动标签）；条目不存在 → no-op。
+/// 返回最新列表
+pub fn rename_paired_device(secret: &str, name: &str) -> Vec<crate::store::PairedDevice> {
+    let mut devices = crate::remote_server::load_paired_devices();
+    if let Some(entry) = devices.iter_mut().find(|d| d.secret == secret) {
+        entry.name = sanitize_auto_label(name);
+        if let Err(e) = crate::remote_server::save_paired_devices(&devices) {
+            log::warn!("[remote] failed to rename paired device: {}", e);
+        }
+    }
+    devices
+}
+
 /// 最近连接时间的落盘节流：60 秒内重复连接不重复写盘
 const SEEN_WRITE_INTERVAL_MS: u64 = 60_000;
 
@@ -1003,6 +1059,9 @@ mod tests {
     async fn RemovePairedDevice_DropsItsConns_8() {
         let _g = TEST_LOCK.lock();
         let _cfg_lock = crate::tests::CONFIG_DIR_TEST_LOCK.lock();
+        // 断连会经 gateway 向成员扇出 ConnDrop：与 gateway 测试共用同一把锁，
+        // 避免并发时把 ConnDrop 送进别的测试注册的 mock 成员
+        let _gw_lock = crate::tests::REMOTE_SERVER_TEST_LOCK.lock();
         let _cfg = crate::tests::TestConfigDirGuard::new("paired-remove");
         PENDING_SECRETS.lock().clear();
         crate::remote_server::save_relay_config(None, Some((TEST_DEVICE_ID, TEST_DEVICE_KEY)))
@@ -1021,6 +1080,7 @@ mod tests {
         state.handle_client_message(
             conn_a,
             &cc_box_remote_protocol::ClientMessage::Hello {
+                name: None,
                 ver: 1,
                 client: "web".into(),
                 token: format!("{}.{}", TEST_DEVICE_ID, TEST_SECRET),
@@ -1029,6 +1089,7 @@ mod tests {
         state.handle_client_message(
             conn_b,
             &cc_box_remote_protocol::ClientMessage::Hello {
+                name: None,
                 ver: 1,
                 client: "web".into(),
                 token: format!("{}.{}", TEST_DEVICE_ID, other),
@@ -1048,6 +1109,46 @@ mod tests {
             "仅删除目标凭证"
         );
         state.remove_conn(conn_b);
+    }
+
+    /// 自动标签清洗：控制字符转空格、折叠空白、截断到 64 字符、空串丢弃
+    #[test]
+    fn AutoLabel_Sanitize_9() {
+        assert_eq!(sanitize_auto_label("  iPhone \u{1}·\n Safari  "), Some("iPhone · Safari".into()));
+        assert_eq!(sanitize_auto_label("\u{7}\t "), None);
+        let long = "a".repeat(70);
+        assert_eq!(sanitize_auto_label(&long).map(|s| s.chars().count()), Some(64));
+    }
+
+    /// 设备标签与重命名：首个上报的标签记为自动标签、之后不被覆盖；
+    /// 手动名字优先且不受标签影响，清空后回退
+    #[test]
+    fn PairedDevice_LabelAndRename_10() {
+        let _g = TEST_LOCK.lock();
+        let _cfg_lock = crate::tests::CONFIG_DIR_TEST_LOCK.lock();
+        let _cfg = crate::tests::TestConfigDirGuard::new("paired-label");
+        PENDING_SECRETS.lock().clear();
+        persist_granted_secret(TEST_SECRET);
+
+        record_paired_device_label(TEST_SECRET, Some("iPhone · Safari"));
+        record_paired_device_label(TEST_SECRET, Some("Android · Chrome"));
+        let d = &crate::remote_server::load_paired_devices()[0];
+        assert_eq!(d.auto_label.as_deref(), Some("iPhone · Safari"), "已有标签不覆盖");
+        assert_eq!(d.name, None);
+
+        rename_paired_device(TEST_SECRET, "  我的\u{0}手机 ");
+        let d = &crate::remote_server::load_paired_devices()[0];
+        assert_eq!(d.name.as_deref(), Some("我的 手机"));
+        assert_eq!(d.auto_label.as_deref(), Some("iPhone · Safari"), "重命名不动自动标签");
+
+        rename_paired_device(TEST_SECRET, "");
+        let d = &crate::remote_server::load_paired_devices()[0];
+        assert_eq!(d.name, None, "空串清除名字");
+
+        // 未配对的 secret：no-op，不新增条目
+        record_paired_device_label("ffffffffffffffffffffffffffffffff", Some("X"));
+        rename_paired_device("ffffffffffffffffffffffffffffffff", "X");
+        assert_eq!(crate::remote_server::load_paired_devices().len(), 1);
     }
 
     /// LRU 上限：固化超过 MAX_PAIRED_SECRETS 后保留最新 16 条（最旧淘汰）
@@ -1182,6 +1283,7 @@ mod tests {
         state.handle_client_message(
             conn,
             &cc_box_remote_protocol::ClientMessage::Hello {
+                name: None,
                 ver: 1,
                 client: "web".into(),
                 // 前缀正确但 secret 未配对（伪造）

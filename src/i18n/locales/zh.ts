@@ -142,6 +142,18 @@
   remoteDeviceRemove: '移除',
   remoteDeviceRemoveConfirm: '移除后该设备会立即断开，需重新配对才能连接。确认移除？',
   remoteDeviceRemoveFailed: '移除失败：{error}',
+  remoteAccessDesc: '手机和电脑浏览器可访问本机',
+  remoteStateOn: '已开启',
+  remoteStateOff: '未开启',
+  remoteRelayConnected: '中继已连接',
+  remoteLanRunning: '局域网可用',
+  remoteSecurityOps: '安全操作',
+  remoteRotateSecretDesc: '所有已配对设备失效并断开，需重新配对',
+  remoteConnectDevice: '连接新设备',
+  remoteRenameHint: '点击重命名',
+  remoteRenameFailed: '重命名失败：{error}',
+  remoteDeviceCount: '{total} 台 · {online} 台在线',
+  remoteDeviceName: '设备 {index}',
 
   // 快捷键工具条（手机断点）
   quickKeySelectCopy: '选择复制',

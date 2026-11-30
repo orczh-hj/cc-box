@@ -19,6 +19,7 @@ import {
 import { transportEnv } from './env'
 import { isCommandNotAllowedError } from '@/utils/rpc-errors'
 import { notifyDesktopOutdated } from '@/utils/desktop-outdated'
+import { deviceLabelFromUa } from '@/utils/device-label'
 import type { Transport, Unlisten, InvokeOpts } from './transport'
 import {
   addDesktop,
@@ -473,6 +474,8 @@ class RemoteTransportImpl implements Transport {
           ver: PROTOCOL_VERSION,
           client: 'web-1.0.0',
           token: this.token,
+          // 设备自动标签（桌面「设置-远程」已配对设备列表的默认显示名）
+          name: deviceLabelFromUa(navigator.userAgent ?? ''),
         }),
       )
     }

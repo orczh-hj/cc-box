@@ -675,6 +675,10 @@ pub struct PairedDeviceInfo {
     pub paired_at: Option<u64>,
     /// 最近连接时间（Unix 毫秒）
     pub last_seen_at: Option<u64>,
+    /// 自动标签（浏览器上报，如 `iPhone · Safari`）
+    pub auto_label: Option<String>,
+    /// 用户手动设置的名字（非空时优先于自动标签）
+    pub name: Option<String>,
     /// 当前是否有连接在线（Broker 未连接时一律 false）
     pub online: bool,
 }
@@ -689,8 +693,19 @@ fn build_paired_devices(
             secret: d.secret,
             paired_at: d.paired_at,
             last_seen_at: d.last_seen_at,
+            auto_label: d.auto_label,
+            name: d.name,
         })
         .collect())
+}
+
+/// 设置已配对设备的显示名（空串 = 清除，回退到自动标签），返回最新列表。
+/// 桌面专属 → rpc_dispatch EXCLUDED
+#[tauri::command]
+pub async fn rename_paired_device(secret: String, name: String) -> Result<Vec<PairedDeviceInfo>, String> {
+    crate::remote_client::rename_paired_device(&secret, &name);
+    let online = broker_status_now().map(|s| s.online_secrets).unwrap_or_default();
+    build_paired_devices(&online)
 }
 
 /// 列出已配对设备（桌面「设置-远程」）。在线状态取 Broker 状态镜像

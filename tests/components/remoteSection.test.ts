@@ -35,15 +35,17 @@ const DISABLED_STATUS = {
   autostart: false,
 }
 
-/** 两台已配对设备：第一台在线 */
+/** 两台已配对设备：自动标签相同（验证重名加序号），第一台在线 */
 const TWO_DEVICES = [
-  { secret: 'a'.repeat(32), pairedAt: 1767225600000, lastSeenAt: 1767312000000, online: true },
-  { secret: 'b'.repeat(32), pairedAt: 1767225600000, lastSeenAt: null, online: false },
+  { secret: 'a'.repeat(32), pairedAt: 1767225600000, lastSeenAt: 1767312000000, autoLabel: 'iPhone · Safari', name: null, online: true },
+  { secret: 'b'.repeat(32), pairedAt: 1767225600000, lastSeenAt: null, autoLabel: 'iPhone · Safari', name: null, online: false },
 ]
+
+const RENAMED = [{ ...TWO_DEVICES[0], name: '我的手机' }, TWO_DEVICES[1]]
 
 const REMAINING = [TWO_DEVICES[1]]
 
-describe('RemoteSection（设置-远程：控制面板 + 已配对设备列表）', () => {
+describe('RemoteSection（设置-远程：总开关 + 已配对设备列表）', () => {
   function mountSection() {
     return mount(RemoteSection, { attachTo: document.body })
   }
@@ -57,7 +59,7 @@ describe('RemoteSection（设置-远程：控制面板 + 已配对设备列表�
     document.body.innerHTML = ''
   })
 
-  // 开启远程成功 → 面板发 changed → 设备列表重新拉取
+  // 开启远程成功 → 列表重新拉取；失败时开关回弹为未勾选
   it('RemoteSection_EnableReloadsDevices_001', async () => {
     let listCalls = 0
     let enableCalls = 0
@@ -78,12 +80,17 @@ describe('RemoteSection（设置-远程：控制面板 + 已配对设备列表�
     await flushPromises()
     expect(listCalls).toBe(1)
 
-    const enableBtn = buttons().find(b => b.textContent?.includes('remoteEnable')) as HTMLButtonElement
-    enableBtn.click()
+    // 开启 = 勾选总开关
+    const toggle = document.body.querySelector('input[type="checkbox"]') as HTMLInputElement
+    expect(toggle.checked).toBe(false)
+    toggle.checked = true
+    toggle.dispatchEvent(new Event('change'))
     await flushPromises()
 
     expect(enableCalls).toBe(1)
     expect(listCalls).toBe(2)
+    // 后端返回仍是未开启 → 开关回弹
+    expect((document.body.querySelector('input[type="checkbox"]') as HTMLInputElement).checked).toBe(false)
     wrapper.unmount()
   })
 
@@ -93,7 +100,7 @@ describe('RemoteSection（设置-远程：控制面板 + 已配对设备列表�
     mockIPC((cmd, args) => {
       if (cmd === 'list_paired_devices') return TWO_DEVICES
       if (cmd === 'remove_paired_device') {
-        removedSecret = String(args?.secret)
+        removedSecret = String((args as { secret?: unknown } | undefined)?.secret)
         return REMAINING
       }
       if (cmd === 'get_remote_status') return DISABLED_STATUS
@@ -111,6 +118,42 @@ describe('RemoteSection（设置-远程：控制面板 + 已配对设备列表�
     expect(removedSecret).toBe('a'.repeat(32))
     expect(document.body.textContent).not.toContain('remoteDeviceOnline')
     expect(buttons().some(b => b.textContent?.includes('remoteDeviceRemove'))).toBe(true)
+    wrapper.unmount()
+  })
+
+  // 自动标签重名加序号；点设备名就地改名为「我的手机」→ rename_paired_device → 列表替换
+  it('RemoteSection_RenameDevice_003', async () => {
+    let renameArgs: { secret?: unknown; name?: unknown } | null = null
+    mockIPC((cmd, args) => {
+      if (cmd === 'list_paired_devices') return TWO_DEVICES
+      if (cmd === 'rename_paired_device') {
+        renameArgs = args as { secret?: unknown; name?: unknown }
+        return RENAMED
+      }
+      if (cmd === 'get_remote_status') return DISABLED_STATUS
+      return null
+    })
+
+    const wrapper = mountSection()
+    await flushPromises()
+    const nameBtns = buttons().filter(b => b.classList.contains('device-name'))
+    expect(nameBtns.map(b => b.textContent?.trim())).toEqual(['iPhone · Safari', 'iPhone · Safari 2'])
+
+    nameBtns[0].click()
+    await flushPromises()
+    const input = document.body.querySelector('input.name-input') as HTMLInputElement
+    expect(input).toBeTruthy()
+
+    input.value = '  我的手机 '
+    input.dispatchEvent(new Event('input'))
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+    await flushPromises()
+
+    expect(renameArgs).toEqual({ secret: 'a'.repeat(32), name: '我的手机' })
+    expect(document.body.querySelector('input.name-input')).toBeNull()
+    const after = buttons().filter(b => b.classList.contains('device-name'))
+    // 手动名字优先；另一台恢复为不带序号的自动标签
+    expect(after.map(b => b.textContent?.trim())).toEqual(['我的手机', 'iPhone · Safari'])
     wrapper.unmount()
   })
 })

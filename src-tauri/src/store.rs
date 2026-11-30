@@ -145,6 +145,12 @@ pub struct PairedDevice {
     /// 最近一次连接时间（Unix 毫秒）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_seen_at: Option<u64>,
+    /// 自动标签（浏览器端 hello 上报，如 `iPhone · Safari`）：该设备尚无标签时记录
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_label: Option<String>,
+    /// 用户手动设置的名字；非空时优先于 `auto_label` 显示
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

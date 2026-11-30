@@ -84,6 +84,10 @@ export interface PairedDevice {
   pairedAt: number | null
   /** 最近连接时间（Unix 毫秒） */
   lastSeenAt: number | null
+  /** 自动标签（浏览器连接时上报，如「iPhone · Safari」） */
+  autoLabel: string | null
+  /** 用户手动设置的名字（非空时优先于自动标签） */
+  name: string | null
   /** 当前是否有连接在线 */
   online: boolean
 }

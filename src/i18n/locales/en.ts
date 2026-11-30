@@ -142,6 +142,18 @@
   remoteDeviceRemove: 'Remove',
   remoteDeviceRemoveConfirm: 'The device will be disconnected immediately and must pair again to connect. Remove it?',
   remoteDeviceRemoveFailed: 'Failed to remove: {error}',
+  remoteAccessDesc: 'Phones and computers can reach this machine from a browser',
+  remoteStateOn: 'On',
+  remoteStateOff: 'Off',
+  remoteRelayConnected: 'Relay connected',
+  remoteLanRunning: 'LAN available',
+  remoteSecurityOps: 'Security actions',
+  remoteRotateSecretDesc: 'All paired devices are revoked and disconnected; they must pair again',
+  remoteConnectDevice: 'Connect a device',
+  remoteRenameHint: 'Click to rename',
+  remoteRenameFailed: 'Failed to rename: {error}',
+  remoteDeviceCount: '{total} total · {online} online',
+  remoteDeviceName: 'Device {index}',
 
   // Quick key bar (mobile breakpoint)
   quickKeySelectCopy: 'Select & Copy',
