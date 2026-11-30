@@ -91,6 +91,7 @@ node scripts/release.js --bump minor --notes "### Features\n- Add sidebar panel\
 - **重跑请用与首次相同的完整命令**（含 `--bump` 与 `--notes`）,不要改成 `--exact`——脚本会自动锁定在途版本,`--notes` 用于补齐未完成阶段的 Release notes
 - 重跑输出 `检测到未完成的发布 vX.Y.Z——锁定为续跑目标` 即为锁定生效,属正常行为
 - 判断"在途"的三要素：版本文件已 bump + CHANGELOG 顶部段 = 该版本 + 该版本未完整发布（tag 未建 / Release 是 draft 或不存在 / OSS 未更新,任一即算未完成）
+- **发布前必须先开代理**（2026-11-29 踩坑）：代理不通时 `gh release view <上次版本>` 查询失败,脚本把**已发布完的上一版**误判为「未完成的发布」——不 bump、不写 CHANGELOG,却把全部改动 `git add -A` 提交成一个与上一版同名的 `Release` commit,再在推 GitHub 时失败退出。症状：首次运行就打印 `检测到未完成的发布 vX.Y.Z`,而该版本其实早已发布。处置：确认该 commit 未推送后 `git reset --soft HEAD~1` 撤销,开代理（`gh release view <上一版>` 能查到）再重跑同一命令
 - 上个版本已完整发布时重跑 `--bump`,正常计算新版本（不会误锁）
 
 ### Release Notes 格式
