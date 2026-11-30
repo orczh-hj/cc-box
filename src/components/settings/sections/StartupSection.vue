@@ -279,7 +279,8 @@ function handleReset() {
 </script>
 
 <style scoped>
-/* 当前运行环境（只读）：等宽展示路径，单行省略，悬停看完整值 */
+/* 当前运行环境（只读）：等宽展示路径；放不下时横向滚动（不截断），
+   文字可选中复制 */
 .runtime-card {
   background: var(--bg-secondary);
   border: 1px solid var(--border-color);
@@ -311,9 +312,22 @@ function handleReset() {
   min-width: 0;
   font-size: 12px;
   color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-x: auto;
   white-space: nowrap;
+  user-select: text;
+  cursor: text;
+  padding-bottom: 2px;
+  /* 细滚动条：不占行高 */
+  scrollbar-width: thin;
+}
+
+.runtime-value::-webkit-scrollbar {
+  height: 4px;
+}
+
+.runtime-value::-webkit-scrollbar-thumb {
+  background: var(--border-color);
+  border-radius: 2px;
 }
 
 .section-content {

@@ -1,31 +1,40 @@
 <template>
   <div class="section-content">
-    <h2 class="section-heading">{{ t('remoteManageTitle') }}</h2>
-    <p class="section-desc">{{ t('remoteManageDesc') }}</p>
+    <h2 class="section-heading">{{ t('remoteTitle') }}</h2>
 
-    <p v-if="loading && devices.length === 0" class="state-text">{{ t('remoteManageLoading') }}</p>
-    <p v-else-if="error" class="state-text error">{{ t('remoteManageLoadFailed', { error }) }}</p>
-    <p v-else-if="devices.length === 0" class="state-text">{{ t('remoteManageEmpty') }}</p>
+    <!-- 开关 / 二维码 / 更新连接码 / 刷新密钥：与「远程访问」弹窗同一实现 -->
+    <div class="panel-card">
+      <RemoteControlPanel :active="true" @changed="load" />
+    </div>
 
-    <div v-else class="device-list">
-      <div v-for="(device, index) in devices" :key="device.secret" class="device-card">
-        <div class="device-main">
-          <div class="device-title-row">
-            <span class="device-name">{{ t('remoteTitle') }} {{ index + 1 }}</span>
-            <span class="device-status" :class="device.online ? 'online' : 'offline'">
-              {{ device.online ? t('remoteDeviceOnline') : t('remoteDeviceOffline') }}
-            </span>
+    <div class="devices-block">
+      <h2 class="section-heading">{{ t('remoteManageTitle') }}</h2>
+      <p class="section-desc">{{ t('remoteManageDesc') }}</p>
+
+      <p v-if="loading && devices.length === 0" class="state-text">{{ t('remoteManageLoading') }}</p>
+      <p v-else-if="error" class="state-text error">{{ t('remoteManageLoadFailed', { error }) }}</p>
+      <p v-else-if="devices.length === 0" class="state-text">{{ t('remoteManageEmpty') }}</p>
+
+      <div v-else class="device-list">
+        <div v-for="(device, index) in devices" :key="device.secret" class="device-card">
+          <div class="device-main">
+            <div class="device-title-row">
+              <span class="device-name">{{ t('remoteTitle') }} {{ index + 1 }}</span>
+              <span class="device-status" :class="device.online ? 'online' : 'offline'">
+                {{ device.online ? t('remoteDeviceOnline') : t('remoteDeviceOffline') }}
+              </span>
+            </div>
+            <span class="device-time">{{ t('remoteDevicePairedAt', { time: formatTime(device.pairedAt) }) }}</span>
+            <span class="device-time">{{ t('remoteDeviceLastSeen', { time: formatTime(device.lastSeenAt) }) }}</span>
           </div>
-          <span class="device-time">{{ t('remoteDevicePairedAt', { time: formatTime(device.pairedAt) }) }}</span>
-          <span class="device-time">{{ t('remoteDeviceLastSeen', { time: formatTime(device.lastSeenAt) }) }}</span>
+          <button
+            class="remove-btn"
+            :disabled="removing !== null"
+            @click="handleRemove(device)"
+          >
+            {{ t('remoteDeviceRemove') }}
+          </button>
         </div>
-        <button
-          class="remove-btn"
-          :disabled="removing !== null"
-          @click="handleRemove(device)"
-        >
-          {{ t('remoteDeviceRemove') }}
-        </button>
       </div>
     </div>
   </div>
@@ -37,6 +46,7 @@ import { useI18n } from 'vue-i18n'
 import type { PairedDevice } from '@/types'
 import { listPairedDevices, removePairedDevice } from '@/api/tauri'
 import { uiConfirm } from '@/composables/useConfirm'
+import RemoteControlPanel from '@/components/RemoteControlPanel.vue'
 
 const { t, locale } = useI18n()
 
@@ -110,7 +120,21 @@ onUnmounted(() => {
 .section-desc {
   font-size: 13px;
   color: var(--text-secondary);
-  margin-bottom: 24px;
+  margin-bottom: 16px;
+}
+
+/* 控制面板卡片：与弹窗同宽（360px），桌面端不随内容区拉宽 */
+.panel-card {
+  max-width: 392px;
+  margin-bottom: 32px;
+  padding: 14px 16px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+}
+
+.devices-block {
+  margin-top: 8px;
 }
 
 .state-text {
