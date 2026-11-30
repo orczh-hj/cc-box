@@ -98,6 +98,9 @@ const navItems = computed(() => [
 .settings-view {
   display: flex;
   flex: 1;
+  /* 作为 SettingsOverlay（横向 flex）的子项：默认 min-width:auto 会被内容的最小
+     宽度撑开（如 <input> 的固有宽度），手机上整页横向溢出——必须允许收缩 */
+  min-width: 0;
   height: 100%;
   background: var(--bg-primary);
 }

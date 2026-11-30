@@ -580,11 +580,17 @@ function handleReset() {
 }
 
 /* 手机（≤768px）：env-key 固定 200px 与 flag-badge 长参数不换行都会撑破
-   视口横向溢出——key 改比例宽度、badge 允许断行 */
+   视口横向溢出——key 改比例宽度、badge 允许断行；<input> 默认带固有宽度
+   （min-width:auto），不放开则窄屏上一行放不下 */
 @media (max-width: 768px) {
   .env-key {
     width: 38%;
     flex-shrink: 0;
+  }
+
+  .env-key,
+  .env-value {
+    min-width: 0;
   }
 
   .flag-badge {
