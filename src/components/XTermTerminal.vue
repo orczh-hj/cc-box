@@ -44,6 +44,7 @@ import { useI18n } from 'vue-i18n'
 import { isMac } from '@/utils/platform'
 import { isUndoShortcut, READLINE_UNDO } from '@/utils/keyboard'
 import { attachImePositionSync } from '@/utils/ime'
+import { isVvDebugEnabled, registerDebugTerm } from '@/utils/vv-debug'
 import {
   ptySpawn,
   ptyInput,
@@ -195,12 +196,42 @@ function setTerminalEl(tabId: string, el: HTMLElement | null) {
   }
 }
 
+/** 把视口钉到 buffer 底部并复位用户滚动态。
+ *
+ *  软键盘弹出后"终端下方被挡、输入框不可见"的根因：xterm 6 的 Viewport 用 _latestYDisp
+ *  记录视口最近所在行，用户滚动过一次后它被固定，此后 onResize → queueSync() →
+ *  _sync(_latestYDisp) 的滚动条件恒假——行数变少时 Buffer.resize 已推进 ybase/ydisp，
+ *  视口却停在旧位置；或者用户本就在看 scrollback（ydisp < ybase），行数变少后可视范围
+ *  的底边抬高，光标行（CLI 输入框）落到可视区外。桌面端敲键时 xterm 会 scrollOnUserInput
+ *  拉到底，移动端点「键盘」不走 keydown、打字又经差分接管直发 PTY，所以不会自愈。
+ *
+ *  公开 scrollToBottom() 是 scrollLines(ybase - ydisp)，以视口当前位置为基准——视口与
+ *  ydisp 不同步时到不了底；_core.scrollToBottom(true) 直接 setScrollPosition 到 ybase，
+ *  并经 _handleScroll 回路复位 isUserScrolling，后续输出才继续跟随。
+ *  依赖内部路径 _core（同 hideNativeCursor 的 _core.coreService），升级 xterm 后复核。 */
+function pinToBottom(term: Terminal) {
+  const core = (term as unknown as { _core?: { scrollToBottom?: (disableSmoothScroll?: boolean) => void } })._core
+  core?.scrollToBottom?.(true)
+}
+
+/** fit 之后的拉底要等 xterm 自己的 queueSync（渲染帧里才 setScrollDimensions）更新完
+ *  滚动尺寸再做：同步调用会被旧尺寸 clamp 回去，反把 buffer 拽回旧位置 */
+function pinToBottomAfterLayout(term: Terminal) {
+  requestAnimationFrame(() => requestAnimationFrame(() => pinToBottom(term)))
+}
+
 // Fit 当前显示的终端（防抖，频繁调用时只有最后一次生效，最小化期间跳过）
 const fitCurrentTerminal = debounce(() => {
   if (isMinimized || !currentDisplayTabId.value) return
   const instance = terminalInstances.get(currentDisplayTabId.value)
   if (instance) {
-    requestAnimationFrame(() => instance.fitAddon.fit())
+    requestAnimationFrame(() => {
+      // fit 前贴底则 fit 后保持贴底；原本在看 scrollback 的不动
+      const buf = instance.term.buffer.active
+      const wasAtBottom = buf.baseY === buf.viewportY
+      instance.fitAddon.fit()
+      if (wasAtBottom) pinToBottomAfterLayout(instance.term)
+    })
   }
 }, 50)
 
@@ -623,10 +654,16 @@ function handleFocusOut(e: FocusEvent) {
 /** 工具条「键盘」按钮：软键盘唯一显式开关（tap 终端不自动唤出——避免阅读
  * 输出时误弹；移动端软键盘只经此用户激活态入口唤出） */
 function toggleSoftKeyboard() {
-  const ta = currentInstance()?.term.textarea
-  if (!ta) return
+  const term = currentInstance()?.term
+  const ta = term?.textarea
+  if (!term || !ta) return
   if (document.activeElement === ta) ta.blur()
-  else ta.focus()
+  else {
+    // 点键盘就是要输入：先把视口钉到底（等价桌面 keydown 的 scrollOnUserInput），
+    // 否则看历史时弹出键盘、fit 之后输入框仍在可视区外
+    pinToBottom(term)
+    ta.focus()
+  }
 }
 
 onMounted(async () => {
@@ -639,6 +676,9 @@ onMounted(async () => {
   // focusin/focusout 冒泡：容器级统一跟踪各 Tab textarea 的聚焦态
   gestureHostEl?.addEventListener('focusin', handleFocusIn)
   gestureHostEl?.addEventListener('focusout', handleFocusOut)
+
+  // 调试角标（?vvdebug=1）：暴露当前显示实例供角标读 rows/滚动位置；常规路径不注册
+  if (isVvDebugEnabled()) registerDebugTerm(() => currentInstance()?.term)
 
   // webfont 迟到兜底：Cascadia Code woff2 加载完成晚于 term.open 时，
   // 清掉按 fallback 字体缓存的 glyph atlas 并重新测量/重绘
@@ -656,13 +696,13 @@ onMounted(async () => {
     let lastContainerHeight = 0
     resizeObserver = new ResizeObserver((entries) => {
       const h = entries[0]?.contentRect.height ?? 0
-      // 容器高骤降（软键盘弹出特征）：立即 fit 并滚到底，保证光标/输入行可见
+      // 容器高骤降（软键盘弹出特征）：立即 fit 并钉到底，保证光标/输入行可见
       if (lastContainerHeight - h > 120) {
         const instance = terminalInstances.get(currentDisplayTabId.value)
         if (instance) {
           requestAnimationFrame(() => {
             instance.fitAddon.fit()
-            instance.term.scrollToBottom()
+            pinToBottomAfterLayout(instance.term)
           })
           lastContainerHeight = h
           return

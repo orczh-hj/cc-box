@@ -14,6 +14,8 @@
 - **检查与执行必须闭环**：启动检查通过，后面执行就不该报错 → 检查和 spawn 共用 `platform::cli_target()` 单一入口。
 - **不要把 bug 断言成预期行为**：曾有测试把主缺陷锁进断言。
 - **修不动时先撤回再加码**：「关注代码改了什么，不要改得更复杂，大不了改回去」；方案行不通直接回滚到修改前。
+- **根因判断以真机读数为准，复现页的预测先写在组名里再跑**：手机弹软键盘后输入框被遮这个问题，连着四轮「找到了」都被推翻（`vv` 阈值 / resizes-content、`offsetTop`、rAF 节流、xterm `_latestYDisp`），每一轮都是没有真机数据的推断；加了 `?vvdebug=1` 角标后一张截图就定了——raf、布局、fit 三组读数全正常，唯一异常是 `cursor row ∉ [vpY, vpY+rows)`。复现页把预测写进组名再跑，预测错的两组（公开 `scrollToBottom()` 到不了底、resize 前拉底无效）直接否决了当时的方案。真机取数工具优先于继续推理。
+- **区分「帧不来」和「主线程忙」**：同时测 rAF 间隔、`setTimeout(0)` 延迟、longtask——rAF 慢而 setTimeout 正常且无 longtask = 浏览器节流帧，不是慢。Playwright `setViewportSize` 会把窗口压成 27px 高、Chrome 把 rAF 节流到 1Hz，是环境假象（真机 raf=61/s），别拿它当根因。
 
 ### 常见根因类型（排查时先对照）
 
@@ -34,6 +36,7 @@
 | 持状态锁时发事件 | `remove_conn` 在锁内 `emit`，当前不出事，但回调一旦回访状态即死锁 | 锁内只记标记，释放后再发 |
 | 旧版用户功能异常 | 用了新版 CLI 特性 | 以旧版 CLI 为兼容基线 |
 | 远程凭证「关闭浏览器就丢」 | 浏览器 localStorage 本身不持久化：Edge 配置的 LevelDB 损坏后半修复（2024-06 起所有站点的 localStorage 都不落盘）；同类还有 iPhone Safari 7 天清理、微信内置浏览器清缓存、存储不足淘汰 | 先判断范围：整个浏览器配置目录搜不到任何站点的 localStorage → 浏览器问题，不是 CC-Box 的。修法是把 `Default\Local Storage` 改名让浏览器重建。产品侧认证成功后调 `navigator.storage.persist()`（仅中继 HTTPS 有效，Safari 无效） |
+| 手机弹软键盘后终端下方被挡、输入框不可见、打字没回显、不会自愈 | xterm 视口没贴底：用户滚动过（哪怕滚回了底部）之后，行数变少时可视范围的底边抬高；叠加 xterm 6 Viewport 的 `_latestYDisp` 被固定后 resize 不跟随 ydisp。移动端点「键盘」不走 keydown、打字经差分接管直发 PTY，触发不了 xterm 的 `scrollOnUserInput` | `XTermTerminal.vue` `pinToBottom`：fit 前贴底则 fit 后保持贴底（双 rAF，等 xterm 更新完滚动尺寸，调早了会被 clamp 回去）；`toggleSoftKeyboard` 聚焦前先钉到底。公开 `scrollToBottom()` 以视口当前位置为基准，视口与 ydisp 不同步时到不了底，必须用 `_core.scrollToBottom(true)`（升级 xterm 后复核）。与桌面平台/ConPTY/中继无关 |
 
 ## 开发新功能
 
@@ -64,7 +67,7 @@
 - **不擅自扩展**：只做点名的事，不顺手加功能；评估后不要的功能直接 git 撤回，非本会话的修改不动。
 - **不反复问**：「不要问我，持续监控直到解决问题」「无需确认，不要问我」。但不可逆操作（删除、覆盖、发布）仍先确认。
 - **提交/推送/发布/部署都要明确说**：「不要自己就提交」；说「推送」就只推送。
-- **不停正在用的 CC-Box**：会话就跑在里面，杀进程只杀占端口者；需要用户手动操作时停下来告诉用户。
+- **本机的 CC-Box 不可随意操作，mac 测试机的可以直接杀、直接装**：本机（Windows 开发机）的 CC-Box 通常在跑用户的工作会话——往往也包括当前这个 Claude 会话——杀/重启会一起断掉；需要重启它（如注入 `CC_BOX_RELAY_URL`、`CC_BOX_WEB_DIR`）时给命令，由用户在外部 PowerShell 操作。mac 测试机 `wangdatong@192.168.5.119` 的 CC-Box 没有这层顾虑，kill / `open -a` / 重装都不用问。两边都只杀占端口者。
 - **测试流程**：打包发到测试机（win `F416-02@192.168.5.200`、mac `wangdatong@192.168.5.119`）由用户手测，通过后再发布；给用户「最小测试条目清单」。
 - **mac 测试机安装不备份旧版**：直接替换 `/Applications/CC-Box.app`，不要留 `CC-Box.app.bak-*`。
 - **远程/中继改动**：先 `npm run dev:relay` 本地全链路跑通再部署。

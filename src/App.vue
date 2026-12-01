@@ -129,6 +129,8 @@
   <ConnHealthOverlay v-if="!isTauriEnv" />
   <!-- 全局通知宿主（useToast 的唯一渲染点） -->
   <ToastHost />
+  <!-- 远程 UI 调试角标：仅 URL 带 vvdebug=1 的浏览器模式（手机真机排查软键盘/视口问题） -->
+  <VvDebugOverlay v-if="vvDebug" />
 </div>
 
 <!-- 浏览器模式：已进入主 UI 后连接被拒（token 失效/被刷新）→ 叠加扫码指导 + 设备列表覆盖层。
@@ -189,8 +191,10 @@ import InstancePickerDialog from '@/components/InstancePickerDialog.vue'
 import ToastHost from '@/components/ToastHost.vue'
 import RemoteModal from '@/components/RemoteModal.vue'
 import DeviceSwitcherDialog from '@/components/remote/DeviceSwitcherDialog.vue'
+import VvDebugOverlay from '@/components/VvDebugOverlay.vue'
 import { useRemotePanel } from '@/composables/useRemotePanel'
 import { checkCodeText, checkActionText } from '@/utils/check-i18n'
+import { isVvDebugEnabled } from '@/utils/vv-debug'
 
 const TerminalView = defineAsyncComponent(() => import('@/components/TerminalView.vue'))
 const SettingsOverlay = defineAsyncComponent(() => import('@/components/settings/SettingsOverlay.vue'))
@@ -216,6 +220,8 @@ let unlistenRemoteAuth: (() => void) | null = null
 const ticketMode = remoteTransport.downloadTicket !== null
 const terminalViewRef = ref()
 const appRootRef = ref<HTMLElement | null>(null)
+/** 远程 UI 调试角标（?vvdebug=1 / #vvdebug=1，见 utils/vv-debug.ts） */
+const vvDebug = !isTauriEnv && isVvDebugEnabled()
 
 // 浏览器模式软键盘适配：仅当键盘弹出（vv 明显小于视口，如 <80%）时把高度
 // 钉到 vv.height（100dvh 不反映键盘）；否则移除 inline 高度回落 100dvh。

@@ -204,6 +204,7 @@ CC_BOX_RELAY_URL=192.168.5.105:8800 npm run tauri:dev
 | `CC_BOX_RELAY_PORT=8800` | relay | 监听端口（默认 8800） |
 | `CC_BOX_RELAY_WEB_DIR=<dir>` | relay | Web UI 磁盘目录（**relay 唯一 UI 来源，必配**；生产已设为 `/opt/cc-box/web`，仅前端更新 `npm run deploy:web` 即生效，见 3.5 节） |
 | `CC_BOX_WEB_DIR=<dir>` | 桌面端 | 桌面 8747 对称的 Web UI 磁盘目录（release 桌面免重编更新；debug 本就实时读 dist） |
+| `?vvdebug=1`（或 `#vvdebug=1`） | 远程 Web UI | 调试角标（`src/utils/vv-debug.ts` + `VvDebugOverlay.vue`）：左上角实时显示 innerHeight / visualViewport / app-root 高度 / xterm rows 与 viewport 滚动位置、光标行是否在可视范围（红底 = 光标行被遮）。手机真机排查软键盘弹出后终端被遮用，截图即取数；仅浏览器模式渲染，桌面端与常规 URL 零影响 |
 
 完整本地链路一条命令（`npm run dev:relay` = `scripts/dev-relay.mjs`：自动探测局域网 IP，按下述环境变量同时拉起 relay 与桌面端，任一进程退出全部退出；需单独手动起进程时才直接用环境变量）：
 
