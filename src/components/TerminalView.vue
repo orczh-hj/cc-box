@@ -1,5 +1,5 @@
 <template>
-  <div class="terminal-view" data-terminal-view>
+  <div class="terminal-view" :class="{ 'kb-mode': kbMode }" data-terminal-view>
     <!-- 图标栏（常驻） -->
     <IconBar
       :active-panel="sidebarStore.activePanel"
@@ -598,10 +598,20 @@ function handlePtyStarted(tabId: string, _ptyId: string) {
   background: var(--bg-primary);
 }
 
-/* 手机断点（≤768px 且触屏）：IconBar 变 fixed 底部横栏，主内容让出空间 */
+/* 手机断点（≤768px 且触屏）：IconBar 变 fixed 底部横栏，主内容让出空间；
+   键盘面板打开期间隐藏 IconBar 并撤回让位——打字时下方三栏（tab 条 +
+   工具条 + IconBar）挤占纵向空间，底栏此时用不上 */
 @media (max-width: 768px) and (hover: none) {
   .terminal-view {
     padding-bottom: calc(52px + var(--safe-area-bottom));
+  }
+
+  .terminal-view.kb-mode {
+    padding-bottom: 0;
+  }
+
+  .terminal-view.kb-mode :deep(.icon-bar) {
+    display: none;
   }
 }
 

@@ -665,6 +665,63 @@ fn extract_portable_git(archive_path: &Path, target_dir: &Path, app: &AppHandle,
 }
 
 #[cfg(target_os = "windows")]
+/// 把便携版 Git 的凭据助手设为随包的 Git Credential Manager（写入
+/// `<git_dir>\etc\gitconfig` 系统级配置，只动 CC-Box 自己的安装目录）。
+///
+/// 包内默认是 Git for Windows 的 `helper-selector`：首次需要凭据时弹出
+/// 「Select a credential helper」GUI 窗口等用户点选——完整安装版由安装向导
+/// 完成这一步，静默解压则原样保留。CC-Box 后台执行 git（Claude CLI 注册
+/// 市场）时窗口无人点击，进程一直挂到超时。设为 GCM 后需要凭据时由它接管：
+/// 交互终端里弹登录窗，非交互立即明确失败。
+/// 失败只记日志，不阻断安装：克隆公开仓库不触发凭据助手。
+fn setup_portable_git_credential_helper(git_dir: &Path) {
+    let bin = git_dir.join("mingw64").join("bin");
+    let gcm_exe = bin.join("git-credential-manager.exe");
+    if !gcm_exe.is_file() {
+        log::warn!(
+            "PortableGit has no git-credential-manager.exe; credential.helper left as packaged"
+        );
+        return;
+    }
+    if let Err(e) = configure_credential_helper(
+        &bin.join("git.exe"),
+        &git_dir.join("etc").join("gitconfig"),
+        &gcm_exe,
+    ) {
+        log::warn!(
+            "Failed to set credential.helper for portable git: {}",
+            crate::logger::error_chain(&e)
+        );
+    }
+}
+
+#[cfg(target_os = "windows")]
+/// 在 gitconfig 里把 `credential.helper` 设为 GCM 的可执行命令。经 git 自己
+/// 写入而非文本替换：文件其余内容与转义规则都由 git 负责。
+pub(crate) fn configure_credential_helper(
+    git_exe: &Path,
+    config_file: &Path,
+    gcm_exe: &Path,
+) -> io::Result<()> {
+    // `!<cmd>` 形式（git 经 sh 执行）。路径用正斜杠——gitconfig 里反斜杠是
+    // 转义符，路径含 \t、\n、\b 之类片段时值被改写，含 \U、\A 之类非法转义
+    // 时整个文件报 bad config line；双引号包裹——用户目录可能含空格。
+    // 与 helper-selector 勾选「Always use this from now on」时写入的格式一致。
+    let helper = format!("!\"{}\"", gcm_exe.to_string_lossy().replace('\\', "/"));
+    let mut cmd = crate::platform::new_command(&git_exe.to_string_lossy());
+    cmd.arg("config")
+        .arg("--file")
+        .arg(config_file)
+        // 包内默认值、用户此前的选择、多个条目一律收敛为这一个
+        .arg("--replace-all")
+        .arg("credential.helper")
+        .arg(&helper);
+    crate::store::run_command_with_timeout(&mut cmd, std::time::Duration::from_secs(30))
+        .map(|_| ())
+        .map_err(|e| io::Error::new(io::ErrorKind::Other, format!("{e:#}")))
+}
+
+#[cfg(target_os = "windows")]
 /// 下载并安装 Git 便携版
 #[tauri::command]
 pub async fn download_and_install_git(app: AppHandle) -> Result<(), String> {
@@ -775,6 +832,9 @@ pub async fn download_and_install_git(app: AppHandle) -> Result<(), String> {
         cleanup();
         return Err(msg);
     }
+
+    // 凭据助手：包内默认的 helper-selector 在后台执行时会弹窗挂死，换成 GCM
+    setup_portable_git_credential_helper(&git_dir);
 
     // 添加到 PATH（进程级 + 用户级持久化）
     let git_bin_dir = git_dir.join("bin");

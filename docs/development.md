@@ -130,6 +130,12 @@ UI 已浏览器化（一套 UI 走桌面 Tauri / 宽屏浏览器 / 手机浏览�
 1. **rename 被杀软锁定**：SFX 解压成功后 `fs::rename(temp → PortableGit)` 报 `os error 5 拒绝访问`——杀软实时扫描刚解压出的几百个可执行文件，短暂锁目录。修复：rename 带 5 次×1s 退避重试（实测 1~2 秒后句柄释放）。
 2. **Broker 拉起窗口的陈旧 PATH**：用户装完 Git（写入注册表 PATH）后，由 Broker/托盘拉起的新窗口继承的是 Broker 创建时的 PATH 快照（早于装 Git）→ `where git` 失败、检查误报未安装；同一时段用户手动启动的窗口（explorer 收 WM_SETTINGCHANGE）却正常。修复：`refresh_path_windows` 除自家目录外，新增 `reg query` 读 HKCU/HKLM 注册表 PATH，把进程缺失的条目合并进进程 PATH（含 `%VAR%` 未展开形式的条目跳过，避免无效路径）。解析纯函数测试见 `tests/platform.rs` `ParseRegistryPath_*`。
 
+**续案（2026-11-30，全新 Win 电脑 0.17.19 日志 + 用户截图定位）**：
+
+3. **便携版 Git 的凭据助手仍是包内默认的 `helper-selector`**：症状是注册 `ccbox-market` 先「120s 超时」，再「`fatal: Cannot prompt because user interactivity has been disabled` / `fatal: unable to get password from user`」。Git for Windows 包内 `etc/gitconfig` 的 `credential.helper` 默认是 `helper-selector`——首次需要凭据时弹「Select a credential helper」GUI 窗口等用户点选（完整安装版由安装向导完成这一步），静默解压原样保留。Claude CLI 克隆市场时给 git 固定传 `GIT_TERMINAL_PROMPT=0` / `GIT_ASKPASS=''` / `stdin: ignore`，只禁终端提示、不禁 GUI：后台执行时窗口无人点击 → 挂到超时；按 selector 源码，点了 `manager` 才会转给 GCM，GCM 在非交互下报上面那句（推断）。修复：解压成功后 `setup_portable_git_credential_helper` 经 `<git_dir>\mingw64\bin\git.exe config --file etc\gitconfig --replace-all credential.helper` 设为随包 Git Credential Manager（即弹窗勾选「Always use this from now on」的同一结果），失败只记日志不阻断安装。值必须是 `!"<正斜杠路径>"`：gitconfig 里反斜杠是转义符（路径含 `\t`、`\U` 等片段时值被改写，甚至整个文件报 `bad config line`），不加引号时含空格的用户目录会被 shell 拆开。**开发机复现不了**：本机 `etc\gitconfig` 的这一行早已是 GCM 绝对路径（文件修改时间 2026-05-11，正是该弹窗持久化时写入的格式）。**边界**：只对之后新装的 PortableGit 生效，已装用户不补配；它只消除「弹窗挂死」，服务器要求认证这一层不归 CC-Box——本例那台机器在终端直连 `git ls-remote` 同样进入凭据流程，本机匿名访问同一端点为 200，推测是 Gitee 对该网络出口要求登录（未取得状态码），需用户在交互终端完成一次登录。
+
+**测试**：`src-tauri/src/tests/installer.rs` 的 `Installer_CredHelper_*`（默认 `helper-selector` 被替换且其余配置不变 / 含空格路径仍得到带引号的 `!"<路径>"`，真实 git 读写临时 gitconfig；两条都做过故障注入：去引号、不转正斜杠均红）。安装流程里的调用点未自动化（需真实下载解压），见 `docs/manual-test-cases.md` `ClaudeCli_AutoInstallGitCredHelper_006`。
+
 ## 远程服务机制要点
 
 - `remote_server.rs`：局域网直连（axum WS + Web UI，web-assets 磁盘优先/内嵌兜底 + token 认证）；**stop 轮询等待端口释放**——Windows abort 后 IOCP 清理延迟曾致端口长期 LISTENING 残留、bind 10048

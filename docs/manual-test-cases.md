@@ -720,6 +720,23 @@
 - 任务条下方显示具体错误，如「请求失败：...」「HTTP 错误：502」等
 - 控制台同步打印错误堆栈
 
+### ClaudeCli_AutoInstallGitCredHelper_006 — Git 便携版安装后凭据助手为 GCM
+
+**目标**：验证 CC-Box 自动安装的 Git 便携版不再保留包内默认的 `helper-selector`（后台执行 git 需要凭据时弹窗挂死 120s 的根因）
+
+**前置条件**：Windows；删除 `%LOCALAPPDATA%\PortableGit`（或在未装 Git 的机器上），让启动检查显示 Git Bash ✗
+
+**操作步骤**：
+1. 启动 CC-Box，点击「自动安装」，等 Git 便携版安装完成
+2. 在终端执行 `"%LOCALAPPDATA%\PortableGit\mingw64\bin\git.exe" config --system --get-all credential.helper`
+3. 在终端执行 `git ls-remote https://gitee.com/orczh/ccbox-market.git`
+
+**预期结果**：
+- 步骤 2 输出一个值，形如 `!"C:/Users/<用户名>/AppData/Local/PortableGit/mingw64/bin/git-credential-manager.exe"`，不是 `helper-selector`
+- 步骤 3 不弹出「CredentialHelperSelector」选择框（若服务器要求登录，弹出的应是 GCM 的登录窗）
+- 日志（`~/.cc-box/logs/{date}.log`）中没有 `Failed to set credential.helper`
+- 反证：修复前步骤 2 输出 `helper-selector`
+
 ### ClaudeCli_VersionDetect_MacArm_002 — macOS ARM 版本检测
 
 **目标**：验证 Apple Silicon Mac 上 claude 版本能被正确检测

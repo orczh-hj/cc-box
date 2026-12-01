@@ -53,8 +53,9 @@
 2. 从 OSS 获取 latest.json 元数据
 3. 下载对应平台的二进制文件
 4. 放置到 `%LOCALAPPDATA%` 目录（Windows）
-5. 动态添加到进程 PATH（立即生效）
-6. 重新运行检查
+5. Git 便携版额外配置凭据助手：把 `etc\gitconfig` 的 `credential.helper` 设为随包 Git Credential Manager。包内默认的 `helper-selector` 会在首次需要凭据时弹 GUI 选择框，后台执行 git 时挂到超时（详见 docs/development.md「依赖自动安装」续案 2026-11-30）
+6. 动态添加到进程 PATH（立即生效）
+7. 重新运行检查
 
 ### OSS 资源
 

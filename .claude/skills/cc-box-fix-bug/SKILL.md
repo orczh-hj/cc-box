@@ -29,7 +29,7 @@ description: CC-Box 修 bug 的标准链路（用户报错、发日志/截图、
 ### 2 定位
 
 - **读日志**：先确认是哪个进程写的（Broker 常驻进程打开的日志文件**不按日期轮转**，记录落在它启动那天的文件里）→ 全量搜所有日期，不只当天
-- **上测试机**：`ssh F416-02@192.168.5.200`（win）、`ssh wangdatong@192.168.5.119`（mac）看真实状态；杀进程只杀占端口者，**不停正在用的 CC-Box**
+- **上测试机**：`ssh F416-02@192.168.5.200`（win）、`ssh wangdatong@192.168.5.119`（mac）看真实状态；杀进程只杀占端口者。**mac 测试机的 CC-Box 可直接杀、直接装，不用问；本机（Windows 开发机）的 CC-Box 通常在跑用户的工作会话（往往包括当前 Claude 会话），不可随意杀/重启**——要重启就给命令让用户在外部 PowerShell 操作
 - 对照下方"症状 → 先查什么"表
 - Claude CLI 行为不确定 → 读源码 `D:\orczh\Documents\office\claude-code-cli-master` 或 `website/content/claude-code-docs`
 - 无法复现 → 先建复现环境（独立 repro 项目 + 对照组策略），不盲修
@@ -86,7 +86,8 @@ description: CC-Box 修 bug 的标准链路（用户报错、发日志/截图、
 | 终端白屏无输出 | `pty-error` 是否到达前端；CLI 路径是否可执行（`platform::cli_target()`）；生产构建是否命中 xterm 坏产物 |
 | Windows 弹 cmd 黑窗 | 是否绕过 `platform::new_command` |
 | "8747 被占用" | 死进程的子进程持有继承句柄（`clear_socket_inherit`） |
-| 插件/market 安装失败 | 用户是否开了代理；`claude_command` 是否解析到 `.cmd` |
+| 插件/market 安装失败 | 用户是否开了代理；`claude_command` 是否解析到 `.cmd`；注册市场卡 120s 后报 `unable to get password from user` → 便携版 Git 的 `credential.helper` 是否仍是 `helper-selector`、服务器是否要求登录（docs/development.md 续案 2026-11-30） |
+| 测试程序启动即 `0xC0000139`、无用例输出 | 是否没在 `src-tauri/` 下执行 `cargo test`（`--manifest-path` 不加载 runner，缺外挂 manifest） |
 | 弹窗整窗消失 | i18n 文案里的裸 `{...}` |
 | mac 输入框编辑键失效 | 原生 Edit 菜单是否每次现建（复挂会 attach 冲突） |
 | 桌面出现手机布局 | 是否只按宽度判手机（应为 `≤768px and hover:none`） |

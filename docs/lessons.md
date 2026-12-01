@@ -88,4 +88,6 @@
 - GitHub 下载/克隆必须代理，推送偶尔可直连；代理经 `set_proxy` 开关，偶尔崩溃、不定时恢复；开代理后 Gitee/OSS 可能无法访问，用完及时关。
 - 上传 OSS 不需要代理（国内站点）。
 - 发布脚本按命令分域，全程开代理可一次跑完（见 docs/release-process.md）。
+- `cargo test` 必须在 `src-tauri/` 下执行：`.cargo/config.toml` 按当前目录发现，其中的 `runner`（test-runner.ps1）负责给链接了 tauri 的 lib 测试 exe 放外挂 manifest。从项目根用 `--manifest-path` 跑不会加载它，测试程序启动即 `0xC0000139`（找不到 `TaskDialogIndirect`），cargo 只报 `test failed` 且没有任何用例输出；PowerShell 子进程继承了「严重错误不弹窗」的错误模式，系统弹窗也看不到。
+- 本机 PortableGit 的状态不等于新用户首装：本机 `etc\gitconfig` 的 `credential.helper` 早已是 GCM，新解压的仍是包内 `helper-selector`。「只在用户机器出现」时先对比这类落盘状态。
 - mac 打 DMG 时不要在 Finder 里拖动刚生成的卷，否则 `hdiutil detach` 失败。
