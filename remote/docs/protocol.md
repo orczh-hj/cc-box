@@ -135,7 +135,7 @@
 
 - `id` 是 ptyId（Rust 注册表键，与 Claude sessionId 不同；UUID v4 跨实例全局唯一）
 - `sessionId`（可选）：Claude 会话 id，hook `SessionStart` 等事件建立映射后由桌面端填充；shell 会话与旧版桌面端缺失。手机端用它把重连恢复的 Tab 与历史会话关联，**防止从历史恢复同一对话时二次 spawn**
-- `name`（可选）：会话显示名（用户重命名/官方标题对齐后的当前名，`rename_session` 与 hook `session_title` 维护）。旧版桌面端缺失，手机端回退历史缓存名/项目名
+- `name`（可选）：会话显示名。服务端优先取内存镜像 display_name（用户重命名 `rename_session` / hook `session_title` 维护）；镜像缺失时在 `sessions.list` 出口按 transcript 解析补齐（名称唯一源，与历史/近期列表同名；transcript 不存在或尚无标题时仍缺省）。手机端只取本字段作 Tab 名，缺失时回退占位名（有 sessionId）/项目名，**不查历史缓存补名**。旧版桌面端不做 transcript 解析，缺失场景更多
 - `instanceId` / `instanceName`（可选）：多实例远程架构下会话所属 CC-Box 实例（设备级 Gateway 聚合所有实例的会话；`instanceName` 如「实例 2」）。缺失（单实例/旧桌面）时手机端降级为不分组平铺
 
 ### 回放快照（tail）

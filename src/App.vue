@@ -154,6 +154,7 @@ import { useUpdateStore } from '@/stores/update'
 import { useI18n } from 'vue-i18n'
 import { openExternal, isTauriEnv } from '@/api/platform'
 import { transport } from '@/api/transport'
+import type { RemoteSession } from '../remote/protocol/protocol'
 import { applyStateSection, flushPendingSections, registeredSections } from '@/state/sections'
 import {
   selectDirectory,
@@ -381,10 +382,9 @@ watch(remoteReady, async (v) => {
 let unlistenRemoteSessions: (() => void) | null = null
 let unlistenRemoteConn: (() => void) | null = null
 function setupRemoteSessionSync() {
-  void transport.listen<Array<{ id: string; type: string; cwd: string; working: boolean; pending: boolean; sessionId?: string; instanceId?: string; instanceName?: string }>>('remote-sessions', (list) => {
+  void transport.listen<RemoteSession[]>('remote-sessions', (list) => {
+    // 会话名由服务端出口按 transcript 统一解析（RemoteSession.name），采纳即最终名
     sessionStore.adoptRemoteSessions(list)
-    // 历史已加载的场景立即回填会话名（未加载时由 TerminalView 加载完成后回填）
-    sessionStore.backfillTabNamesFromHistory()
   })
   void transport.listen<{ deviceChanged?: boolean }>('remote-connected', (payload) => {
     // 同 origin 切换设备：旧设备 Tabs/历史缓存必须丢弃（不能 kill PTY——

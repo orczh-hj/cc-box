@@ -283,7 +283,8 @@ describe('session store', () => {
       expect(tab2.pending).toBe(true)
     })
 
-    // 服务端 display_name 优先于历史缓存名与项目名（RemoteSession.name；旧桌面缺失时回退）
+    // 服务端 display_name 优先于历史缓存名与项目名（RemoteSession.name 是运行 Tab
+    // 名的唯一来源；即使历史缓存里有同 id 的另一名字也不采用）
     it('AdoptRemoteSessions_ServerNameWins_001', async () => {
       const mockGetSessions = vi.mocked(getSessions)
       mockGetSessions.mockResolvedValue([
@@ -315,11 +316,13 @@ describe('session store', () => {
       expect(tab.working).toBe(true)
     })
 
-    // 采纳时历史已加载：sessionId 命中历史记录 → Tab 名取会话名（非项目名）
-    it('AdoptRemoteSessions_UsesHistoryName_001', async () => {
+    // 服务端无名：有 sessionId 用占位名，不查历史缓存（历史缓存不再是运行 Tab
+    // 的名源——它何时加载与采纳时序无关，双源取名正是首页/侧边栏名不一致的根因）；
+    // 占位类名使 hook 自动命名与后续 sessions.list 对齐能生效
+    it('AdoptRemoteSessions_NoServerName_PlaceholderWhenSessionId_001', async () => {
       const mockGetSessions = vi.mocked(getSessions)
       mockGetSessions.mockResolvedValue([
-        { sessionId: 'sess-a', name: '修复登录 bug', projectPath: '/p', lastActiveAt: 1 } as never,
+        { sessionId: 'sess-a', name: '历史缓存里的名', projectPath: '/p', lastActiveAt: 1 } as never,
       ])
       const store = useSessionStore()
       await store.loadHistorySessions('/p')
@@ -327,47 +330,36 @@ describe('session store', () => {
       store.adoptRemoteSessions([
         { id: 'pty-h1', type: 'claude', cwd: '/p', working: true, pending: false, sessionId: 'sess-a' },
       ])
-      expect(store.getTabByPtyId('pty-h1')?.name).toBe('修复登录 bug')
+      expect(store.getTabByPtyId('pty-h1')?.name).toBe('New Session')
       mockGetSessions.mockReset()
     })
 
-    // 采纳时历史未加载（浏览器直接打开时序）：回退项目名，历史加载完成后
-    // backfillTabNamesFromHistory 按 sessionId 修正为会话名
-    it('AdoptRemoteSessions_BackfillAfterHistoryLoad_001', async () => {
+    // 采纳时名尚未就绪（占位名）：再次 sessions.list 带回服务端名 → Tab 名对齐
+    it('AdoptRemoteSessions_ExistingPlaceholderName_AlignedFromServer_001', () => {
       const store = useSessionStore()
       store.adoptRemoteSessions([
         { id: 'pty-h2', type: 'claude', cwd: '/p', working: false, pending: false, sessionId: 'sess-b' },
       ])
-      expect(store.getTabByPtyId('pty-h2')?.name).toBe('p')
+      expect(store.getTabByPtyId('pty-h2')?.name).toBe('New Session')
 
-      const mockGetSessions = vi.mocked(getSessions)
-      mockGetSessions.mockResolvedValue([
-        { sessionId: 'sess-b', name: '重构远程连接', projectPath: '/p', lastActiveAt: 2 } as never,
+      store.adoptRemoteSessions([
+        { id: 'pty-h2', type: 'claude', cwd: '/p', working: false, pending: false, sessionId: 'sess-b', name: '重构远程连接' },
       ])
-      await store.loadHistorySessions('/p')
-      store.backfillTabNamesFromHistory()
-
       expect(store.getTabByPtyId('pty-h2')?.name).toBe('重构远程连接')
-      mockGetSessions.mockReset()
     })
 
-    // 名字已被改过（≠ 项目名：重命名/自动命名）的 Tab，回填不覆盖
-    it('AdoptRemoteSessions_BackfillKeepsRenamed_001', async () => {
+    // 名已被改过（非占位类：用户重命名/hook 自动命名）的 Tab：服务端名不覆盖
+    it('AdoptRemoteSessions_ExistingRenamedName_Kept_001', () => {
       const store = useSessionStore()
       store.adoptRemoteSessions([
-        { id: 'pty-h3', type: 'claude', cwd: '/p', working: false, pending: false, sessionId: 'sess-c' },
+        { id: 'pty-h3', type: 'claude', cwd: '/p', working: false, pending: false, sessionId: 'sess-c', name: '初始服务端名' },
       ])
       store.getTabByPtyId('pty-h3')!.name = '我的会话'
 
-      const mockGetSessions = vi.mocked(getSessions)
-      mockGetSessions.mockResolvedValue([
-        { sessionId: 'sess-c', name: '历史名', projectPath: '/p', lastActiveAt: 3 } as never,
+      store.adoptRemoteSessions([
+        { id: 'pty-h3', type: 'claude', cwd: '/p', working: false, pending: false, sessionId: 'sess-c', name: 'transcript 解析名' },
       ])
-      await store.loadHistorySessions('/p')
-      store.backfillTabNamesFromHistory()
-
       expect(store.getTabByPtyId('pty-h3')?.name).toBe('我的会话')
-      mockGetSessions.mockReset()
     })
 
     // 已退出的会话不在列表中返回时，已有 Tab 不受影响（等待 pty-exit 事件清理）

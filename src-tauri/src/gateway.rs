@@ -557,6 +557,12 @@ pub(crate) async fn send_window_command(
 
 /// 聚合会话列表。Broker 本地通常为空；仅当存在本机会话（测试/旧路径）时
 /// 才注入“实例 1”，避免 Broker 进程伪造一个不存在的实例。
+///
+/// 同时是 `sessions.list` 应答的唯一组装点：名称唯一源 = transcript JSONL，
+/// display_name 只覆盖显式命名（rename_session / hook session_title），普通会话
+/// 为 None——对「有 sessionId、无 name」的条目按 (cwd, sessionId) 解析补齐，
+/// 运行会话名与历史/近期列表同名。文件 IO 在 GW_STATE 锁外做；不缓存解析结果
+/// （CLI 侧 /rename 后不下发陈旧名）
 pub fn merged_session_list(mut local: Vec<RemoteSession>) -> Vec<RemoteSession> {
     if !local.is_empty() {
         let me = instance_id().to_string();
@@ -565,12 +571,21 @@ pub fn merged_session_list(mut local: Vec<RemoteSession>) -> Vec<RemoteSession> 
             s.instance_name = Some("窗口 1".to_string());
         }
     }
-    let st = GW_STATE.lock();
-    let mut members: Vec<&MemberEntry> = st.members.values().collect();
-    members.sort_by_key(|m| m.order);
-    for m in members {
-        for s in m.sessions.values() {
-            local.push(s.clone());
+    {
+        let st = GW_STATE.lock();
+        let mut members: Vec<&MemberEntry> = st.members.values().collect();
+        members.sort_by_key(|m| m.order);
+        for m in members {
+            for s in m.sessions.values() {
+                local.push(s.clone());
+            }
+        }
+    }
+    for s in &mut local {
+        if s.name.is_none() {
+            if let Some(sid) = &s.session_id {
+                s.name = crate::store::resolve_session_name(&s.cwd, sid);
+            }
         }
     }
     local

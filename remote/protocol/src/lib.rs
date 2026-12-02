@@ -237,8 +237,9 @@ pub struct RemoteSession {
     /// Claude 会话 id（hook SessionStart 建立；shell 会话与旧版桌面端缺失）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
-    /// 会话显示名（用户重命名/官方标题对齐后的当前名；旧版桌面端缺失，
-    /// 手机端回退历史缓存名/项目名）
+    /// 会话显示名（display_name 优先：用户重命名/官方标题对齐；缺失时服务端在
+    /// sessions.list 出口按 transcript 解析，与历史/近期列表同名；旧版桌面端
+    /// 不解析，手机端回退占位名/项目名）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// 会话所属 CC-Box 实例 id（设备级 Gateway 多实例聚合用；单实例/旧版缺失）

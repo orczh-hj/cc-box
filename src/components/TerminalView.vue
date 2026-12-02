@@ -410,8 +410,6 @@ onMounted(async () => {
 
   try {
     await sessionStore.loadHistorySessions(cwd)
-    // 历史加载完成：回填远程采纳 Tab 的会话名（采纳时历史未到只能用项目名）
-    sessionStore.backfillTabNamesFromHistory()
     configStore.loadProjectConfig(cwd)
 
     // 检查是否已有该项目的运行中 Tab

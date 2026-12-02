@@ -168,6 +168,8 @@ if (payload.detail.type === 'sessionStart') {
 - **前端 useStatusMonitor**：sessionStart 占位类名对齐标题；userPromptSubmit 标题优先于 prompt 自动命名；sessionEnd(clear/resume) 名重置占位
 - **名称唯一源 = transcript JSONL**：`extract_session_name` 复现 CLI `listSessionsImpl` 同路径（customTitle > aiTitle > lastPrompt > summary > firstPrompt，head/tail 各 64KB、截断 200 字符）；用户重命名 = 运行中注入 `/rename` 由 CLI 写 custom-title，`rename_session` 只做实时名镜像与双端广播，**不落盘、不触发重载**（历史/近期列表下次加载自然读到）
 
+**远程运行会话名（`sessions.list`）**：`display_name` 只覆盖显式命名，普通会话为 None（旧版 CLI 的 hook 无 `session_title`）。服务端在应答出口 `gateway::merged_session_list`（锁外）对「有 sessionId、无 name」的条目按 (cwd, sessionId) 经 `store::resolve_session_name` 从 transcript 解析——运行会话名与历史/近期列表同源同名。前端 `adoptRemoteSessions` 只取 `RemoteSession.name`，不查历史缓存补名；曾按「服务端名 → 历史缓存名 → 项目名」回退并在历史加载后 backfill，两份缓存时序对不齐，手机首页近期会话显示项目名、进终端页后才回正。不缓存解析结果（避免 CLI 侧 `/rename` 后下发陈旧名），每次列表读 N 个 transcript 头尾各 64KB，只在连接/实例变化等离散时刻触发。
+
 ### 状态机
 
 状态由 `derive_state()` 从事件类型无状态推导（不依赖前序状态），对丢事件具有容错性。

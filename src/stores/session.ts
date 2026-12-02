@@ -1,7 +1,8 @@
 import { defineStore } from 'pinia'
 import { ref, computed, reactive } from 'vue'
 import { uuid } from '@/utils/uuid'
-import { SESSION_NAME_PLACEHOLDER } from '@/utils/session-name'
+import { SESSION_NAME_PLACEHOLDER, isPlaceholderSessionName } from '@/utils/session-name'
+import type { RemoteSession } from '../../remote/protocol/protocol'
 import {
   getSessions,
   deleteHistorySession,
@@ -236,11 +237,14 @@ export const useSessionStore = defineStore('session', () => {
    * 浏览器远程模式：采纳服务端运行中的会话列表（刷新/新设备连接后的恢复入口）。
    * 已有同 ptyId 的 Tab 仅更新 working/pending；新会话建 Tab 绑定 ptyId
    * （不 attach——用户点击 Tab 时才接管控制权，独占语义保持）。
-   * Tab 名优先取历史会话名（sessionId 匹配）；历史未加载时回退项目名，
-   * 加载完成后经 backfillTabNamesFromHistory 修正
+   * Tab 名唯一来源 = 服务端 RemoteSession.name（display_name 优先，缺失时
+   * 服务端按 transcript 解析，与历史/近期列表同名），前端不查历史缓存补名。
+   * 无名时：有 sessionId 用占位名（占位类名可被 hook 自动命名、后续 sessions.list
+   * 对齐），否则用项目名
    */
-  function adoptRemoteSessions(list: Array<{ id: string; type: string; cwd: string; working: boolean; pending: boolean; sessionId?: string; name?: string; instanceId?: string; instanceName?: string }>) {
+  function adoptRemoteSessions(list: RemoteSession[]) {
     for (const s of list) {
+      const serverName = s.name?.trim()
       const existing = getTabByPtyId(s.id)
       if (existing) {
         existing.working = s.working
@@ -251,15 +255,15 @@ export const useSessionStore = defineStore('session', () => {
         }
         existing.instanceId = s.instanceId
         existing.instanceName = s.instanceName
+        // 采纳时名尚未就绪（占位类名）的 Tab：服务端名到了就对齐；用户改过/自动命名的不动
+        if (serverName && isPlaceholderSessionName(existing.name, existing.sessionId)) {
+          existing.name = serverName
+        }
         continue
       }
-      const histName = s.sessionId
-        ? historyCacheMap.get(s.cwd)?.find(h => h.sessionId === s.sessionId)?.name?.trim()
-        : ''
       const parts = s.cwd.replace(/\\/g, '/').split('/')
-      // 服务端 display_name（用户重命名/官方标题对齐）优先；旧桌面缺失时回退
-      // 历史缓存名，再回退项目名（历史加载后经 backfillTabNamesFromHistory 修正）
-      const name = s.name?.trim() || histName || parts[parts.length - 1] || s.cwd
+      const name = serverName
+        || (s.sessionId ? SESSION_NAME_PLACEHOLDER : parts[parts.length - 1] || s.cwd)
       // 显式归属：不消费 pendingInstanceId（用户选择只属于其下一步新建/恢复）
       const tabId = createTab(s.cwd, {
         name,
@@ -299,22 +303,6 @@ export const useSessionStore = defineStore('session', () => {
   function handleRemoteDetached(ptyId: string) {
     const tab = getTabByPtyId(ptyId)
     if (tab && tab.status === 'running') tab.status = 'stopped'
-  }
-
-  /**
-   * 远程采纳 Tab 的会话名回填：采纳时历史未加载只能用项目名，历史加载
-   * 完成后按 sessionId 修正为真实会话名。名字已不是项目名的 Tab 不动
-   * （可能已被用户重命名或 hook 自动命名覆盖）
-   */
-  function backfillTabNamesFromHistory() {
-    for (const tab of tabs.values()) {
-      if (!tab.sessionId) continue
-      const projName = tab.projectPath.replace(/\\/g, '/').split('/').pop() || tab.projectPath
-      if (tab.name !== projName) continue
-      const histName = historyCacheMap.get(tab.projectPath)
-        ?.find(h => h.sessionId === tab.sessionId)?.name?.trim()
-      if (histName) tab.name = histName
-    }
   }
 
   /**
@@ -725,7 +713,6 @@ export const useSessionStore = defineStore('session', () => {
     adoptRemoteSessions,
     handleAttachDenied,
     handleRemoteDetached,
-    backfillTabNamesFromHistory,
     handlePtyExit,
     closeTab,
     closeAllTabs,

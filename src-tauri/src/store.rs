@@ -1134,6 +1134,26 @@ pub fn get_all_recent_sessions(limit: usize) -> Result<Vec<SessionInfo>> {
     Ok(all_sessions)
 }
 
+/// 定位会话 transcript 文件：项目目录（`get_project_dirs`）下的 `{session_id}.jsonl`
+/// 或 `.txt`；不存在返回 None
+fn find_session_file(project_path: &str, session_id: &str) -> Option<PathBuf> {
+    let jsonl = format!("{}.jsonl", session_id);
+    let txt = format!("{}.txt", session_id);
+    get_project_dirs(project_path)
+        .iter()
+        .flat_map(|dir| [dir.join(&jsonl), dir.join(&txt)])
+        .find(|f| f.exists())
+}
+
+/// 按会话 id 从 transcript 解析显示名（名称唯一源；与历史/近期列表同一提取
+/// 路径 extract_session_name）。文件不存在或尚无标题（"Unnamed session"：
+/// 新会话首条 prompt 之前）返回 None——调用方保持无名，由前端回退
+pub(crate) fn resolve_session_name(project_path: &str, session_id: &str) -> Option<String> {
+    let file = find_session_file(project_path, session_id)?;
+    let name = extract_session_name(&file);
+    (name != "Unnamed session").then_some(name)
+}
+
 /// 获取会话总数
 pub fn get_session_count(project_path: &str) -> Result<usize> {
     let project_dirs = get_project_dirs(project_path);
@@ -1171,18 +1191,7 @@ pub fn get_session_count(project_path: &str) -> Result<usize> {
 
 /// 获取会话详情
 pub fn get_session_details(project_path: &str, session_id: &str) -> Result<Option<SessionDetails>> {
-    let project_dirs = get_project_dirs(project_path);
-
-    let session_file = project_dirs
-        .iter()
-        .flat_map(|dir| {
-            let jsonl = dir.join(format!("{}.jsonl", session_id));
-            let txt = dir.join(format!("{}.txt", session_id));
-            vec![jsonl, txt]
-        })
-        .find(|f| f.exists());
-
-    let session_file = match session_file {
+    let session_file = match find_session_file(project_path, session_id) {
         Some(f) => f,
         None => return Ok(None),
     };

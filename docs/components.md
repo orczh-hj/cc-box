@@ -155,7 +155,7 @@ activeTabId: string | null            // 当前活跃 Tab
 historySessions: HistorySession[]     // 未被 Tab 占用的历史会话
 ```
 
-方法：createTab、setTabPty、handlePtyExit、closeTab、assignSessionIdByPtyId、adoptRemoteSessions（远程会话采纳：Tab 名优先取历史会话名，未加载时回退项目名）、backfillTabNamesFromHistory（历史加载后回填采纳 Tab 的会话名，已改名的不覆盖）
+方法：createTab、setTabPty、handlePtyExit、closeTab、assignSessionIdByPtyId、adoptRemoteSessions（远程会话采纳：Tab 名唯一来源 = 服务端 `RemoteSession.name`，不查历史缓存；无名时有 sessionId 用占位名、否则项目名；已有 Tab 仅占位类名被服务端名对齐，用户改过/自动命名的不动）
 
 ### sidebar.ts — 侧边栏状态
 

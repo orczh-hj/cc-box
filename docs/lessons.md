@@ -37,6 +37,7 @@
 | 旧版用户功能异常 | 用了新版 CLI 特性 | 以旧版 CLI 为兼容基线 |
 | 远程凭证「关闭浏览器就丢」 | 浏览器 localStorage 本身不持久化：Edge 配置的 LevelDB 损坏后半修复（2024-06 起所有站点的 localStorage 都不落盘）；同类还有 iPhone Safari 7 天清理、微信内置浏览器清缓存、存储不足淘汰 | 先判断范围：整个浏览器配置目录搜不到任何站点的 localStorage → 浏览器问题，不是 CC-Box 的。修法是把 `Default\Local Storage` 改名让浏览器重建。产品侧认证成功后调 `navigator.storage.persist()`（仅中继 HTTPS 有效，Safari 无效） |
 | 手机弹软键盘后终端下方被挡、输入框不可见、打字没回显、不会自愈 | xterm 视口没贴底：用户滚动过（哪怕滚回了底部）之后，行数变少时可视范围的底边抬高；叠加 xterm 6 Viewport 的 `_latestYDisp` 被固定后 resize 不跟随 ydisp。移动端点「键盘」不走 keydown、打字经差分接管直发 PTY，触发不了 xterm 的 `scrollOnUserInput` | `XTermTerminal.vue` `pinToBottom`：fit 前贴底则 fit 后保持贴底（双 rAF，等 xterm 更新完滚动尺寸，调早了会被 clamp 回去）；`toggleSoftKeyboard` 聚焦前先钉到底。公开 `scrollToBottom()` 以视口当前位置为基准，视口与 ydisp 不同步时到不了底，必须用 `_core.scrollToBottom(true)`（升级 xterm 后复核）。与桌面平台/ConPTY/中继无关 |
+| 远程首页「近期会话」的运行中会话显示项目名，进终端页后才变回会话名 | 服务端 `RemoteSession.name` 只来自内存镜像 `display_name`（仅显式重命名/hook `session_title` 才写，普通会话为 None）；前端 `adoptRemoteSessions` 回退项目名写进 `tab.name`，再靠另一份缓存 `historyCacheMap` 加载后 backfill 补救——同一信息两份状态各自补，时序对不齐 | 服务端在 `sessions.list` 唯一组装点 `merged_session_list` 按 transcript 一次解析（`store::resolve_session_name`），前端只取 `RemoteSession.name`，删掉历史缓存这条名源与 backfill；复现测试用 `CLAUDE_CONFIG_DIR` 临时目录造 transcript 走生产 `SessionsList` 路径 |
 
 ## 开发新功能
 
@@ -65,6 +66,7 @@
 - **审核用新 agent**：几乎每次发布前都说「新 agent 审核一遍」，可选 haiku 做轻量审核；大改动分多 agent 按模块审。
 - **要快要简**：「这不是一个简单需求吗？跳出维度想简洁方案」「太久了」「给出最简实现」「改 global css 不优雅，直接改源」。简单需求不要拖长流程。
 - **不擅自扩展**：只做点名的事，不顺手加功能；评估后不要的功能直接 git 撤回，非本会话的修改不动。
+- **同一信息全局只留一个状态管理**：用户明确要求「同一个信息在全局应该只有一个状态管理，避免冗余和重复实现」（2026-12，远程会话名）。同一数据存多份、各处各补一层合并/回填，时序注定对不齐；修法是收敛到唯一出口一次解析，而不是在前端再加一层合并。
 - **不反复问**：「不要问我，持续监控直到解决问题」「无需确认，不要问我」。但不可逆操作（删除、覆盖、发布）仍先确认。
 - **提交/推送/发布/部署都要明确说**：「不要自己就提交」；说「推送」就只推送。
 - **本机的 CC-Box 不可随意操作，mac 测试机的可以直接杀、直接装**：本机（Windows 开发机）的 CC-Box 通常在跑用户的工作会话——往往也包括当前这个 Claude 会话——杀/重启会一起断掉；需要重启它（如注入 `CC_BOX_RELAY_URL`、`CC_BOX_WEB_DIR`）时给命令，由用户在外部 PowerShell 操作。mac 测试机 `wangdatong@192.168.5.119` 的 CC-Box 没有这层顾虑，kill / `open -a` / 重装都不用问。两边都只杀占端口者。

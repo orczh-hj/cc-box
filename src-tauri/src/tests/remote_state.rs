@@ -293,6 +293,103 @@ async fn RemoteState_SessionsList_按注册顺序返回() {
     }
 }
 
+/// 复现「远程首页近期会话名显示为项目名」：sessions.list 的 name 来源是内存
+/// 镜像 display_name（仅 CC-Box 内重命名 / hook session_title 才写入），普通
+/// 会话恒为 None，手机端采纳 Tab 时回退项目名。名称唯一源 = transcript JSONL，
+/// 应答出口须对「有 sessionId、无 display_name」的条目按 transcript 补名
+/// （与历史/近期列表的 extract_session_name 同一提取路径）
+#[tokio::test]
+async fn RemoteState_SessionsList_缺显示名时按Transcript补名() {
+    // CLAUDE_CONFIG_DIR 与项目路径映射缓存均为进程级全局：串行 + 临时目录隔离
+    let _cfg_lock = super::CONFIG_DIR_TEST_LOCK.lock();
+    let claude_dir = tempfile::tempdir().unwrap();
+    let proj = tempfile::tempdir().unwrap();
+    let project_path = proj.path().to_str().unwrap().to_string();
+    let sid = "sess-repro-name";
+    let transcript_dir = claude_dir.path().join("projects").join("name-repro");
+    std::fs::create_dir_all(&transcript_dir).unwrap();
+    std::fs::write(
+        transcript_dir.join(format!("{}.jsonl", sid)),
+        serde_json::json!({
+            "type": "user",
+            "cwd": project_path,
+            "message": { "content": "修复登录 bug" },
+            "isMeta": false,
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::env::set_var("CLAUDE_CONFIG_DIR", claude_dir.path());
+    crate::store::invalidate_project_path_mapping();
+
+    let state = RemoteState::new();
+    state.register_pty("p-name", "claude", &project_path);
+    state.set_session_id("p-name", sid);
+    let (conn, mut rx) = setup_conn(&state);
+
+    state.handle_client_message(conn, &ClientMessage::SessionsList);
+    let list = match recv_timeout(&mut rx).await {
+        ServerMessage::Sessions { list, .. } => list,
+        other => panic!("expected Sessions, got {:?}", other),
+    };
+
+    crate::store::invalidate_project_path_mapping();
+    std::env::remove_var("CLAUDE_CONFIG_DIR");
+    let entry = list.iter().find(|s| s.id == "p-name").expect("registered session listed");
+    assert_eq!(entry.name.as_deref(), Some("修复登录 bug"));
+}
+
+/// 补名规则的边界：display_name 已有值（用户重命名/官方标题，比 transcript 快照
+/// 新）时不被覆盖；transcript 不存在或为空（尚无标题）保持 None，由前端回退
+#[tokio::test]
+async fn RemoteState_SessionsList_补名不覆盖已有显示名_无名保持None() {
+    let _cfg_lock = super::CONFIG_DIR_TEST_LOCK.lock();
+    let claude_dir = tempfile::tempdir().unwrap();
+    let proj = tempfile::tempdir().unwrap();
+    let project_path = proj.path().to_str().unwrap().to_string();
+    let dir = claude_dir.path().join("projects").join("name-edge");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("sess-renamed.jsonl"),
+        serde_json::json!({
+            "type": "user",
+            "cwd": project_path,
+            "message": { "content": "transcript 里的旧名" },
+            "isMeta": false,
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(dir.join("sess-empty.jsonl"), "").unwrap();
+    std::env::set_var("CLAUDE_CONFIG_DIR", claude_dir.path());
+    crate::store::invalidate_project_path_mapping();
+
+    let state = RemoteState::new();
+    for (pty, sid) in [
+        ("p-renamed", "sess-renamed"),
+        ("p-empty", "sess-empty"),
+        ("p-missing", "sess-missing"),
+    ] {
+        state.register_pty(pty, "claude", &project_path);
+        state.set_session_id(pty, sid);
+    }
+    state.set_display_name("p-renamed", "用户改的名");
+    let (conn, mut rx) = setup_conn(&state);
+
+    state.handle_client_message(conn, &ClientMessage::SessionsList);
+    let list = match recv_timeout(&mut rx).await {
+        ServerMessage::Sessions { list, .. } => list,
+        other => panic!("expected Sessions, got {:?}", other),
+    };
+
+    crate::store::invalidate_project_path_mapping();
+    std::env::remove_var("CLAUDE_CONFIG_DIR");
+    let name_of = |id: &str| list.iter().find(|s| s.id == id).expect("registered session listed").name.clone();
+    assert_eq!(name_of("p-renamed").as_deref(), Some("用户改的名"));
+    assert_eq!(name_of("p-empty"), None);
+    assert_eq!(name_of("p-missing"), None);
+}
+
 #[tokio::test]
 async fn RemoteState_Tail_订阅时附带最近输出() {
     let state = RemoteState::new();
