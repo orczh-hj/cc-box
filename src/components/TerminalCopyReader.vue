@@ -37,8 +37,9 @@
 
     <!-- 正文：系统原生长按选择手柄接管 -->
     <div ref="scrollRef" class="cr-content">
-      <!-- 原文：transcript 按消息渲染（表格 / 公式 / 高亮），长按复制看到的内容 -->
-      <TranscriptView v-if="mode === 'source'" :messages="messages ?? []" />
+      <!-- 原文：transcript 按消息渲染（表格 / 公式 / 高亮），长按复制看到的内容。
+           内容异步渲染，高度要等 rendered 才定，届时再滚到底（最新消息在底部） -->
+      <TranscriptView v-if="mode === 'source'" :messages="messages ?? []" @rendered="scrollToBottom" />
       <pre v-else>{{ displayText }}</pre>
     </div>
   </div>
@@ -101,6 +102,11 @@ async function copyAll() {
   flashCopied('all')
 }
 
+/** 滚到底：最新输出在底部（打开时一次；原文模式等内容渲染完再一次） */
+function scrollToBottom() {
+  if (scrollRef.value) scrollRef.value.scrollTop = scrollRef.value.scrollHeight
+}
+
 // 打开：收软键盘 + 滚到底（最新输出在底部）
 watch(
   () => props.visible,
@@ -112,7 +118,7 @@ watch(
     selectionText.value = ''
     ;(document.activeElement as HTMLElement | null)?.blur()
     await nextTick()
-    if (scrollRef.value) scrollRef.value.scrollTop = scrollRef.value.scrollHeight
+    scrollToBottom()
   },
   { immediate: true }
 )

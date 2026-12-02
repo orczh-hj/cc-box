@@ -96,7 +96,7 @@
 | `get_all_recent_sessions` | 跨项目近期会话 |
 | `get_session_details` | 会话详情 |
 | `search_session_messages` | 搜索会话消息内容 |
-| `get_session_messages` | 会话最近的消息块（`transcript.rs`；只读 transcript 尾部 4MB，按 `message.id` 分组，Edit/Write 入参合成 diff/code 块；文件不存在返回 null） |
+| `get_session_messages` | 会话最近的消息块（`transcript.rs`；只读 transcript 尾部 4MB，按 `message.id` 分组，Edit/Write 入参合成 diff/code；工具调用与输出按 `tool_use.id` ↔ `tool_result.tool_use_id` 配对，连续调用合成 `tools` 块；文件不存在返回 null） |
 | `delete_history_session` | 删除历史会话（写命令不广播；transcript 移入 `~/.cc-box/trash/sessions/`，30 天后自动清理，见下方「历史会话回收站」） |
 | `get_app_config` | 获取应用配置 |
 | `update_app_config` | 更新应用配置（合并更新） |

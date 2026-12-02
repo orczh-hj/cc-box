@@ -237,6 +237,7 @@
   copyReaderYou: 'You',
   copyReaderThinking: 'Thinking',
   copyReaderResult: 'Tool result',
+  copyReaderTools: '{n} tools used',
 
   // Directory picker (add project from browser)
   dirPickerTitle: 'Choose a project folder on this computer',

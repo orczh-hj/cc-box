@@ -26,14 +26,17 @@
           <summary data-nosel>{{ t('copyReaderThinking') }}</summary>
           <pre class="tv-plain">{{ b.text }}</pre>
         </details>
-        <details v-else-if="b.kind === 'result'" class="tv-fold">
-          <summary data-nosel>{{ t('copyReaderResult') }}</summary>
-          <pre class="tv-plain">{{ b.text }}</pre>
-        </details>
+        <!-- 工具组：连续调用合成一块（「N 个工具调用」），展开后每次调用带自己的输出 -->
         <details v-else class="tv-fold">
-          <summary data-nosel>{{ b.kind === 'diff' ? 'Edit ' + b.title : b.title }}</summary>
-          <pre v-if="b.kind === 'tool'" class="tv-plain">{{ b.text }}</pre>
-          <div v-else class="md-body" :data-bi="key(m, i)" v-html="rendered[key(m, i)]?.html"></div>
+          <summary data-nosel>{{ toolsTitle(b) }}</summary>
+          <TranscriptToolCall
+            v-for="(c, ci) in b.children ?? []"
+            :key="ci"
+            :call="c"
+            :html="rendered[cKey(m, i, ci)]?.html"
+            :bi="cKey(m, i, ci)"
+            :titled="(b.children?.length ?? 0) > 1"
+          />
         </details>
       </template>
     </section>
@@ -45,15 +48,18 @@
  * transcript 消息视图（复制阅读器「原文」模式）：
  * - 正文按 markdown 渲染（表格 / 公式 / 高亮），长按选择复制的是看到的文字
  * - 整条消息的复制键 → markdown 源码；代码块（含 diff、Write 整文件）的复制键 → 代码本身
- * - thinking / 工具调用 / 工具结果默认折叠
+ * - thinking 默认折叠；工具调用按 tool_use_id 带上输出，连续调用合成「N 个工具调用」一块
  */
-import { ref, shallowRef, watch } from 'vue'
+import { ref, shallowRef, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { copyText as copyToClipboard } from '@/api/platform'
 import type { TranscriptBlock, TranscriptMessage } from '@/types'
 import type { RenderedMarkdown } from '@/utils/markdown-render'
+import TranscriptToolCall from './TranscriptToolCall.vue'
 
 const props = defineProps<{ messages: TranscriptMessage[] }>()
+/** 内容渲染完（高度已定）——阅读器据此滚到底部 */
+const emit = defineEmits<{ rendered: [] }>()
 const { t } = useI18n()
 
 const rendered = shallowRef<Record<string, RenderedMarkdown>>({})
@@ -61,6 +67,18 @@ const copiedKey = ref('')
 let copiedTimer: number | null = null
 
 const key = (m: TranscriptMessage, i: number) => `${m.id}:${i}`
+const cKey = (m: TranscriptMessage, i: number, ci: number) => `${m.id}:${i}.${ci}`
+
+/** 工具组标题：单个调用直接用它的标题；多个 → 「N 个工具调用」 */
+function toolsTitle(b: TranscriptBlock): string {
+  const children = b.children ?? []
+  if (children.length === 1) {
+    const c = children[0]
+    if (c.kind === 'diff') return `Edit ${c.title}`
+    return c.title || t('copyReaderResult')
+  }
+  return t('copyReaderTools', { n: children.length })
+}
 
 /** 整条消息的源码：正文块按空行拼接（代码块已在源码里） */
 function messageSource(m: TranscriptMessage): string {
@@ -79,12 +97,18 @@ watch(
     for (const m of msgs) {
       m.blocks.forEach((b: TranscriptBlock, i: number) => {
         if (b.kind === 'text') out[key(m, i)] = renderMarkdown(b.text)
-        else if (b.kind === 'diff' || b.kind === 'code') {
-          out[key(m, i)] = renderCodeBlock(b.text, b.lang ?? langFromFilename(b.title) ?? '')
+        else if (b.kind === 'tools') {
+          (b.children ?? []).forEach((c, ci) => {
+            if (c.kind === 'diff' || c.kind === 'code') {
+              out[cKey(m, i, ci)] = renderCodeBlock(c.text, c.lang ?? langFromFilename(c.title) ?? '')
+            }
+          })
         }
       })
     }
     rendered.value = out
+    await nextTick()
+    emit('rendered')
   },
   { immediate: true }
 )

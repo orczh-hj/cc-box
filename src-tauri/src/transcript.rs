@@ -23,14 +23,34 @@ const TITLE_MAX: usize = 160;
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TranscriptBlock {
-    /// text | thinking | tool | diff | code | result
+    /// text | thinking | tools | result（result 仅在找不到对应调用的孤儿输出上出现）
     pub kind: &'static str,
-    /// 展示标题（工具名 + 目标；正文块为空）
+    /// 展示标题（正文块为空；tools 块为调用个数）
     pub title: String,
-    /// 正文：text 为 markdown 源码，diff/code 为代码本身，tool 为入参 JSON
+    /// 正文：text 为 markdown 源码
     pub text: String,
-    /// diff/code 块的语言（用于高亮）
     pub lang: Option<String>,
+    /// tools 块：连续的工具调用，每个带自己的输出
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub children: Option<Vec<TranscriptTool>>,
+    /// 解析期配对用（tool_use ↔ tool_result），不下发
+    #[serde(skip)]
+    pub tool_use_id: Option<String>,
+}
+
+/// 一次工具调用及其输出
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptTool {
+    /// 展示标题（工具名 + 目标）
+    pub title: String,
+    /// tool（入参 JSON）| diff | code | result（孤儿输出）
+    pub kind: &'static str,
+    pub text: String,
+    pub lang: Option<String>,
+    /// 对应的工具输出
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
 }
 
 /// 一条消息（同一 `message.id` 的块归为一组）
@@ -123,7 +143,109 @@ pub(crate) fn parse_messages(text: &str, limit: usize) -> Vec<TranscriptMessage>
     }
 
     let skip = msgs.len().saturating_sub(limit);
-    msgs.split_off(skip)
+    merge_tools(msgs.split_off(skip))
+}
+
+/// 取工具组（消息 mi 的第 bi 块）的子项列表：组可能在已入列的早先消息里，
+/// 也可能在当前消息尚未入列的 blocks 里
+fn child_list<'a>(
+    out: &'a mut [TranscriptMessage],
+    blocks: &'a mut [TranscriptBlock],
+    mi: usize,
+    bi: usize,
+) -> &'a mut Vec<TranscriptTool> {
+    if mi < out.len() {
+        out[mi].blocks[bi].children.as_mut().unwrap()
+    } else {
+        blocks[bi].children.as_mut().unwrap()
+    }
+}
+
+/// 工具调用与输出按 `tool_use_id` 配对；连续的调用合成一个 `tools` 块
+/// （title = 调用个数），中间隔着正文/思考即断开。被吸收掉输出的空消息丢弃
+fn merge_tools(msgs: Vec<TranscriptMessage>) -> Vec<TranscriptMessage> {
+    let mut out: Vec<TranscriptMessage> = Vec::new();
+    // 未闭合的工具组位置（消息下标, 块下标）
+    let mut open: Option<(usize, usize)> = None;
+    let mut calls: std::collections::HashMap<String, (usize, usize, usize)> = Default::default();
+
+    for msg in msgs {
+        let mi = out.len();
+        let mut blocks: Vec<TranscriptBlock> = Vec::new();
+        for b in msg.blocks {
+            match b.kind {
+                "tool" | "diff" | "code" => {
+                    if open.is_none() {
+                        blocks.push(TranscriptBlock {
+                            kind: "tools",
+                            title: String::new(),
+                            text: String::new(),
+                            lang: None,
+                            children: Some(Vec::new()),
+                            tool_use_id: None,
+                        });
+                        open = Some((mi, blocks.len() - 1));
+                    }
+                    let (omi, obi) = open.unwrap_or((mi, 0));
+                    let ci = child_list(&mut out, &mut blocks, omi, obi).len();
+                    if let Some(id) = &b.tool_use_id {
+                        calls.insert(id.clone(), (omi, obi, ci));
+                    }
+                    child_list(&mut out, &mut blocks, omi, obi).push(TranscriptTool {
+                        title: b.title,
+                        kind: b.kind,
+                        text: b.text,
+                        lang: b.lang,
+                        result: None,
+                    });
+                }
+                "result" => {
+                    let target = b.tool_use_id.as_ref().and_then(|id| calls.get(id)).copied();
+                    match target {
+                        Some((omi, obi, ci)) => {
+                            let slot = &mut child_list(&mut out, &mut blocks, omi, obi)[ci].result;
+                            *slot = Some(match slot {
+                                Some(prev) => format!("{prev}\n\n{}", b.text),
+                                None => b.text,
+                            });
+                        }
+                        None => {
+                            // 找不到对应调用（读取窗口截掉了调用行）：单独成项，只显示输出
+                            open = None;
+                            blocks.push(TranscriptBlock {
+                                kind: "tools",
+                                title: String::new(),
+                                text: String::new(),
+                                lang: None,
+                                children: Some(vec![TranscriptTool {
+                                    title: String::new(),
+                                    kind: "result",
+                                    text: String::new(),
+                                    lang: None,
+                                    result: Some(b.text),
+                                }]),
+                                tool_use_id: None,
+                            });
+                            open = Some((mi, blocks.len() - 1));
+                        }
+                    }
+                }
+                _ => {
+                    open = None;
+                    blocks.push(b);
+                }
+            }
+        }
+        if !blocks.is_empty() {
+            out.push(TranscriptMessage { id: msg.id, role: msg.role, blocks });
+        }
+    }
+    for b in out.iter_mut().flat_map(|m| m.blocks.iter_mut()) {
+        if b.kind == "tools" {
+            b.title = b.children.as_ref().map_or(0, Vec::len).to_string();
+        }
+    }
+    out
 }
 
 fn truthy(v: &Value) -> bool {
@@ -151,6 +273,8 @@ fn block_from_item(item: &Value) -> Option<TranscriptBlock> {
             title: String::new(),
             text: text(item["thinking"].as_str()?)?,
             lang: None,
+            children: None,
+            tool_use_id: None,
         }),
         "tool_use" => tool_block(item),
         "tool_result" => {
@@ -172,6 +296,8 @@ fn block_from_item(item: &Value) -> Option<TranscriptBlock> {
                 title: String::new(),
                 text: body,
                 lang: None,
+                children: None,
+                tool_use_id: item["tool_use_id"].as_str().map(str::to_owned),
             })
         }
         _ => None,
@@ -191,6 +317,8 @@ fn text_block(raw: &str) -> TranscriptBlock {
         title: String::new(),
         text,
         lang: None,
+        children: None,
+        tool_use_id: None,
     }
 }
 
@@ -238,6 +366,8 @@ fn tool_block(item: &Value) -> Option<TranscriptBlock> {
                 title: path.unwrap_or_default(),
                 text: diff,
                 lang: Some("diff".into()),
+                children: None,
+                tool_use_id: tool_call_id(item),
             }
         }
         "Write" => {
@@ -250,13 +380,22 @@ fn tool_block(item: &Value) -> Option<TranscriptBlock> {
                 title: file().unwrap_or_default(),
                 text: body.to_owned(),
                 lang: None,
+                children: None,
+                tool_use_id: tool_call_id(item),
             }
         }
         _ => {
             let detail = ["description", "file_path", "pattern", "command", "query", "url", "skill", "prompt"]
                 .iter()
-                .find_map(|k| input[*k].as_str())
-                .map(|s| s.lines().next().unwrap_or("").to_owned())
+                .find_map(|k| input[*k].as_str().map(|s| (k, s)))
+                .map(|(k, s)| {
+                    // 文件路径只留文件名（窄屏折叠标题放不下全路径）
+                    if *k == "file_path" {
+                        PathBuf::from(s).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| s.to_owned())
+                    } else {
+                        s.lines().next().unwrap_or("").to_owned()
+                    }
+                })
                 .unwrap_or_default();
             let title = if detail.is_empty() {
                 name.to_owned()
@@ -276,6 +415,8 @@ fn tool_block(item: &Value) -> Option<TranscriptBlock> {
                 title,
                 text,
                 lang: None,
+                children: None,
+                tool_use_id: tool_call_id(item),
             }
         }
     };
@@ -283,6 +424,11 @@ fn tool_block(item: &Value) -> Option<TranscriptBlock> {
         title: truncate(&block.title),
         ..block
     })
+}
+
+/// 工具调用的配对键：`tool_use` 块叫 `id`，`tool_result` 块叫 `tool_use_id`
+fn tool_call_id(item: &Value) -> Option<String> {
+    item["id"].as_str().or_else(|| item["tool_use_id"].as_str()).map(str::to_owned)
 }
 
 fn truncate(s: &str) -> String {

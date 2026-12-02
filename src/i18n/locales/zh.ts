@@ -237,6 +237,7 @@
   copyReaderYou: '你',
   copyReaderThinking: '思考过程',
   copyReaderResult: '工具结果',
+  copyReaderTools: '{n} 个工具调用',
 
   // 目录选择器（浏览器远程端添加项目）
   dirPickerTitle: '选择电脑上的项目文件夹',
