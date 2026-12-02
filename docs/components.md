@@ -22,12 +22,12 @@ App.vue
 │   └── XTermTerminal.vue           # xterm.js 终端核心
 │
 │   （以下仅手机端 ≤768px 触屏渲染，由 XTermTerminal/终端容器挂载）
-│   ├── QuickKeyBar.vue             # 快捷键工具条（Esc/方向键/换行 + 键盘开关/选择复制/粘贴）
-│   ├── KeyboardPanel.vue           # 软键盘容器（板块切换：字母/数字符号/电脑键盘）
+│   ├── QuickKeyBar.vue             # 快捷键工具条（Esc/Tab/Enter/换行/方向键 + 键盘开关/选择复制/输入）
+│   ├── KeyboardPanel.vue           # 键盘面板（三模式：原生键盘/快捷键/电脑键盘；快捷键首组 CC-Box 应用命令走 action 不发字节）
 │   └── VirtualKeyboard.vue         # 软键盘核心（vkeyToBytes 映射、Shift 上档、全角切换、退格长按连发）
 │
 ├── WelcomeView.vue                 # 欢迎引导页（覆盖层，无收藏项目时）
-└── ProjectSelectView.vue           # 项目选择页（覆盖层，有收藏项目时）
+└── ProjectSelectView.vue           # 项目选择页（覆盖层，有收藏项目时；左侧近期会话：运行中 Tab × 关闭，UI 同侧边栏 SessionItem；历史会话不给操作按钮，删除入口只在侧边栏 History）
 ```
 
 状态同步中心（非组件，App.vue 消费）：`src/state/sections.ts` — state-changed section → loader 注册表。登记项：skills/agents/mcp/plugins（sidebar loader，plugins 级联子项）、providers/config（对应 store loader，设置面板打开期间 defer 暂存关闭补刷）。API：`registerSectionLoader` / `applyStateSection` / `flushPendingSections` / `registeredSections`（state-resync-needed 全量重拉遍历用）。
@@ -155,7 +155,7 @@ activeTabId: string | null            // 当前活跃 Tab
 historySessions: HistorySession[]     // 未被 Tab 占用的历史会话
 ```
 
-方法：createTab、setTabPty、handlePtyExit、closeTab、assignSessionIdByPtyId、adoptRemoteSessions（远程会话采纳：Tab 名唯一来源 = 服务端 `RemoteSession.name`，不查历史缓存；无名时有 sessionId 用占位名、否则项目名；已有 Tab 仅占位类名被服务端名对齐，用户改过/自动命名的不动）
+方法：createTab、setTabPty、handlePtyExit、closeTab、assignSessionIdByPtyId、adoptRemoteSessions（远程会话采纳：Tab 名唯一来源 = 服务端 `RemoteSession.name`，不查历史缓存；无名时有 sessionId 用占位名、否则项目名；已有 Tab 仅占位类名被服务端名对齐，用户改过/自动命名的不动；兼容旧桌面端（不解析 transcript、name 恒缺）：占位名 Tab 经 `resolvePlaceholderNames` 走只读 `get_session_details` 按 transcript 补名，按 sessionId 去重）
 
 ### sidebar.ts — 侧边栏状态
 

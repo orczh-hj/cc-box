@@ -8,9 +8,10 @@ vi.mock('vue-i18n', () => ({
 
 import QuickKeyBar from '@/components/QuickKeyBar.vue'
 
-/** 工具条常驻高频键 → 期望终端序列（字面量，来自 VT100 规范） */
+/** 工具条常驻高频键 → 期望终端序列（字面量，来自 VT100 规范 / ASCII 表） */
 const HOT_KEYS: Record<string, string> = {
   esc: '\x1b',
+  tab: '\t', // 命令/路径补全：Tab = 0x09，软键盘没有 Tab 键
   enter: '\r',
   newline: '\x0a', // 换行不提交（Ctrl+J），与 Enter 提交互补
   up: '\x1b[A',
@@ -37,7 +38,7 @@ describe('QuickKeyBar（手机快捷键工具条）', () => {
     expect(wrapper.emitted('send')).toBeUndefined()
   })
 
-  // 高频键直发字面序列（Esc / Enter / 四个方向键）
+  // 高频键直发字面序列（Esc / Tab / Enter / 四个方向键）
   it('QuickKeyBar_HotKeysSendBytes_003', async () => {
     const wrapper = mount(QuickKeyBar)
     const hotBtns = wrapper.findAll('button').filter(b => (b.attributes('aria-label') ?? '') in HOT_KEYS)

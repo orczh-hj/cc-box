@@ -30,8 +30,8 @@
             v-for="item in group.items"
             :key="item.labelKey"
             class="kp-item"
-            :aria-label="item.bytes"
-            @click="$emit('send', item.bytes!)"
+            :aria-label="item.action ?? item.bytes"
+            @click="item.action ? $emit('action', item.action) : $emit('send', item.bytes!)"
           >
             <span v-if="item.keys || item.keysMac" class="kp-item-keys">{{ item.keysMac && isMacTarget ? item.keysMac : item.keys }}</span>
             <span class="kp-item-label">{{ t(item.labelKey) }}</span>
@@ -54,13 +54,16 @@
 <script setup lang="ts">
 /**
  * 键盘类型切换条 + 面板（三种模式：原生键盘 / 快捷键 / 电脑键盘）。
- * 快捷键数据源 src/config/claude-shortcuts.ts（Claude Code 主会话完整清单）。
+ * 快捷键数据源 src/config/claude-shortcuts.ts（Claude Code 主会话完整清单
+ * + 首组 CC-Box 应用命令）。CLI 快捷键点按直发字节；CC-Box 命令（新建/重启
+ * 会话、切换标签）不是 CLI 快捷键，emit action 由 TerminalView 直接执行——
+ * 发字节会被 CLI 当成中断/清草稿。
  * 「原生键盘」tab 不渲染面板内容——系统软键盘由 TerminalView 按 tab 唤出/收起，
  * 本组件此时只显示顶部切换条（常驻于软键盘上方）。
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { CLAUDE_SHORTCUTS } from '@/config/claude-shortcuts'
+import { CLAUDE_SHORTCUTS, type BoxAction } from '@/config/claude-shortcuts'
 import VirtualKeyboard from './VirtualKeyboard.vue'
 
 export type KeyboardTab = 'native' | 'shortcuts' | 'pc'
@@ -73,7 +76,10 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'update:activeTab': [tab: KeyboardTab]
+  /** CLI 快捷键：发到 PTY 的终端序列 */
   send: [bytes: string]
+  /** CC-Box 应用命令：前端直接执行，不经 PTY */
+  action: [action: BoxAction]
   close: []
 }>()
 

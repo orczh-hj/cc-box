@@ -69,13 +69,15 @@
           @toggle-keyboard="toggleKeyboardPanel"
           @send="handleQuickKey"
         />
-        <!-- 键盘面板（三模式：原生键盘 / 快捷键 / 电脑键盘） -->
+        <!-- 键盘面板（三模式：原生键盘 / 快捷键 / 电脑键盘）；快捷键 tab 首组
+             「CC-Box」（新建/重启会话、切换标签）走应用动作不经 PTY -->
         <KeyboardPanel
           v-if="isMobile && kbMode"
           :active-tab="kbTab"
           :platform="targetPlatform"
           @update:active-tab="kbTab = $event"
           @send="handleQuickKey"
+          @action="handleBoxAction"
           @close="toggleKeyboardPanel"
         />
         <!-- 复制阅读器（手机复制部分内容）：buffer 快照 + 反渲染，系统原生长按选择 -->
@@ -128,6 +130,8 @@ import { reflowSnapshot } from '@/utils/terminal-reflow'
 import SidebarPanel from './sidebar/SidebarPanel.vue'
 import { useIsMobile } from '@/composables/useMediaQuery'
 import { useRemotePanel } from '@/composables/useRemotePanel'
+import { switchTab } from '@/composables/useAppShortcuts'
+import type { BoxAction } from '@/config/claude-shortcuts'
 import { checkCodeText } from '@/utils/check-i18n'
 
 const emit = defineEmits<{
@@ -197,6 +201,25 @@ const copyReaderData = ref<{ smart: string; raw: string; truncated: boolean } | 
  *  内部 isMobile 守卫处理——点按键不召唤软键盘；桌面回焦让键盘输入立即可用） */
 function handleQuickKey(bytes: string) {
   terminalRef.value?.sendText(bytes)
+}
+
+/** 键盘面板「CC-Box」组：与桌面 Alt+* 走同一处理函数（桌面经 useAppShortcuts
+ *  → window 事件 → 下列 handler；手机无物理键盘，面板是唯一入口） */
+function handleBoxAction(action: BoxAction) {
+  switch (action) {
+    case 'newSession':
+      void handleNewSession()
+      break
+    case 'restartSession':
+      handleRestartSession()
+      break
+    case 'prevTab':
+      switchTab('prev')
+      break
+    case 'nextTab':
+      switchTab('next')
+      break
+  }
 }
 
 /** 键盘模式开关（唯一键盘入口）：打开即进入「原生键盘」——直接唤出系统

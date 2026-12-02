@@ -265,7 +265,7 @@ UI 已浏览器化（一套 UI 走桌面 Tauri / 宽屏浏览器 / 手机浏览�
 ## 测试机与环境事实
 
 - **Windows**：MSVC 工具链 + C++ Build Tools，`link.exe` 须为 MSVC 版本；首次打包下载 NSIS 组件需代理。
-- **mac 测试机（SSH 免密）**：`ssh wangdatong@192.168.5.119` 可直接执行拉取/构建/安装/读日志——源码在 `~/Desktop/czh/cc-box`，node 在 `/opt/homebrew/bin`（需加 PATH），安装 = 退出 CC-Box 后替换 `/Applications/CC-Box.app`；GUI 按键测试仍需用户配合。
+- **mac 测试机（SSH 免密）**：`ssh wangdatong@192.168.5.119` 可直接执行拉取/构建/安装/读日志——源码在 `~/Desktop/czh/cc-box`，node 在 `/opt/homebrew/bin`（需加 PATH），安装 = 退出 CC-Box 后替换 `/Applications/CC-Box.app`；GUI 按键测试仍需用户配合。**mac 只是测试机：不在上面改代码或暂存**，新版本一律本地提交推送后 mac `git pull`，再 `npm run tauri:build`（增量约 2 分钟）
 - **Windows 测试机**：`F416-02@192.168.5.200`（编译产物发送目标，用户手测；SSH/共享方式按需探测）。
 - **双仓库**：GitHub（下载必须代理、推送偶尔直连）/ Gitee（直连）。
 

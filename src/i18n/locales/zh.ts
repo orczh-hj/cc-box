@@ -173,11 +173,16 @@
   kbTabShortcuts: '快捷键',
   kbTabPc: '电脑键盘',
 
-  // Claude Code 快捷键功能名
+  // 快捷键面板功能名（首组 CC-Box 应用命令，其余为 Claude Code 快捷键）
+  scGroupBox: 'CC-Box',
   scGroupControl: '常规控制',
   scGroupEdit: '文本编辑',
   scGroupCursor: '光标与历史',
   scGroupChord: '组合键',
+  scBoxNewSession: '新建会话',
+  scBoxRestartSession: '重启会话',
+  scBoxPrevTab: '上一个标签',
+  scBoxNextTab: '下一个标签',
   scInterrupt: '中断 / 清除输入',
   scRedraw: '重绘屏幕',
   scTranscript: '记录查看器',
@@ -209,6 +214,10 @@
   scPrevHistory: '上一条历史',
   scNextHistory: '下一条历史',
   scAcceptCompletion: '接受补全',
+  scHome: '移到行首',
+  scEnd: '移到行尾',
+  scScrollTop: '跳转到对话开头',
+  scScrollBottom: '跳转到最新消息',
   scKillAgents: '停止所有后台代理',
   scSendNow: '立即发送排队消息',
   scQueueSubmit: '排队提交',

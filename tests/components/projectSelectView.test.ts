@@ -29,6 +29,16 @@ function mountView() {
   return mount(ProjectSelectView)
 }
 
+/** closeTab / 删除历史会话后会重拉近期会话缓存：给数组而非 null，否则渲染遍历抛错 */
+const mockIpcWithRecent = () => {
+  const calls: Array<[string, unknown]> = []
+  mockIPC((cmd, args) => {
+    calls.push([cmd, args])
+    return cmd === 'get_all_recent_sessions' ? [] : null
+  })
+  return calls
+}
+
 describe('ProjectSelectView 隐藏项目弹窗确认', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
@@ -107,5 +117,31 @@ describe('ProjectSelectView 隐藏项目弹窗确认', () => {
     expect(sessionNames).toContain('s-open')
     expect(sessionNames).toContain('s-other')
     expect(sessionNames).not.toContain('s-auto')
+  })
+
+  // 近期会话操作按钮只给运行中的 Tab：关闭 ×（走 closeTab 删 Tab，不冒泡触发条目的
+  // 「恢复会话」）；历史（未打开的）会话不给任何操作按钮——删除入口只保留在侧边栏
+  // History（首页误删不可恢复的 transcript 风险高，且与关闭按钮相邻易混）
+  it('RecentSessions_CloseButton_RunningOnly_004', async () => {
+    mockIpcWithRecent()
+    const appStore = useAppStore()
+    const sessionStore = useSessionStore()
+    appStore.cachedProjects = [{ path: 'D:\\Work\\A', name: 'A' }]
+    const tabId = sessionStore.createTab('D:\\Work\\A', { sessionId: 's-run', name: 'Running' })
+    sessionStore.setTabPty(tabId, 'pty-run')
+    appStore.cachedRecentSessions = [
+      { sessionId: 's-hist', name: 'History', projectPath: 'D:\\Work\\A', lastActiveAt: Date.now() },
+    ]
+
+    const wrapper = mountView()
+    const items = wrapper.findAll('.session-item')
+    const running = items.find(i => i.find('.session-name').text() === 'Running')!
+    const history = items.find(i => i.find('.session-name').text() === 'History')!
+    expect(running.findAll('.close-action-btn')).toHaveLength(1)
+    expect(history.find('.action-btn').exists()).toBe(false)
+
+    await running.find('.close-action-btn').trigger('click')
+    expect(wrapper.emitted('resumeSession')).toBeUndefined()
+    expect(sessionStore.tabs.has(tabId)).toBe(false)
   })
 })

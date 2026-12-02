@@ -58,7 +58,7 @@
 <script setup lang="ts">
 /**
  * 快捷键工具条（手机断点）：键盘面板唯一入口（图标）+ 选择复制
- * + 高频键（Esc / Enter / 方向键）。次级与危险键（Ctrl+C 等）只在键盘面板
+ * + 高频键（Esc / Tab / Enter / 方向键）。次级与危险键（Ctrl+C 等）只在键盘面板
  * 内，工具条不放误触即打断/退出 CLI 的直发键。粘贴走原生键盘输入法路径
  * （XTermTerminal 的 input 事件拦截改道 term.paste）。
  */
@@ -72,9 +72,12 @@ const { t } = useI18n()
 
 /** 工具条常驻高频键（标签用功能名/符号，不写组合键）。
  *  换行 = Ctrl+J（\x0a）：插入换行不提交，与 Enter 提交互补。
+ *  Tab（\t）：命令 / 文件路径补全——软键盘没有 Tab 键，打字→补全→提交是
+ *  最高频链路，故与 Esc / Enter 同级常驻（面板「光标与历史」组仍保留同键项）。
  *  computed 保持 i18n 文案响应式（运行中切换语言即时更新） */
 const hotKeys = computed(() => [
   { key: 'esc', label: 'Esc', bytes: '\x1b' },
+  { key: 'tab', label: 'Tab', bytes: '\t' },
   { key: 'enter', label: 'Enter', bytes: '\r' },
   { key: 'newline', label: t('quickKeyNewlineShort'), bytes: '\x0a' },
   { key: 'up', label: '↑', bytes: '\x1b[A' },

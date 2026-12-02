@@ -169,7 +169,8 @@ if (isUndoShortcut(event)) {
 - 收起键盘引发容器高度**回升**时只 fit 不 scrollToBottom（ResizeObserver 仅对骤降 >120px 滚底），翻阅位置不被打断
 - 反渲染规则（终端是"内容渲染型"，buffer 存 Ink 帧而非线性文本）：isWrapped 无缝拼接 / 代码围栏内原样 / markdown 结构与 diff 标记保留换行 / 满宽启发式拼接（显示宽度按 CJK=2 算，英文词中断补空格中文直拼）/ box-drawing 与表格保护；已知误拼场景切「原始」模式兜底
 - `copyText` 走 execCommand 降级（http 局域网非安全上下文可用）
-- 快捷键工具条（QuickKeyBar，仅手机渲染：视口 ≤768px 且 `hover: none`；桌面鼠标设备窗口再窄也不显示）键序：选择复制（action 按钮）+ Esc / ⇧Tab / Ctrl+J / Ctrl+U / ↑↓←→ / Home / End（直发转义序列）
+- 快捷键工具条（QuickKeyBar，仅手机渲染：视口 ≤768px 且 `hover: none`；桌面鼠标设备窗口再窄也不显示）：键盘面板开关（图标）+ 选择复制 + 输入中转框入口（三个 action 按钮）+ 高频键 Esc / Tab / Enter / 换行（Ctrl+J）/ ↑↓←→（直发转义序列）。Tab 常驻：软键盘没有 Tab，打字→补全→提交是最高频链路。工具条不放 Ctrl+C 等误触即打断的直发键，这些只在键盘面板内
+- 键盘面板「快捷键」tab（KeyboardPanel，数据源 `src/config/claude-shortcuts.ts`）：首组「CC-Box」是应用命令（新建会话 / 重启会话 / 上一个 / 下一个标签），带 `action` 不带 `bytes`——点按 emit `action`，TerminalView 直接调桌面 Alt+* 快捷键的同一处理函数（`handleNewSession` / `handleRestartSession` / `switchTab`）。**绝不能发字节**：CLI 没有 Alt+N/R 绑定，ESC 前缀会被当成中断/清草稿再多出一个字母。键位文字按目标平台显示 `Alt+N` / `⌥N`（`keysMac`）。关闭标签（Alt+W）不入面板：误触直接关掉运行中会话，Sessions 面板已有带确认的入口。「光标与历史」组含 Home / End（输入框内等同 Ctrl+A / Ctrl+E，`CSI H`/`CSI F`，所有 CLI 版本有效）与 Ctrl+Home / Ctrl+End（CLI `scroll:top`/`scroll:bottom`，跳转对话开头 / 最新消息，`CSI 1;5 H/F`；依赖较新 CLI 的 Scroll 上下文，旧版 CLI 被识别但无动作）。工具条已超手机屏宽需横滑，这四个键只进面板不进工具条
 
 ## GUI 增强边界
 

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { useSessionStore } from '@/stores/session'
 import { useAppStore } from '@/stores/app'
-import { getSessions, ptyKill, searchSessionMessages } from '@/api/tauri'
+import { getSessions, ptyKill, searchSessionMessages, getSessionDetails } from '@/api/tauri'
 import { randomUUID } from 'crypto'
 
 // crypto.randomUUID polyfill for jsdom
@@ -26,6 +26,7 @@ vi.mock('@/api/tauri', () => ({
   getSessions: vi.fn().mockResolvedValue([]),
   deleteHistorySession: vi.fn().mockResolvedValue(undefined),
   searchSessionMessages: vi.fn().mockResolvedValue([]),
+  getSessionDetails: vi.fn().mockResolvedValue(null),
   // app.ts 使用（经 useAppStore 间接引入）
   getAppConfig: vi.fn().mockResolvedValue({}),
   updateAppConfig: vi.fn().mockResolvedValue(undefined),
@@ -332,6 +333,46 @@ describe('session store', () => {
       ])
       expect(store.getTabByPtyId('pty-h1')?.name).toBe('New Session')
       mockGetSessions.mockReset()
+    })
+
+    // 兼容旧桌面端（sessions.list 不按 transcript 补名，name 恒缺）：占位名 Tab 走
+    // get_session_details 取 transcript 名（v0.14.0 起已有的只读命令，新旧桌面端都有）
+    it('AdoptRemoteSessions_NoServerName_ResolvesFromSessionDetails_001', async () => {
+      const mockDetails = vi.mocked(getSessionDetails)
+      mockDetails.mockResolvedValue({ sessionId: 'sess-d', name: '修复登录 bug' } as never)
+      const store = useSessionStore()
+      store.adoptRemoteSessions([
+        { id: 'pty-d', type: 'claude', cwd: '/p', working: false, pending: false, sessionId: 'sess-d' },
+      ])
+      await vi.waitFor(() => {
+        expect(store.getTabByPtyId('pty-d')?.name).toBe('修复登录 bug')
+      })
+      expect(mockDetails).toHaveBeenCalledWith('/p', 'sess-d')
+      mockDetails.mockClear()
+    })
+
+    // 补名只针对占位名：已有名（服务端名/用户改名）不请求；同一 sessionId 只请求一次
+    it('AdoptRemoteSessions_NameResolve_SkipsNamedAndRepeats_001', async () => {
+      const mockDetails = vi.mocked(getSessionDetails)
+      mockDetails.mockResolvedValue({ sessionId: 'sess-e', name: 'Unnamed session' } as never)
+      const store = useSessionStore()
+      store.adoptRemoteSessions([
+        { id: 'pty-e', type: 'claude', cwd: '/p', working: false, pending: false, sessionId: 'sess-e' },
+        { id: 'pty-f', type: 'claude', cwd: '/p', working: false, pending: false, sessionId: 'sess-f', name: '服务端名' },
+      ])
+      await vi.waitFor(() => {
+        expect(mockDetails).toHaveBeenCalledTimes(1)
+      })
+      // transcript 无标题（Rust 返回 "Unnamed session"）：保持占位名
+      await new Promise(r => setTimeout(r, 0))
+      expect(store.getTabByPtyId('pty-e')?.name).toBe('New Session')
+
+      store.adoptRemoteSessions([
+        { id: 'pty-e', type: 'claude', cwd: '/p', working: false, pending: false, sessionId: 'sess-e' },
+        { id: 'pty-f', type: 'claude', cwd: '/p', working: false, pending: false, sessionId: 'sess-f', name: '服务端名' },
+      ])
+      expect(mockDetails).toHaveBeenCalledTimes(1)
+      mockDetails.mockResolvedValue(null)
     })
 
     // 采纳时名尚未就绪（占位名）：再次 sessions.list 带回服务端名 → Tab 名对齐

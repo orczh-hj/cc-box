@@ -196,6 +196,7 @@ import VvDebugOverlay from '@/components/VvDebugOverlay.vue'
 import { useRemotePanel } from '@/composables/useRemotePanel'
 import { checkCodeText, checkActionText } from '@/utils/check-i18n'
 import { isVvDebugEnabled } from '@/utils/vv-debug'
+import { setupWebUpdateCheck } from '@/utils/web-update'
 
 const TerminalView = defineAsyncComponent(() => import('@/components/TerminalView.vue'))
 const SettingsOverlay = defineAsyncComponent(() => import('@/components/settings/SettingsOverlay.vue'))
@@ -229,6 +230,8 @@ const vvDebug = !isTauriEnv && isVvDebugEnabled()
 // 阈值化是为了不影响普通滚动——iOS 滚动时地址栏收放也会触发 vv resize，
 // 无条件钉高度会造成布局跳变、滚动中断。
 let unlistenVvResize: (() => void) | null = null
+/** WebUI 自更新：回前台比对入口 bundle，部署后自动整页刷新（浏览器模式） */
+let unlistenWebUpdate: (() => void) | null = null
 function setupVisualViewportSync() {
   if (isTauriEnv || !window.visualViewport) return
   const vv = window.visualViewport
@@ -459,6 +462,7 @@ async function startApp() {
   }
 
   if (!isTauriEnv) setupRemoteSessionSync()
+  if (!isTauriEnv) unlistenWebUpdate = setupWebUpdateCheck()
   void setupStateSync()
   setupVisualViewportSync()
   initAfterChecks()
@@ -467,6 +471,7 @@ async function startApp() {
 onUnmounted(() => {
   unlistenRemoteAuth?.()
   unlistenVvResize?.()
+  unlistenWebUpdate?.()
   unlistenRemoteSessions?.()
   unlistenRemoteConn?.()
   unlistenStateChanged?.()

@@ -173,11 +173,16 @@
   kbTabShortcuts: 'Shortcuts',
   kbTabPc: 'PC keyboard',
 
-  // Claude Code shortcut action names
+  // Shortcut panel action names (first group = CC-Box app commands, rest = Claude Code)
+  scGroupBox: 'CC-Box',
   scGroupControl: 'Control',
   scGroupEdit: 'Text editing',
   scGroupCursor: 'Cursor & history',
   scGroupChord: 'Chords',
+  scBoxNewSession: 'New session',
+  scBoxRestartSession: 'Restart session',
+  scBoxPrevTab: 'Previous tab',
+  scBoxNextTab: 'Next tab',
   scInterrupt: 'Interrupt / clear input',
   scRedraw: 'Redraw screen',
   scTranscript: 'Transcript viewer',
@@ -209,6 +214,10 @@
   scPrevHistory: 'Previous history',
   scNextHistory: 'Next history',
   scAcceptCompletion: 'Accept completion',
+  scHome: 'Move to line start',
+  scEnd: 'Move to line end',
+  scScrollTop: 'Jump to conversation start',
+  scScrollBottom: 'Jump to latest message',
   scKillAgents: 'Stop all background agents',
   scSendNow: 'Send queued messages now',
   scQueueSubmit: 'Queue submit',

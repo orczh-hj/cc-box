@@ -20,7 +20,9 @@
           </div>
         </template>
         <template v-else>
-          <button
+          <!-- 容器用 div 而非 button：内部要嵌关闭按钮（button 不可嵌套 button），
+               与侧边栏 SessionItem 同构 -->
+          <div
             v-for="session in recentSessions"
             :key="session.sessionId"
             class="session-item"
@@ -34,9 +36,23 @@
               <span class="session-name">{{ session.name }}</span>
               <span class="session-project">{{ getProjectName(session.projectPath) }}</span>
             </div>
+            <!-- 运行中的 Tab：关闭（与侧边栏 Open Tabs 一致——hover 浮现 / 触屏常显，
+                 无二次确认；closeTab 先删 Tab 再 kill PTY 并重拉近期会话缓存）。
+                 历史（未打开的）会话不给操作按钮：删除入口只保留在侧边栏 History -->
+            <button
+              v-if="session.tabId"
+              class="action-btn close-action-btn"
+              :title="t('close')"
+              @click.stop="handleCloseSession(session.tabId)"
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="18" y1="6" x2="6" y2="18"/>
+                <line x1="6" y1="6" x2="18" y2="18"/>
+              </svg>
+            </button>
             <span v-if="isSessionRunning(session.sessionId)" class="status-dot" :class="sessionDotClass(session)"></span>
             <span v-else class="session-time">{{ formatTimeAgo(session.lastActiveAt) }}</span>
-          </button>
+          </div>
 
           <div v-if="recentSessions.length === 0" class="empty-sessions">
             <span>{{ t('noRecentSessions') }}</span>
@@ -364,11 +380,14 @@ function openedByUser(projectPath: string): boolean {
   return false
 }
 
+/** 近期会话条目：运行中 Tab 附带 tabId（关闭按钮用）；历史会话无 tabId、不可关闭 */
+type RecentSession = SessionInfo & { tabId?: string }
+
 /** 合并缓存的历史会话和当前运行中的 tabs。
  *  隐藏项目的会话不再进近期会话；例外：用户本端打开过该项目（运行中 Tab
  *  可能是远程端自动采纳的，未打开过的不算"已打开"） */
-const recentSessions = computed(() => {
-  const result: SessionInfo[] = []
+const recentSessions = computed<RecentSession[]>(() => {
+  const result: RecentSession[] = []
   const addedIds = new Set<string>()
 
   // 先添加运行中的 tabs
@@ -378,6 +397,7 @@ const recentSessions = computed(() => {
       addedIds.add(tab.sessionId)
       result.push({
         sessionId: tab.sessionId,
+        tabId: tab.tabId,
         name: tab.name,
         projectPath: tab.projectPath,
         lastActiveAt: tab.lastActiveAt,
@@ -506,6 +526,11 @@ function handleResumeSession(session: SessionInfo) {
   emit('resumeSession', session.projectPath, session.sessionId, session.name)
 }
 
+/** 关闭运行中的 Tab：与侧边栏会话管理、Alt+W 走同一个 closeTab */
+function handleCloseSession(tabId: string) {
+  sessionStore.closeTab(tabId)
+}
+
 /** 隐藏项目：弹窗二次确认（防误触）；确认后列表原地移除，重新添加该项目时自动恢复展示 */
 const hideConfirmPath = ref<string | null>(null)
 
@@ -621,6 +646,47 @@ async function handleSaveDefault() {
   font-size: 11px;
   color: var(--text-tertiary);
   flex-shrink: 0;
+}
+
+/* 条目操作按钮（与侧边栏 SessionItem 的 action-btn 一致）：运行中的 Tab = 关闭 ×；
+ * 历史会话不给按钮。显示规则与本页项目行的 project-hide-btn 同构：默认常显，只有
+ * hover 设备才收起、移入条目浮现（触屏 / 窄屏无需 hover 即可见）。
+ * padding:0 不可省：<button> 的 UA 默认 padding 是 4px 12px，叠加全局
+ * box-sizing:border-box 与 width:20px 后内容区为负，SVG 图标被压成零宽——按钮
+ * 在、占位在，肉眼却看不见。侧边栏同类按钮靠 SessionsPanel 的
+ * :deep(.action-btn){padding:0;width:24px} 兜底，这里没有那层 */
+.action-btn {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.action-btn:hover {
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+
+@media (hover: hover) {
+  .session-item:not(:hover) .action-btn {
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 0.15s ease, visibility 0s 0.15s;
+  }
+
+  .session-item:hover .action-btn {
+    opacity: 1;
+    visibility: visible;
+    transition: opacity 0.15s ease, visibility 0s;
+  }
 }
 
 /* 状态圆点（与 SessionItem 样式一致） */

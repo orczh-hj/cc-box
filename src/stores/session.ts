@@ -5,6 +5,7 @@ import { SESSION_NAME_PLACEHOLDER, isPlaceholderSessionName } from '@/utils/sess
 import type { RemoteSession } from '../../remote/protocol/protocol'
 import {
   getSessions,
+  getSessionDetails,
   deleteHistorySession,
   ptyKill,
   searchSessionMessages
@@ -62,6 +63,8 @@ export const useSessionStore = defineStore('session', () => {
   const activeTabId = ref<string | null>(null)
   /** 项目级历史会话缓存 Map */
   const historyCacheMap = reactive(new Map<string, HistorySession[]>())
+  /** 已发起过 transcript 补名的 sessionId（见 resolvePlaceholderNames） */
+  const resolvedNameSessionIds = new Set<string>()
   /** 当前展示历史会话的项目路径 */
   const currentHistoryProject = ref<string>('')
   /** 正在加载的项目路径（去重用） */
@@ -139,6 +142,7 @@ export const useSessionStore = defineStore('session', () => {
     tabs.clear()
     activeTabId.value = null
     historyCacheMap.clear()
+    resolvedNameSessionIds.clear()
     currentHistoryProject.value = ''
     inflightLoadProject.value = null
     pendingInstanceId.value = null
@@ -240,7 +244,7 @@ export const useSessionStore = defineStore('session', () => {
    * Tab 名唯一来源 = 服务端 RemoteSession.name（display_name 优先，缺失时
    * 服务端按 transcript 解析，与历史/近期列表同名），前端不查历史缓存补名。
    * 无名时：有 sessionId 用占位名（占位类名可被 hook 自动命名、后续 sessions.list
-   * 对齐），否则用项目名
+   * 对齐；兼容旧桌面端另经 resolvePlaceholderNames 按 transcript 补名），否则用项目名
    */
   function adoptRemoteSessions(list: RemoteSession[]) {
     for (const s of list) {
@@ -277,6 +281,31 @@ export const useSessionStore = defineStore('session', () => {
         tab.working = s.working
         tab.pending = s.pending
       }
+    }
+    resolvePlaceholderNames()
+  }
+
+  /**
+   * 兼容补名：旧桌面端的 sessions.list 不按 transcript 解析，普通会话 name 恒缺
+   * （relay 的 WebUI 先于桌面端更新时出现）。对「占位类名 + 有 sessionId」的 Tab 走
+   * get_session_details 取 transcript 名——名源仍是 transcript，只是换了个新旧桌面端
+   * 都有的只读出口（v0.14.0 起存在）。新桌面端下只有真正无标题的会话会走到这里；
+   * 按 sessionId 记录已请求过的，避免每次 sessions.list 重复请求
+   */
+  function resolvePlaceholderNames() {
+    for (const tab of tabs.values()) {
+      const sid = tab.sessionId
+      if (!sid || !isPlaceholderSessionName(tab.name, sid) || resolvedNameSessionIds.has(sid)) continue
+      resolvedNameSessionIds.add(sid)
+      getSessionDetails(tab.projectPath, sid)
+        .then(d => {
+          const name = d?.name?.trim()
+          if (!name || name === 'Unnamed session') return
+          for (const t of tabs.values()) {
+            if (t.sessionId === sid && isPlaceholderSessionName(t.name, sid)) t.name = name
+          }
+        })
+        .catch(() => {})
     }
   }
 
@@ -681,6 +710,7 @@ export const useSessionStore = defineStore('session', () => {
     }
     tabs.clear()
     historyCacheMap.clear()
+    resolvedNameSessionIds.clear()
     currentHistoryProject.value = ''
     inflightLoadProject.value = null
   }

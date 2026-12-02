@@ -5,11 +5,13 @@
  * 排除仅在特定对话框内生效的键（Select / ThemePicker / DiffDialog / Plugin /
  * ModelPicker / Pane 等）。来源：
  * - website/content/claude-code-docs/reference/interactive-mode.md（常规控制、文本编辑）
- * - website/content/claude-code-docs/configuration/interface/keybindings.md（操作默认绑定、和弦）
+ * - website/content/claude-code-docs/configuration/interface/keybindings.md（操作默认绑定、和弦；
+ *   Home / End / Ctrl+Home / Ctrl+End 见「滚动操作」与 CLI 输入框的 home/end 处理）
  *
  * 排序原则：**分组与组内均按使用频率降序**——最常用的在最上面，减少滚动与寻找成本。
  * bytes 为发送到 PTY 的终端序列：Ctrl+字母 = 0x01-0x1A；Alt+字母 = ESC 前缀；
  * 和弦（如 Ctrl+X Ctrl+K）= 两个序列连发（间隔必然 <3s，CLI 按和弦识别）。
+ * 首组「CC-Box」是应用命令而非 CLI 快捷键：带 action 不带 bytes，由前端直接执行。
  */
 export interface ShortcutItem {
   /** 功能名 i18n key（按钮显示功能而非组合键） */
@@ -20,7 +22,12 @@ export interface ShortcutItem {
   keysMac?: string
   /** 发送到 PTY 的序列（平台间一致：Alt 在 mac 上是 Option/Meta，字节相同） */
   bytes?: string
+  /** CC-Box 应用命令（与 bytes 互斥）：不发字节，由前端直接执行对应动作 */
+  action?: BoxAction
 }
+
+/** CC-Box 应用命令（对应 useAppShortcuts 的 Alt+* 会话级键位） */
+export type BoxAction = 'newSession' | 'restartSession' | 'prevTab' | 'nextTab'
 
 export interface ShortcutGroup {
   /** 分组标题 i18n key */
@@ -29,6 +36,19 @@ export interface ShortcutGroup {
 }
 
 export const CLAUDE_SHORTCUTS: ShortcutGroup[] = [
+  {
+    // CC-Box 应用命令：不是 CLI 快捷键，绝不能发字节——CLI 没有 Alt+N/R 绑定，
+    // ESC 前缀会被当成中断/清草稿再多出一个字母。走 action，TerminalView 直接调
+    // 与桌面快捷键同一个处理函数（新建会话多实例时照常弹实例选择器）。
+    // 关闭标签（Alt+W）不收录：误触直接关掉运行中会话，Sessions 面板已有带确认的入口
+    titleKey: 'scGroupBox',
+    items: [
+      { labelKey: 'scBoxNewSession', keys: 'Alt+N', keysMac: '⌥N', action: 'newSession' },
+      { labelKey: 'scBoxRestartSession', keys: 'Alt+R', keysMac: '⌥R', action: 'restartSession' },
+      { labelKey: 'scBoxPrevTab', keys: 'Alt+↑', keysMac: '⌥↑', action: 'prevTab' },
+      { labelKey: 'scBoxNextTab', keys: 'Alt+↓', keysMac: '⌥↓', action: 'nextTab' },
+    ],
+  },
   {
     // 最常用：打断/提交/换行/模式切换/清屏，手机端几乎每次交互都会用到
     titleKey: 'scGroupControl',
@@ -62,6 +82,15 @@ export const CLAUDE_SHORTCUTS: ShortcutGroup[] = [
       { labelKey: 'scNextHistory', keys: '↓', bytes: '\x1b[B' },
       { labelKey: 'scMoveLeft', keys: '←', bytes: '\x1b[D' },
       { labelKey: 'scMoveRight', keys: '→', bytes: '\x1b[C' },
+      // Home / End：输入框内等同 Ctrl+A / Ctrl+E（cursor.startOfLine / endOfLine），
+      // 所有 CLI 版本有效。常规光标模式序列（与方向键同套），即桌面键盘经 xterm 发出的
+      { labelKey: 'scHome', keys: 'Home', bytes: '\x1b[H' },
+      { labelKey: 'scEnd', keys: 'End', bytes: '\x1b[F' },
+      // Ctrl+Home / Ctrl+End = scroll:top / scroll:bottom（跳转对话开头 / 最新消息）。
+      // CSI 1;5 H/F：xterm 修饰符编码 5 = Ctrl，CLI parse-keypress 解出 home/end + ctrl。
+      // 依赖较新 CLI 的 Scroll 上下文；旧版 CLI 按键被识别但无绑定（无动作）
+      { labelKey: 'scScrollTop', keys: 'Ctrl+Home', bytes: '\x1b[1;5H' },
+      { labelKey: 'scScrollBottom', keys: 'Ctrl+End', bytes: '\x1b[1;5F' },
       { labelKey: 'scAcceptCompletion', keys: 'Tab', bytes: '\t' },
     ],
   },

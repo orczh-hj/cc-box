@@ -8,13 +8,20 @@ vi.mock('vue-i18n', () => ({
 import KeyboardPanel from '@/components/KeyboardPanel.vue'
 
 /**
- * 键盘面板（三模式）：tab 切换、快捷键项直发、原生键盘触发。
+ * 键盘面板（三模式）：tab 切换、快捷键项直发、CC-Box 命令走 action、原生键盘触发。
  * 快捷键项期望值为字面 ANSI 序列（readline/xterm 规范 + Claude Code 文档键位），
  * 独立于实现。
  */
 function shortcutBtn(wrapper: ReturnType<typeof mount>, bytes: string) {
   const btn = wrapper.findAll('button').find(b => b.attributes('aria-label') === bytes)
   expect(btn, `shortcut ${JSON.stringify(bytes)} should exist`).toBeDefined()
+  return btn!
+}
+
+/** 按功能名 i18n key 找快捷键项 */
+function itemByLabel(wrapper: ReturnType<typeof mount>, label: string) {
+  const btn = wrapper.findAll('.kp-item').find(b => b.find('.kp-item-label').text() === label)
+  expect(btn, `shortcut ${label} should exist`).toBeDefined()
   return btn!
 }
 
@@ -46,6 +53,13 @@ describe('KeyboardPanel（手机键盘三模式）', () => {
     ['scNextHistory', '\x1b[B'],
     ['scMoveRight', '\x1b[C'],
     ['scKillAgents', '\x18\x0b'], // 和弦 Ctrl+X Ctrl+K
+    // Home / End = CSI H / F（常规光标模式，与方向键同套）；Ctrl+Home / Ctrl+End =
+    // CSI 1;5 H / F（xterm 修饰符编码 5 = Ctrl；CLI parse-keypress 的 FN_KEY_RE 解出
+    // home/end + ctrl）。真值来自 xterm 键盘编码规范，期望值手写、不从配置抄
+    ['scHome', '\x1b[H'],
+    ['scEnd', '\x1b[F'],
+    ['scScrollTop', '\x1b[1;5H'],
+    ['scScrollBottom', '\x1b[1;5F'],
   ])('KeyboardPanel_ShortcutSendsBytes_%s', async (label, bytes) => {
     const wrapper = mount(KeyboardPanel, { props: { activeTab: 'shortcuts' } })
     const btn = wrapper.findAll('.kp-item').find(b => b.find('.kp-item-label').text() === label)
@@ -67,6 +81,33 @@ describe('KeyboardPanel（手机键盘三模式）', () => {
     const wrapper = mount(KeyboardPanel, { props: { activeTab: 'shortcuts', platform: 'macos' } })
     const item = shortcutBtn(wrapper, '\x1bp')
     expect(item.find('.kp-item-keys').text()).toBe('⌥P')
+  })
+
+  // CC-Box 应用命令（新建/重启会话、切换标签）是前端动作而非 CLI 快捷键：点按
+  // 只 emit action，绝不 emit send——CLI 没有 Alt+N/R 绑定，ESC 前缀会被当成
+  // 中断/清草稿再多出一个字母。action 名是 TerminalView 的分发契约（BoxAction）
+  it.each([
+    ['scBoxNewSession', 'newSession'],
+    ['scBoxRestartSession', 'restartSession'],
+    ['scBoxPrevTab', 'prevTab'],
+    ['scBoxNextTab', 'nextTab'],
+  ])('KeyboardPanel_BoxActionNotBytes_%s', async (label, action) => {
+    const wrapper = mount(KeyboardPanel, { props: { activeTab: 'shortcuts' } })
+    const btn = itemByLabel(wrapper, label)
+    await btn.trigger('click')
+    expect(wrapper.emitted('action')).toEqual([[action]])
+    expect(wrapper.emitted('send')).toBeUndefined()
+  })
+
+  // CC-Box 命令键位随目标平台：Windows 显示 Alt+N，macOS 显示 ⌥N / ⌥R（Option=Alt）
+  it('KeyboardPanel_BoxActionKeyLabels_010', () => {
+    const win = mount(KeyboardPanel, { props: { activeTab: 'shortcuts', platform: 'windows' } })
+    expect(itemByLabel(win, 'scBoxNewSession').find('.kp-item-keys').text()).toBe('Alt+N')
+    win.unmount()
+    const mac = mount(KeyboardPanel, { props: { activeTab: 'shortcuts', platform: 'macos' } })
+    expect(itemByLabel(mac, 'scBoxNewSession').find('.kp-item-keys').text()).toBe('⌥N')
+    expect(itemByLabel(mac, 'scBoxRestartSession').find('.kp-item-keys').text()).toBe('⌥R')
+    mac.unmount()
   })
 
   // 原生键盘 tab：只切状态（系统软键盘由 TerminalView 监听 activeTab 开合），
