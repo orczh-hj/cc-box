@@ -233,11 +233,15 @@
   copyReaderCopyAll: '复制全部',
   copyReaderTruncated: '内容过长，仅显示最近部分',
   copyReaderSource: '原文',
-  copyReaderSourceHint: '长按复制的是看到的文字；消息头复制整条原文，代码块右上角复制代码。正在生成的回复需等结束后重新打开',
   copyReaderYou: '你',
   copyReaderThinking: '思考过程',
   copyReaderResult: '工具结果',
   copyReaderTools: '{n} 个工具调用',
+  copyReaderSystem: '系统消息',
+  copyReaderCompact: '上下文压缩摘要',
+  copyReaderOther: '其他内容',
+  copyReaderLoading: '加载中…',
+  copyReaderNoMore: '已到开头',
 
   // 目录选择器（浏览器远程端添加项目）
   dirPickerTitle: '选择电脑上的项目文件夹',

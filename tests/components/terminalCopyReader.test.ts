@@ -20,6 +20,8 @@ const PROPS = {
   raw: 'smart paragraph\ntext',
   truncated: false,
   messages: null as TranscriptMessage[] | null,
+  hasMore: false,
+  loading: false,
 }
 
 /** 选中 root 内全部内容（阅读器按选区范围遍历 DOM 提取文本，不用 toString） */
@@ -96,6 +98,54 @@ describe('TerminalCopyReader（复制阅读器）', () => {
     const plain = mountReader()
     expect(plain.findAll('.cr-mode-btn').length).toBe(2)
     expect(plain.findAll('.cr-mode-btn')[0].classes()).toContain('active')
+  })
+
+  it('CopyReader_系统内容与其他块折叠_011：不带角色头，标题按类型', async () => {
+    const messages = [
+      { id: 'n1', role: 'system', blocks: [{ kind: 'system', title: 'system', text: '<task-notification>x</task-notification>', lang: null }] },
+      { id: 'c1', role: 'system', blocks: [{ kind: 'system', title: 'compact', text: 'This session is being continued', lang: null }] },
+      {
+        id: 'a1', role: 'assistant',
+        blocks: [{ kind: 'other', title: 'future_block', text: '{"foo":1}', lang: null }],
+      },
+    ]
+    const wrapper = mountReader({ messages })
+    await vi.dynamicImportSettled()
+    await flushPromises()
+    // 前两条是 system 消息：没有「Claude / 你」角色头
+    const heads = wrapper.findAll('.tv-head')
+    expect(heads.length).toBe(1)
+    const summaries = wrapper.findAll('.tv-fold summary').map(s => s.text())
+    expect(summaries).toEqual(['copyReaderSystem', 'copyReaderCompact', 'copyReaderOther · future_block'])
+    expect(wrapper.text()).toContain('{"foo":1}')
+  })
+
+  it('CopyReader_向上翻页_012：滚到顶部发 loadMore；加载中或已到开头不再发', async () => {
+    const messages = [
+      { id: 'a1', role: 'assistant', blocks: [{ kind: 'text', title: '', text: 'hi', lang: null }] },
+    ]
+    const wrapper = mountReader({ messages, hasMore: true })
+    await vi.dynamicImportSettled()
+    await flushPromises()
+    const content = wrapper.find('.cr-content')
+    // 离顶部还远：不请求
+    Object.defineProperty(content.element, 'scrollTop', { value: 500, configurable: true })
+    await content.trigger('scroll')
+    expect(wrapper.emitted('loadMore')).toBeUndefined()
+    // 接近顶部：请求
+    Object.defineProperty(content.element, 'scrollTop', { value: 10, configurable: true })
+    await content.trigger('scroll')
+    expect(wrapper.emitted('loadMore')!.length).toBe(1)
+    // 加载中：不重复请求；状态条显示加载中
+    await wrapper.setProps({ loading: true })
+    await content.trigger('scroll')
+    expect(wrapper.emitted('loadMore')!.length).toBe(1)
+    expect(wrapper.find('.cr-loadmore').text()).toBe('copyReaderLoading')
+    // 已到开头：不请求；状态条提示
+    await wrapper.setProps({ loading: false, hasMore: false })
+    await content.trigger('scroll')
+    expect(wrapper.emitted('loadMore')!.length).toBe(1)
+    expect(wrapper.find('.cr-loadmore').text()).toBe('copyReaderNoMore')
   })
 
   it('CopyReader_复制全部按模式_005：smart 模式传 smart，切 raw 后传 raw', async () => {

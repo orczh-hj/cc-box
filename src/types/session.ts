@@ -31,13 +31,12 @@ export interface SessionSearchResult {
 
 /** transcript 消息内的一个块（复制阅读器「原文」模式） */
 export interface TranscriptBlock {
-  /** text | thinking | tools | result（result 仅在找不到对应调用的孤儿输出上出现） */
+  /** text | thinking | tools | system（CLI 内部内容）| other（形态不认识的新块）| result（仅孤儿输出） */
   kind: string
-  /** 展示标题（正文块为空；tools 块为调用个数） */
+  /** 展示标题（正文块为空；tools 块为调用个数；system 块为 system | compact；other 块为原始 type 名） */
   title: string
   /** text 为 markdown 源码 */
   text: string
-  /** diff/code 块的语言（高亮用） */
   lang: string | null
   /** tools 块：连续的工具调用 */
   children?: TranscriptTool[]
@@ -51,12 +50,14 @@ export interface TranscriptTool {
   text: string
   lang: string | null
   result?: string
+  /** 输出是错误 */
+  isError?: boolean
 }
 
 /** transcript 的一条消息（同一 message.id 的块归为一组） */
 export interface TranscriptMessage {
   id: string
-  /** user | assistant | tool_result（仅含孤儿工具输出，不显示角色头） */
+  /** user | assistant | system（不显示角色头）| tool_result（仅孤儿工具输出，不显示角色头） */
   role: string
   blocks: TranscriptBlock[]
 }

@@ -88,8 +88,11 @@
           :smart="copyReaderData.smart"
           :raw="copyReaderData.raw"
           :truncated="copyReaderData.truncated"
-          :messages="copyReaderData.messages"
-          @close="copyReaderData = null"
+          :messages="copyMessages"
+          :has-more="copyHasMore"
+          :loading="copyLoading"
+          @close="closeCopyReader"
+          @load-more="loadMoreCopy"
         />
         <!-- 输入中转框（手机补充输入）：系统原生粘贴/复制 + 上屏进终端行 -->
         <TerminalInputBox
@@ -202,11 +205,16 @@ const copyReaderData = ref<{
   smart: string
   raw: string
   truncated: boolean
-  /** transcript 最近的消息；null = 不可用 */
-  messages: TranscriptMessage[] | null
 } | null>(null)
+/** transcript 最近的消息（null = 不可用，只有快照模式）；向上翻页时在前面追加 */
+const copyMessages = ref<TranscriptMessage[] | null>(null)
+/** 更早的消息是否还有、是否正在加载 */
+const copyHasMore = ref(false)
+const copyLoading = ref(false)
+/** 翻页请求的目标会话（打开阅读器时的 Tab） */
+let copyTarget: { projectPath: string; sessionId: string } | null = null
 
-/** 原文模式取的最近消息条数 */
+/** 原文模式每页的消息条数 */
 const COPY_MESSAGE_LIMIT = 40
 
 /** 快捷键工具条：直发控制序列到当前显示终端（移动端不聚焦由 sendText
@@ -271,18 +279,55 @@ watch(kbTab, (tab) => syncSoftKeyboardForTab(tab))
  *  拿不到 sessionId / 文件不存在 / 请求超时或失败 → messages 为 null，只有快照模式 */
 async function handleSelectCopy() {
   const tab = sessionStore.tabs.get(sessionStore.activeTabId ?? '')
-  let messages: TranscriptMessage[] | null = null
+  copyMessages.value = null
+  copyHasMore.value = false
+  copyLoading.value = false
+  copyTarget = null
   if (tab?.sessionId) {
     try {
-      messages = await withTimeout(getSessionMessages(tab.projectPath, tab.sessionId, COPY_MESSAGE_LIMIT), 3000)
+      const messages = await withTimeout(getSessionMessages(tab.projectPath, tab.sessionId, COPY_MESSAGE_LIMIT), 3000)
+      copyMessages.value = messages?.length ? messages : null
+      copyHasMore.value = (messages?.length ?? 0) >= COPY_MESSAGE_LIMIT
+      copyTarget = { projectPath: tab.projectPath, sessionId: tab.sessionId }
     } catch {
-      messages = null
+      copyMessages.value = null
     }
   }
   const snap = terminalRef.value?.captureSnapshot?.()
-  if (!messages?.length && (!snap || snap.lines.length === 0)) return
+  if (!copyMessages.value?.length && (!snap || snap.lines.length === 0)) return
   const { smart, raw } = reflowSnapshot(snap ?? { lines: [], wrapped: [], cols: 80, truncated: false })
-  copyReaderData.value = { smart, raw, truncated: snap?.truncated ?? false, messages }
+  copyReaderData.value = { smart, raw, truncated: snap?.truncated ?? false }
+}
+
+function closeCopyReader() {
+  copyReaderData.value = null
+  copyMessages.value = null
+  copyTarget = null
+}
+
+/** 向上翻页：以已加载的第一条消息 id 为锚点取之前的消息，插到前面。
+ *  锚点翻页不受期间新增消息影响；失败时保持现状（再滚到顶部会重试） */
+async function loadMoreCopy() {
+  const target = copyTarget
+  const first = copyMessages.value?.[0]
+  if (!target || !first || copyLoading.value || !copyHasMore.value) return
+  copyLoading.value = true
+  try {
+    // 翻页要解析整个文件，长会话给足时间
+    const more = await withTimeout(getSessionMessages(target.projectPath, target.sessionId, COPY_MESSAGE_LIMIT, first.id), 20000)
+    if (!more?.length) {
+      copyHasMore.value = false
+      return
+    }
+    const seen = new Set(copyMessages.value!.map(m => m.id))
+    const fresh = more.filter(m => !seen.has(m.id))
+    if (fresh.length) copyMessages.value = [...fresh, ...copyMessages.value!]
+    copyHasMore.value = more.length >= COPY_MESSAGE_LIMIT
+  } catch {
+    // 留给下次滚动重试
+  } finally {
+    copyLoading.value = false
+  }
 }
 
 function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {

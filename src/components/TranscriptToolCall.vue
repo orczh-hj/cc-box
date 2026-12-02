@@ -5,14 +5,14 @@
     <div class="tc-body">
       <pre v-if="call.kind === 'tool'" class="tc-in">{{ call.text }}</pre>
       <div v-else-if="html" class="md-body" :data-bi="bi" v-html="html"></div>
-      <pre v-if="call.result" class="tc-out">{{ call.result }}</pre>
+      <pre v-if="call.result" class="tc-out" :class="{ 'is-error': call.isError }">{{ call.result }}</pre>
     </div>
   </details>
   <div v-else class="tc tc-single">
     <div class="tc-body">
       <pre v-if="call.kind === 'tool'" class="tc-in">{{ call.text }}</pre>
       <div v-else-if="html" class="md-body" :data-bi="bi" v-html="html"></div>
-      <pre v-if="call.result" class="tc-out">{{ call.result }}</pre>
+      <pre v-if="call.result" class="tc-out" :class="{ 'is-error': call.isError }">{{ call.result }}</pre>
     </div>
   </div>
 </template>
@@ -73,5 +73,10 @@ const { t } = useI18n()
   padding-top: 6px;
   border-top: 1px dashed var(--border-light);
   color: var(--text-tertiary);
+}
+
+/* 出错的工具输出（is_error）标红 */
+.tc-body pre.is-error {
+  color: var(--status-error);
 }
 </style>

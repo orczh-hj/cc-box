@@ -2,7 +2,7 @@
   <div class="tv" @click="onClick">
     <section v-for="m in messages" :key="m.id" class="tv-msg" :class="m.role">
       <!-- 角色头：右侧整条消息的复制键（复制 markdown 源码） -->
-      <header v-if="m.role !== 'tool_result'" class="tv-head" data-nosel>
+      <header v-if="m.role === 'user' || m.role === 'assistant'" class="tv-head" data-nosel>
         <span class="tv-role">{{ m.role === 'user' ? t('copyReaderYou') : 'Claude' }}</span>
         <button
           v-if="messageSource(m)"
@@ -24,6 +24,11 @@
         ></div>
         <details v-else-if="b.kind === 'thinking'" class="tv-fold">
           <summary data-nosel>{{ t('copyReaderThinking') }}</summary>
+          <pre class="tv-plain">{{ b.text }}</pre>
+        </details>
+        <!-- 其余一律折叠、按需展开：CLI 系统内容、形态不认识的新块（原始 JSON） -->
+        <details v-else-if="b.kind !== 'tools'" class="tv-fold">
+          <summary data-nosel>{{ foldTitle(b) }}</summary>
           <pre class="tv-plain">{{ b.text }}</pre>
         </details>
         <!-- 工具组：连续调用合成一块（「N 个工具调用」），展开后每次调用带自己的输出 -->
@@ -49,6 +54,7 @@
  * - 正文按 markdown 渲染（表格 / 公式 / 高亮），长按选择复制的是看到的文字
  * - 整条消息的复制键 → markdown 源码；代码块（含 diff、Write 整文件）的复制键 → 代码本身
  * - thinking 默认折叠；工具调用按 tool_use_id 带上输出，连续调用合成「N 个工具调用」一块
+ * - CLI 系统内容（通知、压缩摘要、命令回显）与形态不认识的新块一律折叠，按需展开
  */
 import { ref, shallowRef, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -69,6 +75,13 @@ let copiedTimer: number | null = null
 const key = (m: TranscriptMessage, i: number) => `${m.id}:${i}`
 const cKey = (m: TranscriptMessage, i: number, ci: number) => `${m.id}:${i}.${ci}`
 
+/** 折叠块标题：系统内容 / 压缩摘要 / 其他内容（带原始类型名），未知的块类型显示类型名 */
+function foldTitle(b: TranscriptBlock): string {
+  if (b.kind === 'system') return b.title === 'compact' ? t('copyReaderCompact') : t('copyReaderSystem')
+  if (b.kind === 'other') return b.title ? `${t('copyReaderOther')} · ${b.title}` : t('copyReaderOther')
+  return b.title || b.kind
+}
+
 /** 工具组标题：单个调用直接用它的标题；多个 → 「N 个工具调用」 */
 function toolsTitle(b: TranscriptBlock): string {
   const children = b.children ?? []
@@ -88,18 +101,20 @@ function messageSource(m: TranscriptMessage): string {
     .join('\n\n')
 }
 
-/** 渲染依赖较重，按需加载后再建 HTML */
+/** 渲染依赖较重，按需加载后再建 HTML。只渲染新出现的块（向上翻页不断在前面
+ *  插入消息，已渲染的不重算） */
 watch(
   () => props.messages,
   async msgs => {
     const { renderMarkdown, renderCodeBlock, langFromFilename } = await import('@/utils/markdown-render')
-    const out: Record<string, RenderedMarkdown> = {}
+    const out: Record<string, RenderedMarkdown> = { ...rendered.value }
     for (const m of msgs) {
       m.blocks.forEach((b: TranscriptBlock, i: number) => {
-        if (b.kind === 'text') out[key(m, i)] = renderMarkdown(b.text)
-        else if (b.kind === 'tools') {
+        if (b.kind === 'text') {
+          if (!(key(m, i) in out)) out[key(m, i)] = renderMarkdown(b.text)
+        } else if (b.kind === 'tools') {
           (b.children ?? []).forEach((c, ci) => {
-            if (c.kind === 'diff' || c.kind === 'code') {
+            if ((c.kind === 'diff' || c.kind === 'code') && !(cKey(m, i, ci) in out)) {
               out[cKey(m, i, ci)] = renderCodeBlock(c.text, c.lang ?? langFromFilename(c.title) ?? '')
             }
           })

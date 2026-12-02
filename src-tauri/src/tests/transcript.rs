@@ -1,4 +1,4 @@
-use crate::transcript::{line_diff, parse_messages};
+use crate::transcript::{line_diff, messages_before, parse_messages};
 use serde_json::json;
 
 /// transcript 行构造助手：role + content 块数组
@@ -37,14 +37,15 @@ fn Transcript_ParseMessages_块提取_001() {
         line("a1", "assistant", json!([{ "type": "text", "text": "后续说明" }])),
         // 找不到对应调用的输出（读取窗口截掉调用行）→ 自成一组、只含输出
         line("u3", "user", json!([{ "type": "tool_result", "tool_use_id": "gone", "content": "孤儿" }])),
-        // slash 命令回显 → 跳过
+        // slash 命令回显 → CLI 内部内容，折叠成 system 消息（不带角色头）
         line("u4", "user", "<command-name>/help</command-name>"),
     ]
     .join("\n");
 
     let msgs = parse_messages(&text, 40);
     let roles: Vec<&str> = msgs.iter().map(|m| m.role.as_str()).collect();
-    assert_eq!(roles, vec!["user", "assistant", "tool_result"]);
+    assert_eq!(roles, vec!["user", "assistant", "tool_result", "system"]);
+    assert_eq!(msgs[3].blocks[0].kind, "system");
 
     // 表格 markdown 原样（不经终端折行）
     assert_eq!(msgs[0].blocks[0].text, "帮我改一下");
@@ -153,4 +154,115 @@ fn Transcript_LineDiff_手算_004() {
         line_diff(&["1", "2"], &["2", "1"]),
         "-1\n 2\n+1"
     );
+}
+
+/// 字段形态识别：非 tool_use 的调用/输出类型（server_tool_use / mcp_tool_use /
+/// mcp_tool_result、助手消息里直接带的 tool_result）照样配对；is_error 落到调用上
+#[test]
+fn Transcript_ParseMessages_形态识别_006() {
+    let text = [
+        line("a1", "assistant", json!([
+            { "type": "server_tool_use", "id": "s1", "name": "analyze_image", "input": { "url": "x.png" } },
+            { "type": "mcp_tool_use", "id": "s2", "server_name": "srv", "name": "lookup", "input": { "url": "http://x" } },
+            { "type": "mcp_tool_result", "tool_use_id": "s2", "content": "bad", "is_error": true }
+        ])),
+        line("u1", "user", json!([
+            { "type": "tool_result", "tool_use_id": "s1", "content": "ok" }
+        ])),
+    ]
+    .join("\n");
+    let msgs = parse_messages(&text, 40);
+    assert_eq!(msgs.len(), 1);
+    let tools = msgs[0].blocks[0].children.as_ref().unwrap();
+    assert_eq!(msgs[0].blocks[0].title, "2");
+    assert_eq!(tools[0].title, "analyze_image  x.png");
+    assert_eq!(tools[0].result.as_deref(), Some("ok"));
+    assert_eq!(tools[0].is_error, false);
+    assert_eq!(tools[1].title, "srv.lookup  http://x");
+    assert_eq!(tools[1].result.as_deref(), Some("bad"));
+    assert_eq!(tools[1].is_error, true);
+}
+
+/// 形态不认识的新块不丢弃（折叠为 other，保留原始 JSON）；二进制附件跳过
+#[test]
+fn Transcript_ParseMessages_未知块保留_007() {
+    let text = line(
+        "a1",
+        "assistant",
+        json!([
+            { "type": "some_future_block", "foo": { "a": 1 }, "bar": [1, 2] },
+            { "type": "image", "source": { "data": "AAAA" } }
+        ]),
+    );
+    let msgs = parse_messages(&text, 40);
+    let blocks = &msgs[0].blocks;
+    assert_eq!(blocks.len(), 1);
+    assert_eq!(blocks[0].kind, "other");
+    assert_eq!(blocks[0].title, "some_future_block");
+    assert!(blocks[0].text.contains("\"bar\""));
+}
+
+/// CLI 写进 user 消息的内部内容折叠成 system（不带角色头）：压缩摘要、
+/// 标签开头的通知；真实用户消息仍是 user
+#[test]
+fn Transcript_ParseMessages_系统内容折叠_008() {
+    let text = [
+        json!({ "type": "user", "isCompactSummary": true, "message": { "id": "c1", "role": "user", "content": "This session is being continued from a previous conversation" } }).to_string(),
+        line("n1", "user", "<task-notification>\n<task-id>5</task-id>\n</task-notification>"),
+        line("u1", "user", "真实问题"),
+    ]
+    .join("\n");
+    let msgs = parse_messages(&text, 40);
+    let roles: Vec<&str> = msgs.iter().map(|m| m.role.as_str()).collect();
+    assert_eq!(roles, vec!["system", "system", "user"]);
+    assert_eq!(msgs[0].blocks[0].title, "compact");
+    assert_eq!(msgs[1].blocks[0].title, "system");
+    assert!(msgs[1].blocks[0].text.starts_with("<task-notification>"));
+    assert_eq!(msgs[2].blocks[0].kind, "text");
+}
+
+/// 同 message.id 的续接规则：中间只有工具输出行 → 并入同一条；中间有真实用户
+/// 消息 → 各自成条，保持时间顺序
+#[test]
+fn Transcript_ParseMessages_续接链_009() {
+    let tool = |id: &str, name: &str| json!({ "type": "tool_use", "id": id, "name": name, "input": { "command": "ls" } });
+    // A1 → 工具输出 → A2（同 id）：一条消息，两次调用成一组
+    let merged = [
+        line("a1", "assistant", json!([tool("t1", "Bash")])),
+        line("u1", "user", json!([{ "type": "tool_result", "tool_use_id": "t1", "content": "r1" }])),
+        line("a1", "assistant", json!([tool("t2", "Read")])),
+    ]
+    .join("\n");
+    let msgs = parse_messages(&merged, 40);
+    assert_eq!(msgs.len(), 1);
+    assert_eq!(msgs[0].blocks[0].title, "2");
+
+    // A1 → 真实用户消息 → A2（同 id）：两条消息，A2 在用户消息之后
+    let split = [
+        line("a1", "assistant", json!([tool("t1", "Bash")])),
+        line("u9", "user", "等一下，先别继续"),
+        line("a1", "assistant", json!([{ "type": "text", "text": "后半段" }])),
+    ]
+    .join("\n");
+    let msgs = parse_messages(&split, 40);
+    let roles: Vec<&str> = msgs.iter().map(|m| m.role.as_str()).collect();
+    assert_eq!(roles, vec!["assistant", "user", "assistant"]);
+    assert_eq!(msgs[2].blocks[0].text, "后半段");
+}
+
+/// 向上翻页：以消息 id 为锚点取之前的若干条；锚点不在列表里 = 已到最前
+#[test]
+fn Transcript_MessagesBefore_锚点翻页_010() {
+    let text: Vec<String> = (0..10).map(|i| line(&format!("m{i}"), "user", format!("消息{i}"))).collect();
+    let msgs = parse_messages(&text.join("\n"), usize::MAX);
+    let page = messages_before(&msgs, 4, "m3");
+    let ids: Vec<&str> = page.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, vec!["m0", "m1", "m2"]);
+    // 不足一页 → 有多少给多少
+    let big = messages_before(&msgs, 100, "m5");
+    let ids: Vec<&str> = big.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, vec!["m0", "m1", "m2", "m3", "m4"]);
+    // 锚点是第一条 / 不存在 → 空
+    assert!(messages_before(&msgs, 4, "m0").is_empty());
+    assert!(messages_before(&msgs, 4, "nope").is_empty());
 }

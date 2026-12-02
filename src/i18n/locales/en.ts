@@ -233,11 +233,15 @@
   copyReaderCopyAll: 'Copy All',
   copyReaderTruncated: 'Content too long; showing the most recent part',
   copyReaderSource: 'Source',
-  copyReaderSourceHint: 'Long-press copies what you see; the message header copies the whole message, the corner button copies a code block. A reply still streaming appears after it finishes — reopen then',
   copyReaderYou: 'You',
   copyReaderThinking: 'Thinking',
   copyReaderResult: 'Tool result',
   copyReaderTools: '{n} tools used',
+  copyReaderSystem: 'System message',
+  copyReaderCompact: 'Context summary',
+  copyReaderOther: 'Other content',
+  copyReaderLoading: 'Loading…',
+  copyReaderNoMore: 'Beginning of conversation',
 
   // Directory picker (add project from browser)
   dirPickerTitle: 'Choose a project folder on this computer',

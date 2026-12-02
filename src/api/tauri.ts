@@ -265,13 +265,15 @@ export const searchSessionMessages = (
 ): Promise<SessionSearchResult[]> =>
   invoke<SessionSearchResult[]>('search_session_messages', { projectPath, query, limit, isRegex });
 
-/** 会话最近的消息块（复制阅读器「原文」模式）；transcript 不存在返回 null */
+/** 会话最近的消息块（复制阅读器「原文」模式）；transcript 不存在返回 null。
+ *  before = 已加载的第一条消息 id → 取它之前的若干条（向上翻页） */
 export const getSessionMessages = (
   projectPath: string,
   sessionId: string,
-  limit?: number
+  limit?: number,
+  before?: string
 ): Promise<TranscriptMessage[] | null> =>
-  invoke<TranscriptMessage[] | null>('get_session_messages', { projectPath, sessionId, limit });
+  invoke<TranscriptMessage[] | null>('get_session_messages', { projectPath, sessionId, limit, before });
 
 // ============================================
 // Configuration

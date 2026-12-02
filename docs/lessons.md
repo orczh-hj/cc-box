@@ -59,6 +59,9 @@
 - **屏幕帧里的文本猜不准就换数据源**：手机复制靠反渲染 xterm buffer 猜折行，表格/代码总出错；换成读 transcript JSONL 的 `message.content`（原文无折行），快照只做兜底。diff 不在正文里，由 Edit/Write 入参合成。
 - **复制分两种口子**：长按选中 = 渲染后看到的文字（按 Range 遍历 DOM，表格单元格补制表符，不用 `selection.toString()`——移动端 Safari 跨单元格会丢）；块复制键 = 源码。复制键只给「整条消息」和「代码块」，正文/表格靠长按。
 - **markdown-it 自定义 token 的渲染规则必须按 `idx` 取**：`rules.myToken = (tokens, idx) => …tokens[idx]`，写成 `tokens[0]` 会拿到前一个文本 token（inline 子 token 不在 0 位），且不报错只是渲染错内容。
+- **解析 transcript 先对真实语料统计再写规则**：只看几份文件会漏情况。对 `~/.claude/projects` 全量跑一遍「顶层键 / 标志位 / 块类型 / 相邻同 id 行」的统计（610 份、30 万行），才发现 `server_tool_use`、`mcp_tool_result`、助手消息里的 `tool_result`、`isCompactSummary`、`<task-notification>` 这些形态。配对键两边名字不同：调用块是 `id`，输出块是 `tool_use_id`。源码副本可能缺文件（`types/message.ts`），改读构造函数（`utils/messages.ts`）和落盘代码（`utils/sessionStorage.ts`）。
+- **对外部格式做「形态识别」而不是「类型名识别」**：按字段判断（有 `tool_use_id`→输出、有 `name`→调用、有 `text`→正文），新版本新增的类型只要字段不变就自动兼容；形态都不认识的块保留原始 JSON 折叠显示，不静默丢弃。
+- **界面默认简洁，内容按需读取**：折叠的块只占一行；CLI 内部内容、未知块、思考过程、工具调用全部折叠，展开才占空间。长列表向上滚动按锚点翻页（消息 id），不按页码——翻页期间新增消息不会造成重复或遗漏。
 
 ## 协作偏好
 

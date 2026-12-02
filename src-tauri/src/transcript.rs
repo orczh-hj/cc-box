@@ -18,12 +18,14 @@ const TAIL_BYTES: usize = 4 * 1024 * 1024;
 const DIFF_CELL_LIMIT: usize = 4_000_000;
 /// 工具块标题长度上限
 const TITLE_MAX: usize = 160;
+/// 形态不认识的块保留的原始 JSON 长度上限
+const OTHER_MAX: usize = 2000;
 
 /// 消息内的一个块
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TranscriptBlock {
-    /// text | thinking | tools | result（result 仅在找不到对应调用的孤儿输出上出现）
+    /// text | thinking | tools | system（CLI 写进 user 消息的内部内容）| other（形态不认识的新块）| result（仅孤儿输出）
     pub kind: &'static str,
     /// 展示标题（正文块为空；tools 块为调用个数）
     pub title: String,
@@ -51,6 +53,13 @@ pub struct TranscriptTool {
     /// 对应的工具输出
     #[serde(skip_serializing_if = "Option::is_none")]
     pub result: Option<String>,
+    /// 输出是错误（`is_error`）
+    #[serde(skip_serializing_if = "is_false")]
+    pub is_error: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// 一条消息（同一 `message.id` 的块归为一组）
@@ -58,23 +67,27 @@ pub struct TranscriptTool {
 #[serde(rename_all = "camelCase")]
 pub struct TranscriptMessage {
     pub id: String,
-    /// user | assistant | tool_result（仅含工具结果的分组，不显示角色头）
+    /// user | assistant | system（不显示角色头）| tool_result（仅孤儿工具输出，不显示角色头）
     pub role: String,
     pub blocks: Vec<TranscriptBlock>,
 }
 
-/// 读取会话最近的消息。文件不存在返回 None（调用方回退到终端快照）
+/// 读取会话最近的消息。文件不存在返回 None（调用方回退到终端快照）。
+/// `before` = 某条消息的 id：返回它之前的 `limit` 条（向上翻页）。首次读取只看
+/// 文件尾部（快）；翻页改读整个文件——尾部窗口起点的消息可能被截掉前半段，
+/// 整文件解析才完整，且以消息 id 为锚点，期间新增的消息不会造成重复或遗漏
 pub fn read_session_messages(
     project_path: &str,
     session_id: &str,
     limit: usize,
+    before: Option<&str>,
 ) -> Result<Option<Vec<TranscriptMessage>>> {
     let Some(file) = crate::store::find_session_file(project_path, session_id) else {
         return Ok(None);
     };
     let mut f = fs::File::open(&file)?;
     let size = f.metadata()?.len() as usize;
-    let start = size.saturating_sub(TAIL_BYTES);
+    let start = if before.is_some() { 0 } else { size.saturating_sub(TAIL_BYTES) };
     f.seek(SeekFrom::Start(start as u64))?;
     let mut buf = Vec::new();
     f.read_to_end(&mut buf)?;
@@ -85,14 +98,29 @@ pub fn read_session_messages(
     } else {
         &text
     };
-    Ok(Some(parse_messages(text, limit)))
+    // 翻页要整个文件，不受条数限制；首次读取只取尾部
+    let msgs = parse_messages(text, if before.is_some() { usize::MAX } else { limit });
+    match before {
+        None => Ok(Some(msgs)),
+        Some(before) => Ok(Some(messages_before(&msgs, limit, before))),
+    }
+}
+
+/// 锚点 `before` 之前的 `limit` 条（锚点不在列表里 = 已到最前，返回空）
+pub(crate) fn messages_before(msgs: &[TranscriptMessage], limit: usize, before: &str) -> Vec<TranscriptMessage> {
+    let end = msgs.iter().position(|m| m.id == before).unwrap_or(0);
+    msgs[end.saturating_sub(limit)..end].to_vec()
 }
 
 /// 解析 transcript 文本，返回最近 `limit` 条消息（保持时间顺序）。
-/// 跳过 sidechain / meta 行与 user/assistant 以外的记录
+/// 跳过 sidechain / meta 行与 user/assistant 以外的记录；块按**字段形态**识别
+/// 而不是按 type 名（`id`+`name` → 调用、`tool_use_id` → 输出、`text` → 正文），
+/// CLI 新增的调用/输出类型只要字段不变就自动兼容
 pub(crate) fn parse_messages(text: &str, limit: usize) -> Vec<TranscriptMessage> {
     let mut msgs: Vec<TranscriptMessage> = Vec::new();
-    let mut index_of: std::collections::HashMap<String, usize> = Default::default();
+    // 续接链：最近一条「实质内容」消息的下标。同一 message.id 的后续行（流式拆行）
+    // 并入它；纯工具输出行、CLI 系统内容行不打断续接；真实用户消息打断
+    let mut chain: Option<usize> = None;
 
     for (line_no, line) in text.lines().enumerate() {
         if line.is_empty() {
@@ -108,42 +136,81 @@ pub(crate) fn parse_messages(text: &str, limit: usize) -> Vec<TranscriptMessage>
         if role != "user" && role != "assistant" {
             continue;
         }
-        let blocks = extract_blocks(&v["message"]["content"]);
+        let blocks = if role == "user" {
+            mark_system(extract_blocks(&v["message"]["content"]), truthy(&v["isCompactSummary"]))
+        } else {
+            extract_blocks(&v["message"]["content"])
+        };
         if blocks.is_empty() {
             continue;
         }
-        let only_results = blocks.iter().all(|b| b.kind == "result");
+        let only = |k: &str| blocks.iter().all(|b| b.kind == k);
+        let substantive = !(only("result") || only("system"));
         let id = v["message"]["id"]
             .as_str()
             .map(str::to_owned)
             .unwrap_or_else(|| format!("line-{line_no}"));
 
-        // 工具结果行与工具调用不是同一个 message.id，各自成组
-        let slot = index_of.entry(id.clone()).or_insert_with(|| {
-            msgs.push(TranscriptMessage {
-                id: id.clone(),
-                role: if only_results { "tool_result".to_owned() } else { role.to_owned() },
-                blocks: Vec::new(),
-            });
-            msgs.len() - 1
-        });
-        let msg = &mut msgs[*slot];
+        let slot = match chain {
+            Some(i) if msgs[i].id == id => i,
+            _ => {
+                msgs.push(TranscriptMessage {
+                    id: id.clone(),
+                    role: if only("result") {
+                        "tool_result".to_owned()
+                    } else if only("system") {
+                        "system".to_owned()
+                    } else {
+                        role.to_owned()
+                    },
+                    blocks: Vec::new(),
+                });
+                msgs.len() - 1
+            }
+        };
+        let msg = &mut msgs[slot];
         for b in blocks {
-            let last = msg.blocks.last_mut();
             // 同一消息内相邻的正文块合并（流式写入会拆成多条记录）
-            if let (Some(prev), "text") = (last, b.kind) {
+            if let (Some(prev), "text") = (msg.blocks.last(), b.kind) {
                 if prev.kind == "text" {
-                    prev.text.push_str("\n\n");
-                    prev.text.push_str(&b.text);
+                    msg.blocks.last_mut().unwrap().text.push_str("\n\n");
+                    msg.blocks.last_mut().unwrap().text.push_str(&b.text);
                     continue;
                 }
             }
             msg.blocks.push(b);
         }
+        if substantive {
+            chain = Some(slot);
+        }
     }
 
     let skip = msgs.len().saturating_sub(limit);
     merge_tools(msgs.split_off(skip))
+}
+
+/// CLI 写进 user 消息的内部内容折叠为「系统」块，按需展开：压缩摘要
+/// （`isCompactSummary`）与以 `<xxx>` 标签开头的结构化文本（`<task-notification>`、
+/// `<command-name>`、`<bash-stdout>` 等——不枚举标签名，新标签自动归入）
+fn mark_system(blocks: Vec<TranscriptBlock>, compact: bool) -> Vec<TranscriptBlock> {
+    let mut out: Vec<TranscriptBlock> = Vec::new();
+    for mut b in blocks {
+        let is_tag = b.kind == "text" && b.text.trim_start().starts_with('<');
+        if compact || is_tag {
+            b.kind = "system";
+            b.title = if compact { "compact" } else { "system" }.to_owned();
+        }
+        // 相邻的系统块合成一个
+        if b.kind == "system" {
+            if let Some(prev) = out.last_mut().filter(|p| p.kind == "system" && p.title == b.title) {
+                prev.text.push_str("\n\n");
+                prev.text.push_str(&b.text);
+                continue;
+            }
+        }
+        out.push(b);
+    }
+    out
 }
 
 /// 取工具组（消息 mi 的第 bi 块）的子项列表：组可能在已入列的早先消息里，
@@ -197,17 +264,20 @@ fn merge_tools(msgs: Vec<TranscriptMessage>) -> Vec<TranscriptMessage> {
                         text: b.text,
                         lang: b.lang,
                         result: None,
+                        is_error: false,
                     });
                 }
                 "result" => {
                     let target = b.tool_use_id.as_ref().and_then(|id| calls.get(id)).copied();
                     match target {
                         Some((omi, obi, ci)) => {
-                            let slot = &mut child_list(&mut out, &mut blocks, omi, obi)[ci].result;
-                            *slot = Some(match slot {
+                            let child = &mut child_list(&mut out, &mut blocks, omi, obi)[ci];
+                            child.result = Some(match &child.result {
                                 Some(prev) => format!("{prev}\n\n{}", b.text),
                                 None => b.text,
                             });
+                            // result 块用 lang 携带的 is_error 在这里落到调用上
+                            child.is_error = b.lang.as_deref() == Some("error");
                         }
                         None => {
                             // 找不到对应调用（读取窗口截掉了调用行）：单独成项，只显示输出
@@ -223,6 +293,7 @@ fn merge_tools(msgs: Vec<TranscriptMessage>) -> Vec<TranscriptMessage> {
                                     text: String::new(),
                                     lang: None,
                                     result: Some(b.text),
+                                    is_error: b.lang.as_deref() == Some("error"),
                                 }]),
                                 tool_use_id: None,
                             });
@@ -264,58 +335,83 @@ fn extract_blocks(content: &Value) -> Vec<TranscriptBlock> {
     }
 }
 
+/// 识别一个内容块。按字段形态判断，不看 `type` 名：
+/// 1. 带 `tool_use_id` → 工具输出（`tool_result` / `mcp_tool_result` / 今后新类型）
+/// 2. 带 `id` + `name` → 工具调用（`tool_use` / `server_tool_use` / `mcp_tool_use` / 今后新类型）
+/// 3. 带 `thinking` → 思考；带 `text` → 正文
+/// 4. 其余（形态不认识的新块）保留原始 JSON，折叠成「其他内容」不静默丢弃
 fn block_from_item(item: &Value) -> Option<TranscriptBlock> {
-    let text = |s: &str| Some(s.strip_prefix('\n').unwrap_or(s).to_owned());
-    match item["type"].as_str()? {
-        "text" => Some(text_block(item["text"].as_str()?)),
-        "thinking" => Some(TranscriptBlock {
+    let t = item["type"].as_str().unwrap_or("");
+    // 纯二进制附件，没有可读文本
+    if matches!(t, "image" | "document" | "audio" | "redacted_thinking") {
+        return None;
+    }
+
+    if let Some(id) = item["tool_use_id"].as_str() {
+        let body = match &item["content"] {
+            Value::String(s) => s.clone(),
+            Value::Array(parts) => parts
+                .iter()
+                .filter(|p| p["type"] == "text")
+                .filter_map(|p| p["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n"),
+            _ => String::new(),
+        };
+        if body.trim().is_empty() {
+            return None;
+        }
+        return Some(TranscriptBlock {
+            kind: "result",
+            title: String::new(),
+            text: body,
+            // result 块解析期借用 lang 携带 is_error（不下发，merge 时转给调用）
+            lang: truthy(&item["is_error"]).then(|| "error".to_owned()),
+            children: None,
+            tool_use_id: Some(id.to_owned()),
+        });
+    }
+
+    if let Some(s) = item["thinking"].as_str() {
+        return Some(TranscriptBlock {
             kind: "thinking",
             title: String::new(),
-            text: text(item["thinking"].as_str()?)?,
+            text: s.strip_prefix('\n').unwrap_or(s).to_owned(),
             lang: None,
             children: None,
             tool_use_id: None,
-        }),
-        "tool_use" => tool_block(item),
-        "tool_result" => {
-            let body = match &item["content"] {
-                Value::String(s) => s.clone(),
-                Value::Array(parts) => parts
-                    .iter()
-                    .filter(|p| p["type"] == "text")
-                    .filter_map(|p| p["text"].as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-                _ => String::new(),
-            };
-            if body.trim().is_empty() {
-                return None;
-            }
-            Some(TranscriptBlock {
-                kind: "result",
-                title: String::new(),
-                text: body,
-                lang: None,
-                children: None,
-                tool_use_id: item["tool_use_id"].as_str().map(str::to_owned),
-            })
-        }
-        _ => None,
+        });
     }
+
+    // 调用：有 name 即可（id 缺失时照样成项，只是配不上输出）
+    if item["name"].as_str().is_some() {
+        return tool_block(item, t);
+    }
+
+    if let Some(s) = item["text"].as_str() {
+        return Some(text_block(s));
+    }
+
+    let json = serde_json::to_string_pretty(item).unwrap_or_default();
+    if json.trim().is_empty() {
+        return None;
+    }
+    Some(TranscriptBlock {
+        kind: "other",
+        title: t.to_owned(),
+        text: truncate_chars(&json, OTHER_MAX),
+        lang: None,
+        children: None,
+        tool_use_id: None,
+    })
 }
 
-/// 正文块：剥离注入的 system-reminder，跳过本地命令回显（slash 输出）
+/// 正文块：剥离注入的 system-reminder
 fn text_block(raw: &str) -> TranscriptBlock {
-    let t = raw.trim_start();
-    let text = if t.starts_with("<command-name>") || t.starts_with("<local-command-stdout>") {
-        String::new()
-    } else {
-        strip_system_reminders(raw)
-    };
     TranscriptBlock {
         kind: "text",
         title: String::new(),
-        text,
+        text: strip_system_reminders(raw),
         lang: None,
         children: None,
         tool_use_id: None,
@@ -339,7 +435,9 @@ fn strip_system_reminders(s: &str) -> String {
     out.trim().to_owned()
 }
 
-fn tool_block(item: &Value) -> Option<TranscriptBlock> {
+/// 工具调用块（`t` = 原始 type 名：只有内置 `tool_use` 的 Edit/Write 才合成 diff/代码，
+/// 避免同名的外部工具被误判）
+fn tool_block(item: &Value, t: &str) -> Option<TranscriptBlock> {
     let name = item["name"].as_str()?;
     let input = &item["input"];
     let file = || {
@@ -349,7 +447,7 @@ fn tool_block(item: &Value) -> Option<TranscriptBlock> {
     };
 
     let block = match name {
-        "Edit" | "MultiEdit" => {
+        "Edit" | "MultiEdit" if t == "tool_use" => {
             let path = file();
             let diff = match name {
                 "Edit" => edit_diff(
@@ -370,7 +468,7 @@ fn tool_block(item: &Value) -> Option<TranscriptBlock> {
                 tool_use_id: tool_call_id(item),
             }
         }
-        "Write" => {
+        "Write" if t == "tool_use" => {
             let body = input["content"].as_str().unwrap_or("");
             if body.trim().is_empty() {
                 return None;
@@ -397,19 +495,17 @@ fn tool_block(item: &Value) -> Option<TranscriptBlock> {
                     }
                 })
                 .unwrap_or_default();
-            let title = if detail.is_empty() {
-                name.to_owned()
-            } else {
-                format!("{name}  {detail}")
+            // MCP 调用带 server_name：标题写全「服务器.工具」，多个服务器的同名工具才分得清
+            let title = match item["server_name"].as_str() {
+                Some(server) if t != "tool_use" => format!("{server}.{name}  {detail}"),
+                _ if detail.is_empty() => name.to_owned(),
+                _ => format!("{name}  {detail}"),
             };
             let text = if input.is_object() && !input.as_object().unwrap_or(&Default::default()).is_empty() {
                 serde_json::to_string_pretty(input).unwrap_or_default()
             } else {
                 String::new()
             };
-            if text.is_empty() {
-                return None;
-            }
             TranscriptBlock {
                 kind: "tool",
                 title,
@@ -426,16 +522,20 @@ fn tool_block(item: &Value) -> Option<TranscriptBlock> {
     })
 }
 
-/// 工具调用的配对键：`tool_use` 块叫 `id`，`tool_result` 块叫 `tool_use_id`
+/// 工具调用的配对键：调用块的 `id`（输出块的 `tool_use_id` 在 block_from_item 里先被识别为输出）
 fn tool_call_id(item: &Value) -> Option<String> {
-    item["id"].as_str().or_else(|| item["tool_use_id"].as_str()).map(str::to_owned)
+    item["id"].as_str().map(str::to_owned)
 }
 
 fn truncate(s: &str) -> String {
-    if s.chars().count() <= TITLE_MAX {
+    truncate_chars(s, TITLE_MAX)
+}
+
+fn truncate_chars(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
         return s.to_owned();
     }
-    let head: String = s.chars().take(TITLE_MAX).collect();
+    let head: String = s.chars().take(max).collect();
     format!("{head}…")
 }
 

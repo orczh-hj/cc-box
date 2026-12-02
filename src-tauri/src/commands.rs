@@ -483,15 +483,18 @@ pub async fn search_session_messages(
 }
 
 /// 读取会话最近的消息块（手机复制阅读器「原文」模式的数据源）。
+/// `before` = 已加载的第一条消息 id → 取它之前的若干条（向上翻页）。
 /// 文件不存在返回 None，调用方回退到终端快照
 #[tauri::command]
 pub async fn get_session_messages(
     project_path: String,
     session_id: String,
     limit: Option<usize>,
+    before: Option<String>,
 ) -> Result<Option<Vec<crate::transcript::TranscriptMessage>>, String> {
     let limit = limit.unwrap_or(40);
-    crate::transcript::read_session_messages(&project_path, &session_id, limit).map_err(|e| e.to_string())
+    crate::transcript::read_session_messages(&project_path, &session_id, limit, before.as_deref())
+        .map_err(|e| e.to_string())
 }
 
 /// 删除历史会话：transcript 移入 ~/.cc-box/trash/sessions（30 天后自动清理）。

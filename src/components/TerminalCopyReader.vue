@@ -33,13 +33,20 @@
       </div>
     </div>
     <div v-if="truncated && mode !== 'source'" class="cr-truncated">{{ t('copyReaderTruncated') }}</div>
-    <div class="cr-hint">{{ mode === 'source' ? t('copyReaderSourceHint') : t('selectModeHint') }}</div>
+    <div v-if="mode !== 'source'" class="cr-hint">{{ t('selectModeHint') }}</div>
 
     <!-- 正文：系统原生长按选择手柄接管 -->
-    <div ref="scrollRef" class="cr-content">
-      <!-- 原文：transcript 按消息渲染（表格 / 公式 / 高亮），长按复制看到的内容。
-           内容异步渲染，高度要等 rendered 才定，届时再滚到底（最新消息在底部） -->
-      <TranscriptView v-if="mode === 'source'" :messages="messages ?? []" @rendered="scrollToBottom" />
+    <div ref="scrollRef" class="cr-content" @scroll.passive="onScroll">
+      <template v-if="mode === 'source'">
+        <!-- 翻页状态条：只在加载中 / 已到开头时出现 -->
+        <div v-if="loading || !hasMore" class="cr-loadmore" data-nosel>
+          {{ loading ? t('copyReaderLoading') : t('copyReaderNoMore') }}
+        </div>
+        <!-- 原文：transcript 按消息渲染（表格 / 公式 / 高亮），长按复制看到的内容。
+             内容异步渲染，高度要等 rendered 才定：首次滚到底（最新消息在底部），
+             之后向上翻页插入旧消息时保持视口位置 -->
+        <TranscriptView :messages="messages ?? []" @rendered="onRendered" />
+      </template>
       <pre v-else>{{ displayText }}</pre>
     </div>
   </div>
@@ -61,9 +68,13 @@ const props = defineProps<{
   truncated: boolean
   /** transcript 最近的消息（null/空 = 不可用，只给快照模式） */
   messages: TranscriptMessage[] | null
+  /** 更早的消息是否还有（true 才会在滚到顶部时请求） */
+  hasMore?: boolean
+  /** 正在加载更早的消息 */
+  loading?: boolean
 }>()
 
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; loadMore: [] }>()
 
 const { t } = useI18n()
 
@@ -107,6 +118,47 @@ function scrollToBottom() {
   if (scrollRef.value) scrollRef.value.scrollTop = scrollRef.value.scrollHeight
 }
 
+/** 首次渲染完成前：每次 rendered 都贴底；之后：插入旧消息后恢复原视口位置 */
+let settled = false
+/** 翻页前的视口快照（内容总高 + 滚动位置），渲染完成后据此还原 */
+let anchor: { height: number; top: number } | null = null
+
+function onRendered() {
+  if (!settled) {
+    scrollToBottom()
+    settled = true
+    return
+  }
+  const el = scrollRef.value
+  if (el && anchor) el.scrollTop = el.scrollHeight - anchor.height + anchor.top
+  anchor = null
+}
+
+/** 滚到接近顶部 → 请求更早的消息（原文模式专属） */
+const LOAD_MORE_THRESHOLD = 80
+function onScroll() {
+  const el = scrollRef.value
+  if (!el || mode.value !== 'source' || !props.hasMore || props.loading) return
+  if (el.scrollTop < LOAD_MORE_THRESHOLD) emit('loadMore')
+}
+
+let previousMessages = props.messages
+
+// 在更早的消息插到前面之前记下视口（flush: 'pre' = DOM 更新前）
+watch(
+  () => props.messages,
+  () => {
+    const el = scrollRef.value
+    const now = props.messages
+    const old = previousMessages
+    previousMessages = now
+    if (!settled || !el || mode.value !== 'source' || !now || !old) return
+    if (now.length > old.length && now[0]?.id !== old[0]?.id) {
+      anchor = { height: el.scrollHeight, top: el.scrollTop }
+    }
+  }
+)
+
 // 打开：收软键盘 + 滚到底（最新输出在底部）
 watch(
   () => props.visible,
@@ -118,6 +170,8 @@ watch(
     selectionText.value = ''
     ;(document.activeElement as HTMLElement | null)?.blur()
     await nextTick()
+    settled = false
+    anchor = null
     scrollToBottom()
   },
   { immediate: true }
@@ -254,5 +308,14 @@ onBeforeUnmount(() => {
   user-select: text;
   -webkit-touch-callout: default;
   color: var(--text-primary);
+}
+
+.cr-loadmore {
+  padding: 8px 0 2px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  -webkit-user-select: none;
+  user-select: none;
 }
 </style>
