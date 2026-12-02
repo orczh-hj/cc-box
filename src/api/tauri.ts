@@ -26,6 +26,7 @@ import type {
   SessionInfo,
   SessionDetails,
   SessionSearchResult,
+  TranscriptMessage,
   AppConfig,
   DefaultClaudeOptions,
   ProjectConfigResult,
@@ -263,6 +264,14 @@ export const searchSessionMessages = (
   isRegex?: boolean
 ): Promise<SessionSearchResult[]> =>
   invoke<SessionSearchResult[]>('search_session_messages', { projectPath, query, limit, isRegex });
+
+/** 会话最近的消息块（复制阅读器「原文」模式）；transcript 不存在返回 null */
+export const getSessionMessages = (
+  projectPath: string,
+  sessionId: string,
+  limit?: number
+): Promise<TranscriptMessage[] | null> =>
+  invoke<TranscriptMessage[] | null>('get_session_messages', { projectPath, sessionId, limit });
 
 // ============================================
 // Configuration

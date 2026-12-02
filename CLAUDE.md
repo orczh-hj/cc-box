@@ -47,6 +47,7 @@ cc-box/
 │   │   ├── pty.rs              # PTY 管理（portable-pty 封装）
 │   │   ├── commands.rs         # Tauri IPC 命令
 │   │   ├── store.rs            # Claude Code 原生数据读取
+│   │   ├── transcript.rs       # transcript 消息块提取（复制阅读器原文模式；Edit/Write 合成 diff）
 │   │   ├── providers.rs        # Provider 管理（存储、合并、激活、cc-switch 导入）
 │   │   ├── mcp.rs              # MCP 协议客户端（HTTP/SSE + stdio）
 │   │   ├── hook_events.rs      # Hook 事件数据结构与提取

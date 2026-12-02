@@ -80,13 +80,15 @@
           @action="handleBoxAction"
           @close="toggleKeyboardPanel"
         />
-        <!-- 复制阅读器（手机复制部分内容）：buffer 快照 + 反渲染，系统原生长按选择 -->
+        <!-- 复制阅读器（手机复制部分内容）：transcript 原文优先（渲染表格/公式），
+             不可用时回退 buffer 快照反渲染；系统原生长按选择 -->
         <TerminalCopyReader
           v-if="copyReaderData"
           :visible="true"
           :smart="copyReaderData.smart"
           :raw="copyReaderData.raw"
           :truncated="copyReaderData.truncated"
+          :messages="copyReaderData.messages"
           @close="copyReaderData = null"
         />
         <!-- 输入中转框（手机补充输入）：系统原生粘贴/复制 + 上屏进终端行 -->
@@ -110,7 +112,7 @@ import { useSessionStore } from '@/stores/session'
 import { useInstancePicker, NEW_INSTANCE } from '@/composables/useInstancePicker'
 import { useSidebarStore, type SidebarPanelType } from '@/stores/sidebar'
 import { useConfigStore } from '@/stores/config'
-import { openInFileManager, logMessage, onRemoteSessionCreated, onRemoteSessionClosed, onSessionRenamed, renameSession, spawnNewInstance, updateMemberWindowTitle } from '@/api/tauri'
+import { openInFileManager, logMessage, onRemoteSessionCreated, onRemoteSessionClosed, onSessionRenamed, renameSession, spawnNewInstance, updateMemberWindowTitle, getSessionMessages } from '@/api/tauri'
 import { sendTerminalCommand } from '@/composables/useTerminalCommand'
 import { useWindowAttention } from '@/composables/useWindowAttention'
 import { useStatusMonitor } from '@/composables/useStatusMonitor'
@@ -132,6 +134,7 @@ import { useIsMobile } from '@/composables/useMediaQuery'
 import { useRemotePanel } from '@/composables/useRemotePanel'
 import { switchTab } from '@/composables/useAppShortcuts'
 import type { BoxAction } from '@/config/claude-shortcuts'
+import type { TranscriptMessage } from '@/types'
 import { checkCodeText } from '@/utils/check-i18n'
 
 const emit = defineEmits<{
@@ -195,7 +198,16 @@ const terminalRef = ref()
 const isMobile = useIsMobile()
 
 // 复制阅读器数据（null = 关闭；v-if 挂载即新快照，不常驻 DOM）
-const copyReaderData = ref<{ smart: string; raw: string; truncated: boolean } | null>(null)
+const copyReaderData = ref<{
+  smart: string
+  raw: string
+  truncated: boolean
+  /** transcript 最近的消息；null = 不可用 */
+  messages: TranscriptMessage[] | null
+} | null>(null)
+
+/** 原文模式取的最近消息条数 */
+const COPY_MESSAGE_LIMIT = 40
 
 /** 快捷键工具条：直发控制序列到当前显示终端（移动端不聚焦由 sendText
  *  内部 isMobile 守卫处理——点按键不召唤软键盘；桌面回焦让键盘输入立即可用） */
@@ -255,11 +267,29 @@ function toggleKeyboardPanel() {
 
 watch(kbTab, (tab) => syncSoftKeyboardForTab(tab))
 
-/** 「选择复制」按钮：抓 buffer 快照 → 反渲染 → 打开复制阅读器（系统原生长按选择） */
-function handleSelectCopy() {
+/** 「选择复制」按钮：transcript 最近消息（原文模式）+ buffer 快照（兜底模式）→ 复制阅读器。
+ *  拿不到 sessionId / 文件不存在 / 请求超时或失败 → messages 为 null，只有快照模式 */
+async function handleSelectCopy() {
+  const tab = sessionStore.tabs.get(sessionStore.activeTabId ?? '')
+  let messages: TranscriptMessage[] | null = null
+  if (tab?.sessionId) {
+    try {
+      messages = await withTimeout(getSessionMessages(tab.projectPath, tab.sessionId, COPY_MESSAGE_LIMIT), 3000)
+    } catch {
+      messages = null
+    }
+  }
   const snap = terminalRef.value?.captureSnapshot?.()
-  if (!snap || snap.lines.length === 0) return
-  copyReaderData.value = reflowSnapshot(snap)
+  if (!messages?.length && (!snap || snap.lines.length === 0)) return
+  const { smart, raw } = reflowSnapshot(snap ?? { lines: [], wrapped: [], cols: 80, truncated: false })
+  copyReaderData.value = { smart, raw, truncated: snap?.truncated ?? false, messages }
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error('timeout')), ms)
+    p.then(v => { window.clearTimeout(timer); resolve(v) }, e => { window.clearTimeout(timer); reject(e) })
+  })
 }
 
 // 输入中转框（草稿由父组件持有：弹层 v-if 卸载不丢内容）

@@ -1,4 +1,5 @@
 pub mod cli;
+mod transcript;
 mod pty;
 mod pty_decoder;
 mod commands;
@@ -433,6 +434,7 @@ pub fn run(initial_dir: Option<String>, new_window: bool) {
             commands::get_all_recent_sessions,
             commands::get_session_details,
             commands::search_session_messages,
+            commands::get_session_messages,
             commands::delete_history_session,
             commands::get_app_config,
             commands::update_app_config,

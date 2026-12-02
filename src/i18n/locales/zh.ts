@@ -232,6 +232,11 @@
   copyReaderRaw: '原始',
   copyReaderCopyAll: '复制全部',
   copyReaderTruncated: '内容过长，仅显示最近部分',
+  copyReaderSource: '原文',
+  copyReaderSourceHint: '长按复制的是看到的文字；消息头复制整条原文，代码块右上角复制代码。正在生成的回复需等结束后重新打开',
+  copyReaderYou: '你',
+  copyReaderThinking: '思考过程',
+  copyReaderResult: '工具结果',
 
   // 目录选择器（浏览器远程端添加项目）
   dirPickerTitle: '选择电脑上的项目文件夹',

@@ -56,6 +56,9 @@
 - **长耗时操作必须有可见进度**：转圈超过几秒就要有阶段信息，否则用户以为卡死。
 - **失败要有提示和操作指导**：不提供 token 输入，提供改选设备/扫码/复制连接码的指导；连接恢复后自动复原，不要求用户手动操作。
 - **发布纪律**：先 Gitee 后 GitHub 分开推；代理开了国内站点可能不通；release notes 中文、面向用户、不写模块名；`--bump major/minor` 只在明确指定时用；发布后核对 GitHub 编译目标平台。
+- **屏幕帧里的文本猜不准就换数据源**：手机复制靠反渲染 xterm buffer 猜折行，表格/代码总出错；换成读 transcript JSONL 的 `message.content`（原文无折行），快照只做兜底。diff 不在正文里，由 Edit/Write 入参合成。
+- **复制分两种口子**：长按选中 = 渲染后看到的文字（按 Range 遍历 DOM，表格单元格补制表符，不用 `selection.toString()`——移动端 Safari 跨单元格会丢）；块复制键 = 源码。复制键只给「整条消息」和「代码块」，正文/表格靠长按。
+- **markdown-it 自定义 token 的渲染规则必须按 `idx` 取**：`rules.myToken = (tokens, idx) => …tokens[idx]`，写成 `tokens[0]` 会拿到前一个文本 token（inline 子 token 不在 0 位），且不报错只是渲染错内容。
 
 ## 协作偏好
 

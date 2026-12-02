@@ -1,0 +1,388 @@
+//! 会话 transcript 的消息块提取（手机端复制阅读器的「原文」数据源）。
+//!
+//! 终端 buffer 存的是屏幕帧（折行/对齐/填充空格），直接反渲染得不到准确文本；
+//! transcript JSONL 里的 `message.content` 是 Claude 的原始文本，这里按消息分组
+//! 返回最近的若干条。diff 不在正文里（CLI 由 Edit/Write 的入参现场渲染），
+//! 所以由 `old_string` / `new_string` 合成 diff 行。
+
+use anyhow::Result;
+use serde::Serialize;
+use serde_json::Value;
+use std::fs;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::PathBuf;
+
+/// 只读文件尾部：长会话 JSONL 可达几十 MB，最近若干条消息一定在尾部
+const TAIL_BYTES: usize = 4 * 1024 * 1024;
+/// 行级 LCS 的格子数上限（超出退化为整段 -/+），防超大 old/new 拖垮
+const DIFF_CELL_LIMIT: usize = 4_000_000;
+/// 工具块标题长度上限
+const TITLE_MAX: usize = 160;
+
+/// 消息内的一个块
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptBlock {
+    /// text | thinking | tool | diff | code | result
+    pub kind: &'static str,
+    /// 展示标题（工具名 + 目标；正文块为空）
+    pub title: String,
+    /// 正文：text 为 markdown 源码，diff/code 为代码本身，tool 为入参 JSON
+    pub text: String,
+    /// diff/code 块的语言（用于高亮）
+    pub lang: Option<String>,
+}
+
+/// 一条消息（同一 `message.id` 的块归为一组）
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptMessage {
+    pub id: String,
+    /// user | assistant | tool_result（仅含工具结果的分组，不显示角色头）
+    pub role: String,
+    pub blocks: Vec<TranscriptBlock>,
+}
+
+/// 读取会话最近的消息。文件不存在返回 None（调用方回退到终端快照）
+pub fn read_session_messages(
+    project_path: &str,
+    session_id: &str,
+    limit: usize,
+) -> Result<Option<Vec<TranscriptMessage>>> {
+    let Some(file) = crate::store::find_session_file(project_path, session_id) else {
+        return Ok(None);
+    };
+    let mut f = fs::File::open(&file)?;
+    let size = f.metadata()?.len() as usize;
+    let start = size.saturating_sub(TAIL_BYTES);
+    f.seek(SeekFrom::Start(start as u64))?;
+    let mut buf = Vec::new();
+    f.read_to_end(&mut buf)?;
+    // 从中间切入时首行不完整，丢弃
+    let text = String::from_utf8_lossy(&buf);
+    let text = if start > 0 {
+        text.split_once('\n').map(|(_, rest)| rest).unwrap_or("")
+    } else {
+        &text
+    };
+    Ok(Some(parse_messages(text, limit)))
+}
+
+/// 解析 transcript 文本，返回最近 `limit` 条消息（保持时间顺序）。
+/// 跳过 sidechain / meta 行与 user/assistant 以外的记录
+pub(crate) fn parse_messages(text: &str, limit: usize) -> Vec<TranscriptMessage> {
+    let mut msgs: Vec<TranscriptMessage> = Vec::new();
+    let mut index_of: std::collections::HashMap<String, usize> = Default::default();
+
+    for (line_no, line) in text.lines().enumerate() {
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if truthy(&v["isSidechain"]) || truthy(&v["isMeta"]) {
+            continue;
+        }
+        let role = v["type"].as_str().unwrap_or("");
+        if role != "user" && role != "assistant" {
+            continue;
+        }
+        let blocks = extract_blocks(&v["message"]["content"]);
+        if blocks.is_empty() {
+            continue;
+        }
+        let only_results = blocks.iter().all(|b| b.kind == "result");
+        let id = v["message"]["id"]
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("line-{line_no}"));
+
+        // 工具结果行与工具调用不是同一个 message.id，各自成组
+        let slot = index_of.entry(id.clone()).or_insert_with(|| {
+            msgs.push(TranscriptMessage {
+                id: id.clone(),
+                role: if only_results { "tool_result".to_owned() } else { role.to_owned() },
+                blocks: Vec::new(),
+            });
+            msgs.len() - 1
+        });
+        let msg = &mut msgs[*slot];
+        for b in blocks {
+            let last = msg.blocks.last_mut();
+            // 同一消息内相邻的正文块合并（流式写入会拆成多条记录）
+            if let (Some(prev), "text") = (last, b.kind) {
+                if prev.kind == "text" {
+                    prev.text.push_str("\n\n");
+                    prev.text.push_str(&b.text);
+                    continue;
+                }
+            }
+            msg.blocks.push(b);
+        }
+    }
+
+    let skip = msgs.len().saturating_sub(limit);
+    msgs.split_off(skip)
+}
+
+fn truthy(v: &Value) -> bool {
+    v.as_bool() == Some(true)
+}
+
+fn extract_blocks(content: &Value) -> Vec<TranscriptBlock> {
+    match content {
+        Value::String(s) => vec![text_block(s)].into_iter().filter(|b| !b.text.is_empty()).collect(),
+        Value::Array(items) => items
+            .iter()
+            .filter_map(block_from_item)
+            .filter(|b| !(b.kind == "text" && b.text.is_empty()))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn block_from_item(item: &Value) -> Option<TranscriptBlock> {
+    let text = |s: &str| Some(s.strip_prefix('\n').unwrap_or(s).to_owned());
+    match item["type"].as_str()? {
+        "text" => Some(text_block(item["text"].as_str()?)),
+        "thinking" => Some(TranscriptBlock {
+            kind: "thinking",
+            title: String::new(),
+            text: text(item["thinking"].as_str()?)?,
+            lang: None,
+        }),
+        "tool_use" => tool_block(item),
+        "tool_result" => {
+            let body = match &item["content"] {
+                Value::String(s) => s.clone(),
+                Value::Array(parts) => parts
+                    .iter()
+                    .filter(|p| p["type"] == "text")
+                    .filter_map(|p| p["text"].as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                _ => String::new(),
+            };
+            if body.trim().is_empty() {
+                return None;
+            }
+            Some(TranscriptBlock {
+                kind: "result",
+                title: String::new(),
+                text: body,
+                lang: None,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// 正文块：剥离注入的 system-reminder，跳过本地命令回显（slash 输出）
+fn text_block(raw: &str) -> TranscriptBlock {
+    let t = raw.trim_start();
+    let text = if t.starts_with("<command-name>") || t.starts_with("<local-command-stdout>") {
+        String::new()
+    } else {
+        strip_system_reminders(raw)
+    };
+    TranscriptBlock {
+        kind: "text",
+        title: String::new(),
+        text,
+        lang: None,
+    }
+}
+
+fn strip_system_reminders(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(start) = rest.find("<system-reminder>") {
+        out.push_str(&rest[..start]);
+        match rest[start..].find("</system-reminder>") {
+            Some(end) => rest = &rest[start + end + "</system-reminder>".len()..],
+            None => {
+                rest = "";
+                break;
+            }
+        }
+    }
+    out.push_str(rest);
+    out.trim().to_owned()
+}
+
+fn tool_block(item: &Value) -> Option<TranscriptBlock> {
+    let name = item["name"].as_str()?;
+    let input = &item["input"];
+    let file = || {
+        input["file_path"]
+            .as_str()
+            .map(|p| PathBuf::from(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.to_owned()))
+    };
+
+    let block = match name {
+        "Edit" | "MultiEdit" => {
+            let path = file();
+            let diff = match name {
+                "Edit" => edit_diff(
+                    input["old_string"].as_str().unwrap_or(""),
+                    input["new_string"].as_str().unwrap_or(""),
+                ),
+                _ => multi_edit_diff(&input["edits"]),
+            };
+            if diff.is_empty() {
+                return None;
+            }
+            TranscriptBlock {
+                kind: "diff",
+                title: path.unwrap_or_default(),
+                text: diff,
+                lang: Some("diff".into()),
+            }
+        }
+        "Write" => {
+            let body = input["content"].as_str().unwrap_or("");
+            if body.trim().is_empty() {
+                return None;
+            }
+            TranscriptBlock {
+                kind: "code",
+                title: file().unwrap_or_default(),
+                text: body.to_owned(),
+                lang: None,
+            }
+        }
+        _ => {
+            let detail = ["description", "file_path", "pattern", "command", "query", "url", "skill", "prompt"]
+                .iter()
+                .find_map(|k| input[*k].as_str())
+                .map(|s| s.lines().next().unwrap_or("").to_owned())
+                .unwrap_or_default();
+            let title = if detail.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{name}  {detail}")
+            };
+            let text = if input.is_object() && !input.as_object().unwrap_or(&Default::default()).is_empty() {
+                serde_json::to_string_pretty(input).unwrap_or_default()
+            } else {
+                String::new()
+            };
+            if text.is_empty() {
+                return None;
+            }
+            TranscriptBlock {
+                kind: "tool",
+                title,
+                text,
+                lang: None,
+            }
+        }
+    };
+    Some(TranscriptBlock {
+        title: truncate(&block.title),
+        ..block
+    })
+}
+
+fn truncate(s: &str) -> String {
+    if s.chars().count() <= TITLE_MAX {
+        return s.to_owned();
+    }
+    let head: String = s.chars().take(TITLE_MAX).collect();
+    format!("{head}…")
+}
+
+fn edit_diff(old: &str, new: &str) -> String {
+    if old == new {
+        return String::new();
+    }
+    let old_lines: Vec<&str> = if old.is_empty() { Vec::new() } else { old.lines().collect() };
+    let new_lines: Vec<&str> = if new.is_empty() { Vec::new() } else { new.lines().collect() };
+    line_diff(&old_lines, &new_lines)
+}
+
+fn multi_edit_diff(edits: &Value) -> String {
+    let Some(list) = edits.as_array() else {
+        return String::new();
+    };
+    list.iter()
+        .map(|e| edit_diff(e["old_string"].as_str().unwrap_or(""), e["new_string"].as_str().unwrap_or("")))
+        .filter(|d| !d.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// 行级 diff：输出以 ' ' / '-' / '+' 为前缀的行（保持顺序）。
+/// 相同行用原样内容（不补空格前缀），方便按 diff 语法高亮
+pub(crate) fn line_diff(a: &[&str], b: &[&str]) -> String {
+    // 先剥掉公共前后缀，中间段做 LCS
+    let mut start = 0;
+    while start < a.len() && start < b.len() && a[start] == b[start] {
+        start += 1;
+    }
+    let mut end_a = a.len();
+    let mut end_b = b.len();
+    while end_a > start && end_b > start && a[end_a - 1] == b[end_b - 1] {
+        end_a -= 1;
+        end_b -= 1;
+    }
+    let mid_a = &a[start..end_a];
+    let mid_b = &b[start..end_b];
+    if mid_a.is_empty() && mid_b.is_empty() {
+        return String::new();
+    }
+
+    let mut out: Vec<String> = Vec::new();
+    for line in &a[..start] {
+        out.push(format!(" {line}"));
+    }
+    let cells = mid_a.len().saturating_mul(mid_b.len());
+    if mid_a.is_empty() || mid_b.is_empty() || cells > DIFF_CELL_LIMIT {
+        for line in mid_a {
+            out.push(format!("-{line}"));
+        }
+        for line in mid_b {
+            out.push(format!("+{line}"));
+        }
+    } else {
+        // LCS 长度表（倒序 DP）：same[i][j] = mid_a[i..] 与 mid_b[j..] 的 LCS 长度
+        let (n, m) = (mid_a.len(), mid_b.len());
+        let mut same = vec![vec![0usize; m + 1]; n + 1];
+        for i in (0..n).rev() {
+            for j in (0..m).rev() {
+                same[i][j] = if mid_a[i] == mid_b[j] {
+                    same[i + 1][j + 1] + 1
+                } else {
+                    same[i + 1][j].max(same[i][j + 1])
+                };
+            }
+        }
+        let (mut i, mut j) = (0, 0);
+        while i < n && j < m {
+            if mid_a[i] == mid_b[j] {
+                out.push(format!(" {}", mid_a[i]));
+                i += 1;
+                j += 1;
+            } else if same[i + 1][j] >= same[i][j + 1] {
+                out.push(format!("-{}", mid_a[i]));
+                i += 1;
+            } else {
+                out.push(format!("+{}", mid_b[j]));
+                j += 1;
+            }
+        }
+        while i < n {
+            out.push(format!("-{}", mid_a[i]));
+            i += 1;
+        }
+        while j < m {
+            out.push(format!("+{}", mid_b[j]));
+            j += 1;
+        }
+    }
+    for line in &a[end_a..] {
+        out.push(format!(" {line}"));
+    }
+    out.join("\n")
+}

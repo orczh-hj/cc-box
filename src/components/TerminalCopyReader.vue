@@ -4,6 +4,12 @@
     <div class="cr-topbar">
       <div class="cr-modes">
         <button
+          v-if="hasMessages"
+          class="cr-mode-btn"
+          :class="{ active: mode === 'source' }"
+          @click="mode = 'source'"
+        >{{ t('copyReaderSource') }}</button>
+        <button
           class="cr-mode-btn"
           :class="{ active: mode === 'smart' }"
           @click="mode = 'smart'"
@@ -20,18 +26,20 @@
           :disabled="!selectionText"
           @click="copySelected"
         >{{ copiedKind === 'selected' ? t('selectModeCopied') : t('selectModeCopy') }}</button>
-        <button class="cr-btn" @click="copyAll">
+        <button v-if="mode !== 'source'" class="cr-btn" @click="copyAll">
           {{ copiedKind === 'all' ? t('selectModeCopied') : t('copyReaderCopyAll') }}
         </button>
         <button class="cr-btn exit" @click="emit('close')">{{ t('selectModeExit') }}</button>
       </div>
     </div>
-    <div v-if="truncated" class="cr-truncated">{{ t('copyReaderTruncated') }}</div>
-    <div class="cr-hint">{{ t('selectModeHint') }}</div>
+    <div v-if="truncated && mode !== 'source'" class="cr-truncated">{{ t('copyReaderTruncated') }}</div>
+    <div class="cr-hint">{{ mode === 'source' ? t('copyReaderSourceHint') : t('selectModeHint') }}</div>
 
-    <!-- 正文：单文本节点 pre，系统原生长按选择手柄接管 -->
+    <!-- 正文：系统原生长按选择手柄接管 -->
     <div ref="scrollRef" class="cr-content">
-      <pre>{{ displayText }}</pre>
+      <!-- 原文：transcript 按消息渲染（表格 / 公式 / 高亮），长按复制看到的内容 -->
+      <TranscriptView v-if="mode === 'source'" :messages="messages ?? []" />
+      <pre v-else>{{ displayText }}</pre>
     </div>
   </div>
 </template>
@@ -40,20 +48,27 @@
 import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { copyText } from '@/api/platform'
+import type { TranscriptMessage } from '@/types'
 import { squeezeDisplaySpaces } from '@/utils/terminal-reflow'
+import { selectionTextIn } from '@/utils/selection-text'
+import TranscriptView from './TranscriptView.vue'
 
 const props = defineProps<{
   visible: boolean
   smart: string
   raw: string
   truncated: boolean
+  /** transcript 最近的消息（null/空 = 不可用，只给快照模式） */
+  messages: TranscriptMessage[] | null
 }>()
 
 const emit = defineEmits<{ close: [] }>()
 
 const { t } = useI18n()
 
-const mode = ref<'smart' | 'raw'>('smart')
+type Mode = 'source' | 'smart' | 'raw'
+const mode = ref<Mode>('smart')
+const hasMessages = computed(() => (props.messages?.length ?? 0) > 0)
 const selectionText = ref('')
 const copiedKind = ref<'' | 'selected' | 'all'>('')
 const scrollRef = ref<HTMLElement | null>(null)
@@ -64,10 +79,9 @@ const displayText = computed(() =>
   mode.value === 'smart' ? squeezeDisplaySpaces(props.smart) : props.raw,
 )
 
-/** 选区实时跟踪（顶栏禁用态） */
+/** 选区实时跟踪（顶栏禁用态）：按渲染后的 DOM 提取，表格单元格以制表符分隔 */
 function refreshSelection() {
-  const sel = window.getSelection()
-  selectionText.value = sel && sel.rangeCount > 0 ? sel.toString() : ''
+  selectionText.value = selectionTextIn(scrollRef.value)
 }
 
 function flashCopied(kind: 'selected' | 'all') {
@@ -92,7 +106,8 @@ watch(
   () => props.visible,
   async (v) => {
     if (!v) return
-    mode.value = 'smart'
+    // transcript 可用 → 默认「原文」（渲染表格/公式）；否则回退快照反渲染
+    mode.value = hasMessages.value ? 'source' : 'smart'
     copiedKind.value = ''
     selectionText.value = ''
     ;(document.activeElement as HTMLElement | null)?.blur()
@@ -220,6 +235,15 @@ onBeforeUnmount(() => {
   white-space: pre-wrap;
   overflow-wrap: break-word;
   /* 系统原生选择手柄（iOS 放大镜 / Android 双锚点） */
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+  color: var(--text-primary);
+}
+
+/* 原文模式：消息视图是块级结构，排版交给 TranscriptView；正文整体可选中，
+   复制键 / 代码块标题栏在子组件里以 data-nosel 排除 */
+.cr-content :deep(.tv) {
   -webkit-user-select: text;
   user-select: text;
   -webkit-touch-callout: default;

@@ -1167,7 +1167,7 @@ pub fn get_all_recent_sessions(limit: usize) -> Result<Vec<SessionInfo>> {
 
 /// 定位会话 transcript 文件：项目目录（`get_project_dirs`）下的 `{session_id}.jsonl`
 /// 或 `.txt`；不存在返回 None
-fn find_session_file(project_path: &str, session_id: &str) -> Option<PathBuf> {
+pub(crate) fn find_session_file(project_path: &str, session_id: &str) -> Option<PathBuf> {
     let jsonl = format!("{}.jsonl", session_id);
     let txt = format!("{}.txt", session_id);
     get_project_dirs(project_path)
