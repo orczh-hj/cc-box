@@ -71,6 +71,9 @@ type MarkdownInstance = InstanceType<typeof MarkdownIt>
 
 function makeRenderer(codes: string[]): MarkdownInstance {
   const md = new MarkdownIt({ html: false, linkify: false, breaks: false })
+  // 不渲染图片：transcript 内容来自会话，不可信；外链图片会让浏览器自动请求
+  // 第三方地址（暴露 IP、可被用于追踪）。图片语法按普通文字显示
+  md.disable('image')
 
   md.renderer.rules.fence = (tokens, idx) => {
     const token = tokens[idx]

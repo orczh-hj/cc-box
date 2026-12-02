@@ -134,14 +134,17 @@ async function flashCopy(text: string, k: string) {
   if (copiedTimer) window.clearTimeout(copiedTimer)
   copiedTimer = window.setTimeout(() => (copiedKey.value = ''), 1500)
 }
-
-/** 代码块复制键（v-html 内的按钮，事件委托到根） */
+/** 代码块复制键（v-html 内的按钮，事件委托到根）。按钮是 v-html 生成的不受响应式
+ *  管辖，复制反馈直接改它的 data-copied 属性（样式换成打勾） */
 function onClick(e: MouseEvent) {
   const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-copy]')
   if (!btn) return
   const bi = btn.closest<HTMLElement>('[data-bi]')?.dataset.bi
   const code = bi ? rendered.value[bi]?.codes[Number(btn.dataset.copy)] : undefined
-  if (code !== undefined) void flashCopy(code, `${bi}:${btn.dataset.copy}`)
+  if (code === undefined) return
+  btn.setAttribute('data-copied', '1')
+  window.setTimeout(() => btn.removeAttribute('data-copied'), 1500)
+  void copyToClipboard(code)
 }
 </script>
 
@@ -174,9 +177,11 @@ function onClick(e: MouseEvent) {
 }
 
 .tv-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  padding: 0;
   width: 32px;
   height: 28px;
   border: none;
@@ -184,6 +189,14 @@ function onClick(e: MouseEvent) {
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
+}
+
+/* 触屏点击区域扩到约 44px（视觉大小不变） */
+.tv-btn::after,
+.tv-msg :deep(.md-copy)::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
 }
 
 .tv-btn:active {
@@ -198,7 +211,7 @@ function onClick(e: MouseEvent) {
 }
 
 .tv-fold summary {
-  padding: 6px 10px;
+  padding: 9px 10px;
   font-family: 'Cascadia Code', 'Cascadia Mono', Consolas, monospace;
   font-size: 12px;
   color: var(--text-secondary);
@@ -333,11 +346,13 @@ function onClick(e: MouseEvent) {
 }
 
 .tv-msg :deep(.md-copy) {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 36px;
   height: 30px;
+  padding: 0;
   border: none;
   background: transparent;
   color: var(--text-secondary);
@@ -351,6 +366,16 @@ function onClick(e: MouseEvent) {
   background: currentColor;
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='black' stroke-width='1.4' d='M5.5 5.5V3.2c0-.7.5-1.2 1.2-1.2h6.1c.7 0 1.2.5 1.2 1.2v6.1c0 .7-.5 1.2-1.2 1.2h-2.3M3.2 5.5h6.1c.7 0 1.2.5 1.2 1.2v6.1c0 .7-.5 1.2-1.2 1.2H3.2c-.7 0-1.2-.5-1.2-1.2V6.7c0-.7.5-1.2 1.2-1.2z'/%3E%3C/svg%3E") center / contain no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='black' stroke-width='1.4' d='M5.5 5.5V3.2c0-.7.5-1.2 1.2-1.2h6.1c.7 0 1.2.5 1.2 1.2v6.1c0 .7-.5 1.2-1.2 1.2h-2.3M3.2 5.5h6.1c.7 0 1.2.5 1.2 1.2v6.1c0 .7-.5 1.2-1.2 1.2H3.2c-.7 0-1.2-.5-1.2-1.2V6.7c0-.7.5-1.2 1.2-1.2z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+/* 代码块复制成功：图标换成打勾（脚本在按钮上设 data-copied，1.5 秒后移除） */
+.tv-msg :deep(.md-copy[data-copied="1"]) {
+  color: var(--status-success);
+}
+
+.tv-msg :deep(.md-copy[data-copied="1"]::before) {
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='M3 8.5l3.2 3.2L13 5'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='M3 8.5l3.2 3.2L13 5'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 
 .tv-msg :deep(.md-code pre) {

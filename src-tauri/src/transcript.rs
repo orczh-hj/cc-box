@@ -82,6 +82,11 @@ pub fn read_session_messages(
     limit: usize,
     before: Option<&str>,
 ) -> Result<Option<Vec<TranscriptMessage>>> {
+    // session_id 会拼进文件路径：只放行文件名安全字符（会话 id 是 UUID 或 agent-xxx）
+    if session_id.is_empty() || !session_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Ok(None);
+    }
+    let limit = clamp_limit(limit);
     let Some(file) = crate::store::find_session_file(project_path, session_id) else {
         return Ok(None);
     };
@@ -98,11 +103,26 @@ pub fn read_session_messages(
     } else {
         &text
     };
+    // 窗口内一个换行都没有（单行超过窗口）：什么都读不到，按「不可用」处理让前端回退快照
+    if text.trim().is_empty() {
+        return Ok(None);
+    }
     // 翻页要整个文件，不受条数限制；首次读取只取尾部
     let msgs = parse_messages(text, if before.is_some() { usize::MAX } else { limit });
     match before {
         None => Ok(Some(msgs)),
         Some(before) => Ok(Some(messages_before(&msgs, limit, before))),
+    }
+}
+
+/// 单次返回条数上限：远程端可传任意值，不设上限时配合翻页可一次取走整个文件
+const LIMIT_MAX: usize = 200;
+
+pub(crate) fn clamp_limit(limit: usize) -> usize {
+    if limit == 0 {
+        40
+    } else {
+        limit.min(LIMIT_MAX)
     }
 }
 
@@ -146,8 +166,12 @@ pub(crate) fn parse_messages(text: &str, limit: usize) -> Vec<TranscriptMessage>
         }
         let only = |k: &str| blocks.iter().all(|b| b.kind == k);
         let substantive = !(only("result") || only("system"));
+        // 消息 id：assistant 有 message.id；user 行没有，退到该行自己的 uuid。
+        // 不能用行号兜底——首次只读文件尾部、翻页读整个文件，行号两边对不上，
+        // 翻页锚点会错位（行号也没有 uuid 时才退到行号，这种行反正当不了锚点）
         let id = v["message"]["id"]
             .as_str()
+            .or_else(|| v["uuid"].as_str())
             .map(str::to_owned)
             .unwrap_or_else(|| format!("line-{line_no}"));
 
@@ -189,16 +213,71 @@ pub(crate) fn parse_messages(text: &str, limit: usize) -> Vec<TranscriptMessage>
     merge_tools(msgs.split_off(skip))
 }
 
-/// CLI 写进 user 消息的内部内容折叠为「系统」块，按需展开：压缩摘要
-/// （`isCompactSummary`）与以 `<xxx>` 标签开头的结构化文本（`<task-notification>`、
-/// `<command-name>`、`<bash-stdout>` 等——不枚举标签名，新标签自动归入）
+/// CLI 写进 user 消息的内部内容，以这些标签开头的折叠为「系统」块，按需展开。
+/// 只列已知的：用户贴 HTML / Vue 模板提问时正文同样以 `<` 开头，不能一并折叠；
+/// CLI 今后新增的标签会照常显示成一条用户消息（不折叠，但内容不丢）
+const CLI_TAGS: &[&str] = &[
+    "task-notification",
+    "command-name",
+    "command-message",
+    "command-args",
+    "local-command-stdout",
+    "local-command-caveat",
+    "bash-input",
+    "bash-stdout",
+];
+
+/// 文本开头的 `<tag …>` 的标签名（不是标签开头则 None）
+fn leading_tag(s: &str) -> Option<&str> {
+    let rest = s.trim_start().strip_prefix('<')?;
+    let name = rest.split_once('>')?.0;
+    let name = name.split_whitespace().next().unwrap_or(name);
+    (!name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')).then_some(name)
+}
+
+/// 去掉 ANSI 转义序列（`ESC[ … m`、OSC）：命令回显里带的颜色码在阅读器里是乱码
+fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            out.push(c);
+            continue;
+        }
+        match chars.peek() {
+            Some('[') => {
+                chars.next();
+                while let Some(&n) = chars.peek() {
+                    chars.next();
+                    if ('@'..='~').contains(&n) {
+                        break;
+                    }
+                }
+            }
+            Some(']') => {
+                chars.next();
+                while let Some(n) = chars.next() {
+                    if n == '\u{7}' || (n == '\u{1b}' && chars.peek() == Some(&'\\')) {
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 fn mark_system(blocks: Vec<TranscriptBlock>, compact: bool) -> Vec<TranscriptBlock> {
     let mut out: Vec<TranscriptBlock> = Vec::new();
     for mut b in blocks {
-        let is_tag = b.kind == "text" && b.text.trim_start().starts_with('<');
-        if compact || is_tag {
+        let is_cli_tag = b.kind == "text"
+            && b.text.trim_start().starts_with('<')
+            && leading_tag(&b.text).is_some_and(|t| CLI_TAGS.contains(&t));
+        if compact || is_cli_tag {
             b.kind = "system";
             b.title = if compact { "compact" } else { "system" }.to_owned();
+            b.text = strip_ansi(&b.text);
         }
         // 相邻的系统块合成一个
         if b.kind == "system" {
@@ -297,7 +376,7 @@ fn merge_tools(msgs: Vec<TranscriptMessage>) -> Vec<TranscriptMessage> {
                                 }]),
                                 tool_use_id: None,
                             });
-                            open = Some((mi, blocks.len() - 1));
+                            // 孤儿自成一块，不作为后续调用的续接组（后面的调用是完整的，各有自己的输出）
                         }
                     }
                 }
@@ -419,6 +498,10 @@ fn text_block(raw: &str) -> TranscriptBlock {
 }
 
 fn strip_system_reminders(s: &str) -> String {
+    // 只有闭合的才剥离：用户正文里引用了这个标签而没写闭合，不能把后面的内容一起吞掉
+    if s.contains("<system-reminder>") && !s.contains("</system-reminder>") {
+        return s.trim().to_owned();
+    }
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(start) = rest.find("<system-reminder>") {

@@ -46,7 +46,7 @@ const { t } = useI18n()
 }
 
 .tc summary {
-  padding: 6px 10px;
+  padding: 9px 10px;
   font-family: 'Cascadia Code', 'Cascadia Mono', Consolas, monospace;
   font-size: 12px;
   color: var(--text-secondary);

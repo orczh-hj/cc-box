@@ -1,4 +1,4 @@
-use crate::transcript::{line_diff, messages_before, parse_messages};
+use crate::transcript::{clamp_limit, line_diff, messages_before, parse_messages};
 use serde_json::json;
 
 /// transcript 行构造助手：role + content 块数组
@@ -265,4 +265,61 @@ fn Transcript_MessagesBefore_锚点翻页_010() {
     // 锚点是第一条 / 不存在 → 空
     assert!(messages_before(&msgs, 4, "m0").is_empty());
     assert!(messages_before(&msgs, 4, "nope").is_empty());
+}
+
+/// 翻页锚点在「尾部窗口」和「整文件」里必须指向同一条消息：user 行没有
+/// message.id，id 退到该行的 uuid（历史 bug：退到行号，两边行号不同，翻页跳到开头）
+#[test]
+fn Transcript_ParseMessages_锚点id跨窗口一致_011() {
+    let full = [
+        line("a1", "assistant", json!("早先的回复")),
+        json!({ "type": "user", "uuid": "u-9", "message": { "role": "user", "content": "问题" } }).to_string(),
+        line("a2", "assistant", json!("后来的回复")),
+    ]
+    .join("\n");
+    // 模拟「只读文件尾部」：切掉第一行
+    let tail = full.split_once('\n').unwrap().1.to_owned();
+    let all = parse_messages(&full, usize::MAX);
+    let recent = parse_messages(&tail, usize::MAX);
+    assert_eq!(recent[0].id, "u-9");
+    assert_eq!(all[1].id, "u-9");
+    // 用尾部窗口拿到的锚点去整文件里翻页 → 得到它之前的那一条，不是文件开头之外的空
+    let prev = messages_before(&all, 40, &recent[0].id);
+    let ids: Vec<&str> = prev.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, vec!["a1"]);
+}
+
+/// 单次条数上限：0 取默认，超大值封顶（远程端可传任意值）
+#[test]
+fn Transcript_ClampLimit_012() {
+    assert_eq!(clamp_limit(0), 40);
+    assert_eq!(clamp_limit(50), 50);
+    assert_eq!(clamp_limit(usize::MAX), 200);
+}
+
+/// 孤儿输出自成一块，不吸收后面的完整调用；未闭合的 system-reminder 不吞正文；
+/// 贴 HTML 的用户消息不折叠；系统内容去掉 ANSI 颜色码
+#[test]
+fn Transcript_ParseMessages_审核修正_013() {
+    let text = [
+        line("u0", "user", json!([{ "type": "tool_result", "tool_use_id": "cut", "content": "孤儿" }])),
+        line("a1", "assistant", json!([{ "type": "tool_use", "id": "t5", "name": "Bash", "input": { "command": "ls" } }])),
+        line("u1", "user", json!([{ "type": "tool_result", "tool_use_id": "t5", "content": "r5" }])),
+        line("u2", "user", "<system-reminder>引用了这个标签但没闭合\n后面是我的正文"),
+        line("u3", "user", "<div class=\"x\">这段 HTML 是我贴给你看的</div>"),
+        json!({ "type": "user", "uuid": "n-1", "message": { "role": "user", "content": "<task-notification>\u{1b}[2m<task-id>5</task-id>\u{1b}[22m</task-notification>" } }).to_string(),
+    ]
+    .join("\n");
+    let msgs = parse_messages(&text, 40);
+    let roles: Vec<&str> = msgs.iter().map(|m| m.role.as_str()).collect();
+    assert_eq!(roles, vec!["tool_result", "assistant", "user", "user", "system"]);
+    // 孤儿一块、完整调用另一块（各自带自己的输出）
+    let tools = &msgs[1].blocks[0].children.as_ref().unwrap();
+    assert_eq!(msgs[1].blocks[0].title, "1");
+    assert_eq!(tools[0].result.as_deref(), Some("r5"));
+    assert!(msgs[2].blocks[0].text.contains("后面是我的正文"));
+    assert_eq!(msgs[3].blocks[0].kind, "text");
+    let note = &msgs[4].blocks[0].text;
+    assert!(!note.contains('\u{1b}'));
+    assert!(note.contains("<task-id>5</task-id>"));
 }

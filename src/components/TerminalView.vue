@@ -277,8 +277,15 @@ watch(kbTab, (tab) => syncSoftKeyboardForTab(tab))
 
 /** 「选择复制」按钮：transcript 最近消息（原文模式）+ buffer 快照（兜底模式）→ 复制阅读器。
  *  拿不到 sessionId / 文件不存在 / 请求超时或失败 → messages 为 null，只有快照模式 */
+/** 打开序号：每次打开/关闭递增。请求在途时阅读器可能已被关闭或换 Tab 重开，
+ *  返回后序号对不上就丢弃，不让旧会话的结果混进新打开的阅读器 */
+let copySeq = 0
+
 async function handleSelectCopy() {
   const tab = sessionStore.tabs.get(sessionStore.activeTabId ?? '')
+  // 快照在点击当刻抓：请求要等最多 3 秒，期间用户可能已切 Tab，终端显示的是别的会话
+  const snap = terminalRef.value?.captureSnapshot?.()
+  const seq = ++copySeq
   copyMessages.value = null
   copyHasMore.value = false
   copyLoading.value = false
@@ -286,6 +293,7 @@ async function handleSelectCopy() {
   if (tab?.sessionId) {
     try {
       const messages = await withTimeout(getSessionMessages(tab.projectPath, tab.sessionId, COPY_MESSAGE_LIMIT), 3000)
+      if (seq !== copySeq) return
       copyMessages.value = messages?.length ? messages : null
       copyHasMore.value = (messages?.length ?? 0) >= COPY_MESSAGE_LIMIT
       copyTarget = { projectPath: tab.projectPath, sessionId: tab.sessionId }
@@ -293,13 +301,14 @@ async function handleSelectCopy() {
       copyMessages.value = null
     }
   }
-  const snap = terminalRef.value?.captureSnapshot?.()
+  if (seq !== copySeq) return
   if (!copyMessages.value?.length && (!snap || snap.lines.length === 0)) return
   const { smart, raw } = reflowSnapshot(snap ?? { lines: [], wrapped: [], cols: 80, truncated: false })
   copyReaderData.value = { smart, raw, truncated: snap?.truncated ?? false }
 }
 
 function closeCopyReader() {
+  copySeq++
   copyReaderData.value = null
   copyMessages.value = null
   copyTarget = null
@@ -311,22 +320,27 @@ async function loadMoreCopy() {
   const target = copyTarget
   const first = copyMessages.value?.[0]
   if (!target || !first || copyLoading.value || !copyHasMore.value) return
+  const seq = copySeq
   copyLoading.value = true
   try {
     // 翻页要解析整个文件，长会话给足时间
     const more = await withTimeout(getSessionMessages(target.projectPath, target.sessionId, COPY_MESSAGE_LIMIT, first.id), 20000)
+    if (seq !== copySeq) return
     if (!more?.length) {
       copyHasMore.value = false
       return
     }
-    const seen = new Set(copyMessages.value!.map(m => m.id))
+    const current = copyMessages.value
+    if (!current) return
+    const seen = new Set(current.map(m => m.id))
     const fresh = more.filter(m => !seen.has(m.id))
-    if (fresh.length) copyMessages.value = [...fresh, ...copyMessages.value!]
+    if (fresh.length) copyMessages.value = [...fresh, ...current]
     copyHasMore.value = more.length >= COPY_MESSAGE_LIMIT
   } catch {
     // 留给下次滚动重试
   } finally {
-    copyLoading.value = false
+    // 阅读器已重开时 loading 归新实例管，旧请求不动它
+    if (seq === copySeq) copyLoading.value = false
   }
 }
 

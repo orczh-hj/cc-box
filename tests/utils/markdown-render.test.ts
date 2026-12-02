@@ -13,9 +13,7 @@ describe('selectionTextIn：按渲染后的 DOM 提取选区', () => {
   it('Selection_表格_单元格制表符_行换行_001', () => {
     // 真值：粘到表格软件应得 2 行 2 列
     const root = el('<table><tr><th>层级</th><th>作用</th></tr><tr><td>a</td><td>b</td></tr></table>')
-    const cells = root.querySelectorAll('th, td')
     expect(fragmentText(selectAll(root))).toBe('层级\t作用\na\tb')
-    expect(cells.length).toBe(4)
   })
 
   it('Selection_跳过复制键与标题栏_002', () => {
@@ -36,6 +34,22 @@ describe('selectionTextIn：按渲染后的 DOM 提取选区', () => {
     sel.removeAllRanges()
     sel.addRange(range)
     expect(selectionTextIn(root)).toBe('')
+  })
+
+  it('Selection_未展开的折叠块只带标题_004：没显示的思考过程、工具输出不进剪贴板', () => {
+    const root = el(
+      '<p>前</p>'
+      + '<details><summary data-nosel>思考过程</summary><pre>没显示的思考</pre></details>'
+      + '<details open><summary data-nosel>Edit a.rs</summary><pre>+a</pre></details>'
+      + '<p>后</p>'
+    )
+    // 真值：没展开的内容不可见，不应被复制；展开的可见，应该被复制（标题栏 data-nosel 不算）
+    expect(fragmentText(selectAll(root))).toBe('前\n\n+a\n\n后')
+  })
+
+  it('Selection_代码块空白原样_005：行尾空格与连续空行是内容', () => {
+    const root = el('<p>普通  </p><pre><code>let a = 1  \n\n\n\nlet b = 2</code></pre>')
+    expect(fragmentText(selectAll(root))).toBe('普通\n\nlet a = 1  \n\n\n\nlet b = 2')
   })
 })
 
@@ -75,5 +89,15 @@ describe('markdown 渲染：长按看到文字，复制键取源码', () => {
     expect(langFromFilename('main.rs')).toBe('rust')
     expect(langFromFilename('a.b.TS')).toBe('typescript')
     expect(langFromFilename('unknown')).toBeUndefined()
+  })
+
+  it('Markdown_不信任会话内容_004：图片不渲染（不向第三方发请求），脚本链接被拦', () => {
+    const r = renderMarkdown('![追踪](https://tracker.example/p.png)\n\n[点我](javascript:alert(1))\n\n<svg onload="alert(1)"></svg>')
+    const d = el(r.html)
+    // 真值：不可信内容不能产生会发请求的元素或可执行链接
+    expect(d.querySelector('img')).toBeNull()
+    expect(d.querySelector('svg')).toBeNull()
+    expect(d.querySelector('a[href^="javascript:"]')).toBeNull()
+    expect(r.html).not.toContain('onload="alert')
   })
 })
