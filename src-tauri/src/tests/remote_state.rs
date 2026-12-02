@@ -390,6 +390,81 @@ async fn RemoteState_SessionsList_补名不覆盖已有显示名_无名保持Non
     assert_eq!(name_of("p-missing"), None);
 }
 
+/// 复现「手机端新项目历史为空 / 运行会话名缺失」：手机的读请求在 Broker 进程
+/// 执行，Broker 不跑终端、收不到 hook SessionStart，项目路径映射缓存自启动后
+/// 从不失效——缓存建好之后才出现的项目永远查不到目录。缓存未命中时须自动
+/// 重建（节流窗口外），不依赖调用方手动失效
+#[tokio::test]
+async fn Store_ProjectPathMapping_未命中时自动重建() {
+    let _cfg_lock = super::CONFIG_DIR_TEST_LOCK.lock();
+    let claude_dir = tempfile::tempdir().unwrap();
+    let proj = tempfile::tempdir().unwrap();
+    let project_path = proj.path().to_str().unwrap().to_string();
+    let sid = "sess-late-project";
+    std::env::set_var("CLAUDE_CONFIG_DIR", claude_dir.path());
+    crate::store::invalidate_project_path_mapping();
+
+    // 映射已建好，且不含该项目（Broker 先启动）
+    assert_eq!(crate::store::resolve_session_name(&project_path, sid), None);
+
+    // 节流窗口过后项目才出现（CLI 新建会话写入 transcript）
+    std::thread::sleep(crate::store::PROJECT_MAPPING_REBUILD_GAP + std::time::Duration::from_millis(100));
+    let transcript_dir = claude_dir.path().join("projects").join("late-project");
+    std::fs::create_dir_all(&transcript_dir).unwrap();
+    std::fs::write(
+        transcript_dir.join(format!("{}.jsonl", sid)),
+        serde_json::json!({
+            "type": "user",
+            "cwd": project_path,
+            "message": { "content": "后出现的项目" },
+            "isMeta": false,
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    // 不手动失效缓存
+    let resolved = crate::store::resolve_session_name(&project_path, sid);
+    crate::store::invalidate_project_path_mapping();
+    std::env::remove_var("CLAUDE_CONFIG_DIR");
+    assert_eq!(resolved.as_deref(), Some("后出现的项目"));
+}
+
+/// 节流：节流窗口内的未命中不触发重建（全新项目尚无 transcript 时，首页/历史
+/// 每次调用都会未命中，不能每次全量扫描 ~/.claude/projects）
+#[tokio::test]
+async fn Store_ProjectPathMapping_节流窗口内未命中不重建() {
+    let _cfg_lock = super::CONFIG_DIR_TEST_LOCK.lock();
+    let claude_dir = tempfile::tempdir().unwrap();
+    let proj = tempfile::tempdir().unwrap();
+    let project_path = proj.path().to_str().unwrap().to_string();
+    let sid = "sess-throttled";
+    std::env::set_var("CLAUDE_CONFIG_DIR", claude_dir.path());
+    crate::store::invalidate_project_path_mapping();
+
+    // 首次调用建表（记为一次重建），此刻项目不存在
+    assert_eq!(crate::store::resolve_session_name(&project_path, sid), None);
+    let transcript_dir = claude_dir.path().join("projects").join("throttled");
+    std::fs::create_dir_all(&transcript_dir).unwrap();
+    std::fs::write(
+        transcript_dir.join(format!("{}.jsonl", sid)),
+        serde_json::json!({
+            "type": "user",
+            "cwd": project_path,
+            "message": { "content": "节流窗口内" },
+            "isMeta": false,
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    // 紧接着的未命中落在节流窗口内：沿用旧表，仍查不到
+    let throttled = crate::store::resolve_session_name(&project_path, sid);
+    crate::store::invalidate_project_path_mapping();
+    std::env::remove_var("CLAUDE_CONFIG_DIR");
+    assert_eq!(throttled, None);
+}
+
 #[tokio::test]
 async fn RemoteState_Tail_订阅时附带最近输出() {
     let state = RemoteState::new();

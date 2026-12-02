@@ -132,7 +132,7 @@ if (payload.detail.type === 'sessionStart') {
 ```
 
 **后端处理**（hook_server.rs）：
-- 收到 SessionStart 时自动 `invalidate_project_path_mapping()`
+- 收到 SessionStart 时自动 `invalidate_project_path_mapping()`（只刷新**本进程**的映射缓存；hook 由跑终端的窗口进程接收，Broker 进程收不到。Broker 侧靠 `get_project_dirs` 未命中自动重建兜底，见 docs/lessons.md「Broker 映射缓存过期」）
 - 记入远程会话表 `entry.session_id`（手机端 sessions.list 防重复恢复依据；SessionEnd 时解除）
 
 ### 已注册的 11 个事件

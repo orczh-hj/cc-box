@@ -288,6 +288,13 @@ pub struct ProjectConfig {
 /// 同一 real_path 可能对应多个 Claude 项目目录（如编码规则变更后新旧目录共存）
 static PROJECT_PATH_MAPPING: Mutex<Option<HashMap<String, Vec<PathBuf>>>> = Mutex::new(None);
 
+/// 项目路径映射未命中时触发重建的最小间隔：全新项目尚无 transcript 时，首页/
+/// 历史每次调用都会未命中，不能每次全量扫描 `~/.claude/projects`
+pub(crate) const PROJECT_MAPPING_REBUILD_GAP: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// 映射最近一次建表的时间（未命中节流的基准）
+static PROJECT_PATH_MAPPING_BUILT_AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
 // ==================== 辅助函数 ====================
 
 /// 获取 Claude 配置目录
@@ -408,7 +415,12 @@ fn build_project_path_mapping() -> HashMap<String, Vec<PathBuf>> {
 }
 
 /// 根据真实项目路径查找对应的 Claude 项目目录列表
-/// 使用缓存避免重复扫描
+/// 使用缓存避免重复扫描。
+///
+/// 未命中时自动重建（节流窗口外）：映射的唯一来源是文件系统，缓存只是快照。
+/// hook SessionStart 的失效只发生在跑终端的窗口进程，手机的读请求却在 Broker
+/// 进程执行——不重建的话 Broker 看到的永远是它启动那一刻的项目集合
+/// （缓存建好之后才出现的项目：历史为空、会话名解析不到、首页不显示）
 fn get_project_dirs(project_path: &str) -> Vec<PathBuf> {
     let mut cache = PROJECT_PATH_MAPPING
         .lock()
@@ -416,6 +428,25 @@ fn get_project_dirs(project_path: &str) -> Vec<PathBuf> {
 
     if cache.is_none() {
         *cache = Some(build_project_path_mapping());
+        *PROJECT_PATH_MAPPING_BUILT_AT
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+    }
+
+    if let Some(dirs) = cache.as_ref().and_then(|m| m.get(project_path)) {
+        return dirs.clone();
+    }
+
+    // 未命中：距上次建表超过节流窗口才重建
+    let should_rebuild = PROJECT_PATH_MAPPING_BUILT_AT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_none_or(|t| t.elapsed() >= PROJECT_MAPPING_REBUILD_GAP);
+    if should_rebuild {
+        *cache = Some(build_project_path_mapping());
+        *PROJECT_PATH_MAPPING_BUILT_AT
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
     }
 
     cache
