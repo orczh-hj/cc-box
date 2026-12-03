@@ -27,6 +27,7 @@ import type {
   SessionDetails,
   SessionSearchResult,
   SessionMessages,
+  SessionFileStamp,
   AppConfig,
   DefaultClaudeOptions,
   ProjectConfigResult,
@@ -274,6 +275,10 @@ export const getSessionMessages = (
   before?: string
 ): Promise<SessionMessages | null> =>
   invoke<SessionMessages | null>('get_session_messages', { projectPath, sessionId, limit, before });
+
+/** 会话文件当前的大小与修改时间（阅读器自动跟随时轮询比对）；文件不存在返回 null */
+export const getSessionFileStamp = (projectPath: string, sessionId: string): Promise<SessionFileStamp | null> =>
+  invoke<SessionFileStamp | null>('get_session_file_stamp', { projectPath, sessionId });
 
 // ============================================
 // Configuration

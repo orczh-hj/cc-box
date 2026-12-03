@@ -28,6 +28,18 @@
           <img src="@/assets/icons/half-right.svg" alt="Snap right" />
         </button>
       </template>
+      <!-- 阅读器模式：把会话 transcript 按 Claude Code 终端的方式渲染成网页（可渲染公式、手机上可复制）；
+           终端在下面照常运行，阅读器里点「退出」回来。全端可见 -->
+      <button class="header-btn" :class="{ active: readerOpen }" @click="$emit('reader')" :title="t('readerMode')">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="4" cy="6" r="1" />
+          <line x1="9" y1="6" x2="21" y2="6" />
+          <circle cx="4" cy="12" r="1" />
+          <line x1="9" y1="12" x2="21" y2="12" />
+          <circle cx="4" cy="18" r="1" />
+          <line x1="9" y1="18" x2="21" y2="18" />
+        </svg>
+      </button>
       <button class="header-btn home-btn" @click="$emit('back')" :title="t('backToProjects', { key: ctrl + '+Shift+H' })">
         <img src="@/assets/icons/home.svg" alt="Home" />
       </button>
@@ -47,9 +59,16 @@ import { useConnHealth } from '@/composables/useConnHealth'
 
 const { t } = useI18n()
 
+defineProps<{
+  /** 阅读器是否打开（按钮高亮；再点一次收起） */
+  readerOpen?: boolean
+}>()
+
 defineEmits<{
   back: []
   sidebar: []
+  /** 切换阅读器模式 */
+  reader: []
 }>()
 
 const sessionStore = useSessionStore()

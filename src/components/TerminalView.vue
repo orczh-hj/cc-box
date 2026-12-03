@@ -28,6 +28,8 @@
     <div class="main-content">
       <TerminalHeader
         @back="handleBack"
+        @reader="copyReaderData ? closeCopyReader() : handleSelectCopy()"
+        :reader-open="!!copyReaderData"
       />
       <!-- CLI 不可用状态条：检查失败或 spawn 失败统一在此展示与重试 -->
       <div v-if="cliHealthBar" class="cli-health-bar">
@@ -80,8 +82,9 @@
           @action="handleBoxAction"
           @close="toggleKeyboardPanel"
         />
-        <!-- 复制阅读器（手机复制部分内容）：transcript 原文优先（渲染表格/公式），
-             不可用时回退 buffer 快照反渲染；系统原生长按选择 -->
+        <!-- 复制阅读器（阅读器模式）：transcript 原文优先（按 Claude Code 终端的方式组织，
+             渲染表格/公式），不可用时回退 buffer 快照反渲染；系统原生长按选择。
+             打开期间自动跟随会话文件（见 pollCopyFollow） -->
         <TerminalCopyReader
           v-if="copyReaderData"
           :visible="true"
@@ -91,6 +94,7 @@
           :messages="copyMessages"
           :has-more="copyHasMore"
           :loading="copyLoading"
+          :cwd="copyCwd ?? undefined"
           @close="closeCopyReader"
           @load-more="loadMoreCopy"
         />
@@ -115,7 +119,7 @@ import { useSessionStore } from '@/stores/session'
 import { useInstancePicker, NEW_INSTANCE } from '@/composables/useInstancePicker'
 import { useSidebarStore, type SidebarPanelType } from '@/stores/sidebar'
 import { useConfigStore } from '@/stores/config'
-import { openInFileManager, logMessage, onRemoteSessionCreated, onRemoteSessionClosed, onSessionRenamed, renameSession, spawnNewInstance, updateMemberWindowTitle, getSessionMessages } from '@/api/tauri'
+import { openInFileManager, logMessage, onRemoteSessionCreated, onRemoteSessionClosed, onSessionRenamed, renameSession, spawnNewInstance, updateMemberWindowTitle, getSessionFileStamp, getSessionMessages } from '@/api/tauri'
 import { sendTerminalCommand } from '@/composables/useTerminalCommand'
 import { useWindowAttention } from '@/composables/useWindowAttention'
 import { useStatusMonitor } from '@/composables/useStatusMonitor'
@@ -137,7 +141,7 @@ import { useIsMobile } from '@/composables/useMediaQuery'
 import { useRemotePanel } from '@/composables/useRemotePanel'
 import { switchTab } from '@/composables/useAppShortcuts'
 import type { BoxAction } from '@/config/claude-shortcuts'
-import type { TranscriptMessage } from '@/types'
+import type { SessionFileStamp, TranscriptMessage } from '@/types'
 import { checkCodeText } from '@/utils/check-i18n'
 
 const emit = defineEmits<{
@@ -305,13 +309,74 @@ async function handleSelectCopy() {
   if (!copyMessages.value?.length && (!snap || snap.lines.length === 0)) return
   const { smart, raw } = reflowSnapshot(snap ?? { lines: [], wrapped: [], cols: 80, truncated: false })
   copyReaderData.value = { smart, raw, truncated: snap?.truncated ?? false }
+  copyCwd.value = tab?.projectPath ?? null
+  copyTabId = sessionStore.activeTabId ?? null
+  startCopyFollow()
 }
 
 function closeCopyReader() {
   copySeq++
+  stopCopyFollow()
   copyReaderData.value = null
   copyMessages.value = null
   copyTarget = null
+}
+
+/** 自动跟随：阅读器打开期间定时比对会话文件的大小与修改时间（只 stat，不读内容），
+ *  变了才重新取消息。hook 事件覆盖不了纯文本回复（中间没有工具调用），所以用轮询；
+ *  桌面与手机端走同一条读命令，不需要新增事件 */
+const COPY_POLL_MS = 500
+let copyPollTimer: number | null = null
+let copyStamp: SessionFileStamp | null = null
+let copyPolling = false
+/** 打开阅读器时所在的 Tab：切到别的 Tab 后不再跟随（阅读器还显示打开时的内容） */
+let copyTabId: string | null = null
+const copyCwd = ref<string | null>(null)
+
+function startCopyFollow() {
+  stopCopyFollow()
+  copyPollTimer = window.setInterval(() => void pollCopyFollow(), COPY_POLL_MS)
+}
+
+function stopCopyFollow() {
+  if (copyPollTimer !== null) {
+    window.clearInterval(copyPollTimer)
+    copyPollTimer = null
+  }
+  copyStamp = null
+  copyPolling = false
+}
+
+async function pollCopyFollow() {
+  const seq = copySeq
+  // /clear、/resume 之后会话换了：内容整体重载
+  const tab = sessionStore.tabs.get(copyTabId ?? '')
+  if (tab?.sessionId && copyTarget && tab.sessionId !== copyTarget.sessionId) {
+    copyTarget = { projectPath: tab.projectPath, sessionId: tab.sessionId }
+    copyStamp = null
+    copyMessages.value = null
+    copyHasMore.value = false
+  }
+  const target = copyTarget
+  if (!target || copyPolling || copyLoading.value) return
+  copyPolling = true
+  try {
+    const stamp = await withTimeout(getSessionFileStamp(target.projectPath, target.sessionId), 3000)
+    if (seq !== copySeq || !stamp) return
+    if (copyStamp && stamp.size === copyStamp.size && stamp.mtime === copyStamp.mtime) return
+    copyStamp = stamp
+    // 已加载的条数照旧（上限 200）；还没有可渲染的消息时取默认一页
+    const loaded = copyMessages.value?.length ?? 0
+    const limit = loaded ? Math.min(200, Math.max(COPY_MESSAGE_LIMIT, loaded)) : COPY_MESSAGE_LIMIT
+    const page = await withTimeout(getSessionMessages(target.projectPath, target.sessionId, limit), 15000)
+    if (seq !== copySeq || !page) return
+    copyHasMore.value = page.hasMore
+    copyMessages.value = page.messages.length ? page.messages : null
+  } catch {
+    // 下次轮询再试
+  } finally {
+    if (seq === copySeq) copyPolling = false
+  }
 }
 
 /** 向上翻页：以已加载的第一条消息 id 为锚点取之前的消息，插到前面。
@@ -543,6 +608,7 @@ onUnmounted(() => {
   unlistenRemoteCreated?.()
   unlistenRemoteClosed?.()
   unlistenSessionRenamed?.()
+  stopCopyFollow()
 })
 
 // KeepAlive 激活 → 改为 visible watcher（v-show 常驻 DOM）
