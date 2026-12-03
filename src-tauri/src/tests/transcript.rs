@@ -51,21 +51,23 @@ fn Transcript_ParseMessages_块提取_001() {
     assert_eq!(msgs[0].blocks[0].text, "帮我改一下");
     let a = &msgs[1].blocks;
     let kinds: Vec<&str> = a.iter().map(|b| b.kind).collect();
-    assert_eq!(kinds, vec!["thinking", "text", "tools", "text"]);
+    assert_eq!(kinds, vec!["thinking", "text", "tools", "tools", "text"]);
     assert_eq!(a[1].text, "| a | b |\n|---|---|\n| 1 | 2 |");
-    // 两次连续调用合成一组，title = 个数
+    // Edit 与 Write 都不是读/搜索类：各自成块，逐条显示（title = 1）
+    assert_eq!(a[2].title, "1");
     let tools = a[2].children.as_ref().unwrap();
-    assert_eq!(a[2].title, "2");
-    assert_eq!(tools.len(), 2);
+    assert_eq!(tools.len(), 1);
     assert_eq!(tools[0].title, "main.rs");
     assert_eq!(tools[0].kind, "diff");
     // 只改动的那行进出 diff，公共前后缀原样保留
     assert_eq!(tools[0].text, " fn a() {\n     1\n-    2\n+    9\n     3\n }");
     assert_eq!(tools[0].result.as_deref(), Some("ok"));
-    assert_eq!(tools[1].title, "notes.md");
-    assert_eq!(tools[1].text, "# hi\n");
-    assert_eq!(tools[1].result, None);
-    assert_eq!(a[3].text, "后续说明");
+    let write = a[3].children.as_ref().unwrap();
+    assert_eq!(a[3].title, "1");
+    assert_eq!(write[0].title, "notes.md");
+    assert_eq!(write[0].text, "# hi\n");
+    assert_eq!(write[0].result, None);
+    assert_eq!(a[4].text, "后续说明");
     let orphan = &msgs[2].blocks[0];
     assert_eq!(orphan.kind, "tools");
     assert_eq!(orphan.children.as_ref().unwrap()[0].result.as_deref(), Some("孤儿"));
@@ -173,8 +175,12 @@ fn Transcript_ParseMessages_形态识别_006() {
     .join("\n");
     let msgs = parse_messages(&text, 40);
     assert_eq!(msgs.len(), 1);
-    let tools = msgs[0].blocks[0].children.as_ref().unwrap();
-    assert_eq!(msgs[0].blocks[0].title, "2");
+    // 两个调用都不是读/搜索类：各成一块
+    let blocks = &msgs[0].blocks;
+    assert_eq!(blocks.len(), 2);
+    assert_eq!(blocks[0].title, "1");
+    assert_eq!(blocks[1].title, "1");
+    let tools: Vec<_> = blocks.iter().flat_map(|b| b.children.as_ref().unwrap()).collect();
     assert_eq!(tools[0].title, "analyze_image  x.png");
     assert_eq!(tools[0].result.as_deref(), Some("ok"));
     assert_eq!(tools[0].is_error, false);
@@ -226,7 +232,7 @@ fn Transcript_ParseMessages_系统内容折叠_008() {
 #[test]
 fn Transcript_ParseMessages_续接链_009() {
     let tool = |id: &str, name: &str| json!({ "type": "tool_use", "id": id, "name": name, "input": { "command": "ls" } });
-    // A1 → 工具输出 → A2（同 id）：一条消息，两次调用成一组
+    // A1 → 工具输出 → A2（同 id）：一条消息；Bash 与 Read 不是同类，各成一组
     let merged = [
         line("a1", "assistant", json!([tool("t1", "Bash")])),
         line("u1", "user", json!([{ "type": "tool_result", "tool_use_id": "t1", "content": "r1" }])),
@@ -235,7 +241,8 @@ fn Transcript_ParseMessages_续接链_009() {
     .join("\n");
     let msgs = parse_messages(&merged, 40);
     assert_eq!(msgs.len(), 1);
-    assert_eq!(msgs[0].blocks[0].title, "2");
+    let titles: Vec<&str> = msgs[0].blocks.iter().map(|b| b.title.as_str()).collect();
+    assert_eq!(titles, vec!["1", "1"]);
 
     // A1 → 真实用户消息 → A2（同 id）：两条消息，A2 在用户消息之后
     let split = [
@@ -337,4 +344,130 @@ fn Transcript_ParseMessages_审核修正_013() {
     let note = &msgs[4].blocks[0].text;
     assert!(!note.contains('\u{1b}'));
     assert!(note.contains("<task-id>5</task-id>"));
+}
+
+/// 读 / 搜索类调用（Read / Grep / Glob）相邻时并成一组（原版折叠汇总的范围）；
+/// 其他工具前后都断组、各自成块
+#[test]
+fn Transcript_ParseMessages_读搜索成组_015() {
+    let call = |id: &str, name: &str| json!({ "type": "tool_use", "id": id, "name": name, "input": { "file_path": "/p/a" } });
+    let text = line(
+        "a1",
+        "assistant",
+        json!([
+            call("t1", "Bash"),
+            call("t2", "Read"),
+            call("t3", "Grep"),
+            call("t4", "Glob"),
+            call("t5", "Edit"),
+            call("t6", "Read")
+        ]),
+    );
+    let msgs = parse_messages(&text, 40);
+    let titles: Vec<&str> = msgs[0].blocks.iter().map(|b| b.title.as_str()).collect();
+    assert_eq!(titles, vec!["1", "3", "1", "1"]);
+    let names: Vec<Vec<&str>> = msgs[0]
+        .blocks
+        .iter()
+        .map(|b| b.children.as_ref().unwrap().iter().map(|c| c.name.as_str()).collect())
+        .collect();
+    assert_eq!(names, vec![vec!["Bash"], vec!["Read", "Grep", "Glob"], vec!["Edit"], vec!["Read"]]);
+}
+
+/// 调用带上工具名、入参（Write 的正文不重复下发）；输出行的 toolUseResult 只透传
+/// 摘要用得上的短字段，补丁换算成增删行数；Write 新建补上行数
+#[test]
+fn Transcript_ParseMessages_调用摘要数据_016() {
+    let text = [
+        line("a1", "assistant", json!([
+            { "type": "tool_use", "id": "t1", "name": "Edit", "input": { "file_path": "/p/a.rs", "old_string": "x", "new_string": "y" } },
+            { "type": "tool_use", "id": "t2", "name": "Write", "input": { "file_path": "/p/n.md", "content": "a\nb\n" } },
+            { "type": "tool_use", "id": "t3", "name": "Read", "input": { "file_path": "/p/a.rs" } }
+        ])),
+        json!({ "type": "user", "message": { "id": "u1", "role": "user", "content": [
+            { "type": "tool_result", "tool_use_id": "t1", "content": "ok" }
+        ] }, "toolUseResult": {
+            "filePath": "/p/a.rs", "oldString": "x", "newString": "y", "originalFile": "整份原文",
+            "structuredPatch": [ { "oldStart": 1, "lines": [" ctx", "+new", "-old", "+new2"] } ]
+        } }).to_string(),
+        json!({ "type": "user", "message": { "id": "u2", "role": "user", "content": [
+            { "type": "tool_result", "tool_use_id": "t2", "content": "ok" }
+        ] }, "toolUseResult": { "type": "create", "filePath": "/p/n.md", "content": "a\nb\n" } }).to_string(),
+        json!({ "type": "user", "message": { "id": "u3", "role": "user", "content": [
+            { "type": "tool_result", "tool_use_id": "t3", "content": "1\tx" }
+        ] }, "toolUseResult": { "type": "text", "file": { "filePath": "/p/a.rs", "content": "整份文件", "numLines": 1 } } }).to_string(),
+    ]
+    .join("\n");
+    let msgs = parse_messages(&text, 40);
+    let tools: Vec<_> = msgs[0].blocks.iter().flat_map(|b| b.children.as_ref().unwrap()).collect();
+    let edit = &tools[0];
+    assert_eq!(edit.name, "Edit");
+    assert_eq!(edit.input, json!({ "file_path": "/p/a.rs", "old_string": "x", "new_string": "y" }));
+    assert_eq!(edit.tool_use_result, json!({ "filePath": "/p/a.rs", "additions": 2, "removals": 1 }));
+    let write = &tools[1];
+    assert_eq!(write.input, json!({ "file_path": "/p/n.md" }));
+    // 末尾换行算终止符：a、b 两行
+    assert_eq!(write.tool_use_result, json!({ "type": "create", "filePath": "/p/n.md", "numLines": 2 }));
+    let read = &tools[2];
+    assert_eq!(read.tool_use_result, json!({ "type": "text", "file": { "filePath": "/p/a.rs", "numLines": 1 } }));
+}
+
+/// 对话流里的 system 行：压缩边界、轮次耗时、API 错误各自成条（打断续接）；
+/// 不在对话流里显示的（hook 汇总、离开摘要）不产出
+#[test]
+fn Transcript_ParseMessages_系统行_017() {
+    let sys = |subtype: &str, extra: serde_json::Value| {
+        let mut v = json!({ "type": "system", "subtype": subtype, "uuid": format!("id-{subtype}") });
+        for (k, x) in extra.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        v.to_string()
+    };
+    let text = [
+        line("a1", "assistant", json!("回复前半")),
+        sys("stop_hook_summary", json!({ "hookCount": 1 })),
+        sys("away_summary", json!({ "content": "离开摘要" })),
+        sys("turn_duration", json!({ "durationMs": 62391 })),
+        sys("compact_boundary", json!({ "compactMetadata": {} })),
+        line("u1", "user", "压缩之后的问题"),
+        sys("api_error", json!({ "error": { "message": "529 overloaded" }, "retryAttempt": 4 })),
+    ]
+    .join("\n");
+    let msgs = parse_messages(&text, 40);
+    let shape: Vec<(&str, &str, &str, &str)> =
+        msgs.iter().map(|m| (m.id.as_str(), m.role.as_str(), m.blocks[0].kind, m.blocks[0].text.as_str())).collect();
+    assert_eq!(
+        shape,
+        vec![
+            ("a1", "assistant", "text", "回复前半"),
+            ("id-turn_duration", "system", "duration", "62391"),
+            ("id-compact_boundary", "system", "boundary", ""),
+            ("u1", "user", "text", "压缩之后的问题"),
+            ("id-api_error", "system", "api_error", "529 overloaded"),
+        ]
+    );
+}
+
+/// 用户中断落盘成一条 `[Request interrupted by user…]` 的 user 消息：不当作用户发言
+/// （role = system、块 = interrupt），也不打断同 message.id 的续接；API 错误正文
+/// 标成 error；文件末尾没写完的半行不成条
+#[test]
+fn Transcript_ParseMessages_中断与错误与半行_018() {
+    let text = [
+        line("a1", "assistant", json!("输出到一半")),
+        json!({ "type": "user", "uuid": "i-1", "message": { "role": "user", "content": [
+            { "type": "text", "text": "[Request interrupted by user for tool use]" }
+        ] }, "interruptedMessageId": "a1" }).to_string(),
+        line("a1", "assistant", json!("输出继续")),
+        line("a2", "assistant", json!("API Error: 529 overloaded")),
+    ]
+    .join("\n");
+    let msgs = parse_messages(&format!("{text}\n{{\"type\":\"user\",\"mes"), 40);
+    let roles: Vec<&str> = msgs.iter().map(|m| m.role.as_str()).collect();
+    assert_eq!(roles, vec!["assistant", "system", "assistant"]);
+    assert_eq!(msgs[1].blocks[0].kind, "interrupt");
+    // 中断不打断续接：后半段仍并入 a1（相邻正文块合并）
+    assert_eq!(msgs[0].blocks.len(), 1);
+    assert_eq!(msgs[0].blocks[0].text, "输出到一半\n\n输出继续");
+    assert_eq!(msgs[2].blocks[0].kind, "error");
 }

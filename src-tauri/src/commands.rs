@@ -497,6 +497,16 @@ pub async fn get_session_messages(
         .map_err(|e| e.to_string())
 }
 
+/// 会话文件当前的大小与修改时间：阅读器自动跟随时轮询比对，变了才重新取消息。
+/// 文件不存在返回 None
+#[tauri::command]
+pub async fn get_session_file_stamp(
+    project_path: String,
+    session_id: String,
+) -> Result<Option<crate::transcript::SessionFileStamp>, String> {
+    crate::transcript::session_file_stamp(&project_path, &session_id).map_err(|e| e.to_string())
+}
+
 /// 删除历史会话：transcript 移入 ~/.cc-box/trash/sessions（30 天后自动清理）。
 /// 写命令不广播 state-changed（历史列表按需加载，无需跨端推送）
 #[cc_command(write)]

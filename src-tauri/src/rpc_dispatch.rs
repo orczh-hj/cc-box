@@ -193,6 +193,8 @@ registry! {
     "search_session_messages" => read() => |project_path: String, query: String, limit: Option<usize>, is_regex: Option<bool>| crate::commands::search_session_messages,
     // 手机复制阅读器「原文」模式：只读 transcript 尾部消息块
     "get_session_messages" => read() => |project_path: String, session_id: String, limit: Option<usize>, before: Option<String>| crate::commands::get_session_messages,
+    // 阅读器自动跟随：会话文件的大小与修改时间（只 stat，不读内容）
+    "get_session_file_stamp" => read() => |project_path: String, session_id: String| crate::commands::get_session_file_stamp,
     // 历史会话删除（transcript 移入回收站）：历史列表按需加载，无需广播 section
     "delete_history_session" => write(None) => |project_path: String, session_id: String| crate::commands::delete_history_session,
     "get_project_config" => read() => |project_path: String| crate::commands::get_project_config,
