@@ -320,6 +320,13 @@ onBeforeUnmount(() => {
   color: var(--text-primary);
 }
 
+/* 纯标记（行号、diff 的 + - 空格、复制键）：系统长按菜单的原生选区也跳过。
+   data-nosel 只管阅读器自己的「复制选中」，原生选区要靠 user-select: none */
+.cr-content :deep(.tv [data-nosel]) {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 .cr-loadmore {
   padding: 8px 0 2px;
   text-align: center;

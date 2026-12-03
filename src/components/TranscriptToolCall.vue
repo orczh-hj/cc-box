@@ -35,15 +35,16 @@ const props = defineProps<{
 
 const { t } = useI18n()
 
-/** Read 工具输出的行号形态：`     1→内容`（Bash 的 cat -n 相同） */
-const NUMBERED = /^\s*\d+→/
+/** Read 工具输出的行号形态：`     1\t内容`。transcript 里是「数字 + 制表符」，
+ *  终端上看到的 `→` 是 CLI 现场渲染的，文件里没有 */
+const NUMBERED = /^\s*\d+\t/
 
 function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
 /** 输出带行号（Read 等）时行号包进 data-nosel：看得见，但不进选区。
- *  要求非空行全是这个形态——普通输出里碰巧有 `1→` 的行不适用 */
+ *  要求非空行全是这个形态——普通输出里碰巧有 `1\t` 开头的行不适用 */
 const outHtml = computed(() => {
   const text = props.call.result ?? ''
   const lines = text.split('\n')
@@ -52,7 +53,7 @@ const outHtml = computed(() => {
   }
   return lines
     .map(l => {
-      const m = l.match(/^\s*\d+→/)
+      const m = l.match(/^\s*\d+\t/)
       return m ? `<span class="tc-ln" data-nosel>${escapeHtml(m[0])}</span>${escapeHtml(l.slice(m[0].length))}` : escapeHtml(l)
     })
     .join('\n')

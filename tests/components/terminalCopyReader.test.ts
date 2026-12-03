@@ -197,11 +197,13 @@ describe('TerminalCopyReader（复制阅读器）', () => {
   })
 
   it('CopyReader_选区不含行号与diff标记_015：Read 输出的行号、diff 的 + - 和前导空格看得见但不进选区', async () => {
+    // transcript 里 Read 输出的行号是「数字 + 制表符」（历史 bug：按屏幕上的 `N→` 匹配，一条都没命中）
+    const readOut = '     1\talpha\n     2\t\n     3\tbeta'
     const messages = [{
       id: 'a1', role: 'assistant', blocks: [
         { kind: 'text', title: '', text: '```diff\n+added\n-removed\n kept\n```', lang: null },
         { kind: 'tools', title: '1', text: '', lang: null, children: [
-          { title: 'Read a.ts', kind: 'tool', text: '{}', lang: null, result: '     1→alpha\n     2→beta' },
+          { title: 'Read a.ts', kind: 'tool', text: '{}', lang: null, result: readOut },
         ] },
       ],
     }]
@@ -214,18 +216,18 @@ describe('TerminalCopyReader（复制阅读器）', () => {
     expect(diff.text()).toBe('+added\n-removed\n kept')
     expect(selectedText(diff.element)).toBe('added\nremoved\nkept')
     const out = wrapper.find('.tc-out')
-    expect(out.element.textContent).toBe('     1→alpha\n     2→beta')
-    expect(selectedText(out.element)).toBe('alpha\nbeta')
+    expect(out.element.textContent).toBe(readOut)
+    expect(selectedText(out.element)).toBe('alpha\n\nbeta')
     // 普通输出（不是逐行带行号）原样可选
     await wrapper.setProps({ messages: [{
       id: 'a2', role: 'assistant', blocks: [
         { kind: 'tools', title: '1', text: '', lang: null, children: [
-          { title: 'Bash', kind: 'tool', text: '{}', lang: null, result: 'total 0\n1→odd\nplain' },
+          { title: 'Bash', kind: 'tool', text: '{}', lang: null, result: 'total 0\n1\todd\nplain' },
         ] },
       ],
     }] })
     wrapper.findAll('details').forEach(d => d.element.setAttribute('open', ''))
-    expect(selectedText(wrapper.find('.tc-out').element)).toBe('total 0\n1→odd\nplain')
+    expect(selectedText(wrapper.find('.tc-out').element)).toBe('total 0\n1\todd\nplain')
   })
 
   it('CopyReader_内容不足一屏自动翻页_016：滚不动时渲染完直接请求更早的消息', async () => {
