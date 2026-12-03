@@ -1,4 +1,4 @@
-use crate::transcript::{clamp_limit, line_diff, messages_before, parse_messages};
+use crate::transcript::{clamp_limit, line_diff, messages_before, page_before, parse_messages};
 use serde_json::json;
 
 /// transcript 行构造助手：role + content 块数组
@@ -265,6 +265,21 @@ fn Transcript_MessagesBefore_锚点翻页_010() {
     // 锚点是第一条 / 不存在 → 空
     assert!(messages_before(&msgs, 4, "m0").is_empty());
     assert!(messages_before(&msgs, 4, "nope").is_empty());
+}
+
+/// hasMore 由后端判定：这页之前还有消息才算有。历史 bug：前端按「拿满一页」猜，
+/// 尾部窗口不足一页时被判成没有更多，更早的消息加载不出来
+#[test]
+fn Transcript_PageBefore_hasMore_014() {
+    let text: Vec<String> = (0..6).map(|i| line(&format!("m{i}"), "user", format!("消息{i}"))).collect();
+    let msgs = parse_messages(&text.join("\n"), usize::MAX);
+    // 整页且前面还有 / 前面正好没有了 / 不足一页 / 锚点是第一条 / 锚点不存在
+    let has = |limit: usize, before: &str| page_before(&msgs, limit, before).1;
+    assert!(has(2, "m5"));
+    assert!(!has(2, "m2"));
+    assert!(!has(4, "m3"));
+    assert!(!has(4, "m0"));
+    assert!(!has(4, "nope"));
 }
 
 /// 翻页锚点在「尾部窗口」和「整文件」里必须指向同一条消息：user 行没有

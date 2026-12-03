@@ -26,7 +26,7 @@ import type {
   SessionInfo,
   SessionDetails,
   SessionSearchResult,
-  TranscriptMessage,
+  SessionMessages,
   AppConfig,
   DefaultClaudeOptions,
   ProjectConfigResult,
@@ -272,8 +272,8 @@ export const getSessionMessages = (
   sessionId: string,
   limit?: number,
   before?: string
-): Promise<TranscriptMessage[] | null> =>
-  invoke<TranscriptMessage[] | null>('get_session_messages', { projectPath, sessionId, limit, before });
+): Promise<SessionMessages | null> =>
+  invoke<SessionMessages | null>('get_session_messages', { projectPath, sessionId, limit, before });
 
 // ============================================
 // Configuration

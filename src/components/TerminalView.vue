@@ -292,10 +292,10 @@ async function handleSelectCopy() {
   copyTarget = null
   if (tab?.sessionId) {
     try {
-      const messages = await withTimeout(getSessionMessages(tab.projectPath, tab.sessionId, COPY_MESSAGE_LIMIT), 3000)
+      const page = await withTimeout(getSessionMessages(tab.projectPath, tab.sessionId, COPY_MESSAGE_LIMIT), 3000)
       if (seq !== copySeq) return
-      copyMessages.value = messages?.length ? messages : null
-      copyHasMore.value = (messages?.length ?? 0) >= COPY_MESSAGE_LIMIT
+      copyMessages.value = page?.messages.length ? page.messages : null
+      copyHasMore.value = page?.hasMore ?? false
       copyTarget = { projectPath: tab.projectPath, sessionId: tab.sessionId }
     } catch {
       copyMessages.value = null
@@ -324,18 +324,16 @@ async function loadMoreCopy() {
   copyLoading.value = true
   try {
     // 翻页要解析整个文件，长会话给足时间
-    const more = await withTimeout(getSessionMessages(target.projectPath, target.sessionId, COPY_MESSAGE_LIMIT, first.id), 20000)
+    const page = await withTimeout(getSessionMessages(target.projectPath, target.sessionId, COPY_MESSAGE_LIMIT, first.id), 20000)
     if (seq !== copySeq) return
-    if (!more?.length) {
-      copyHasMore.value = false
-      return
-    }
+    copyHasMore.value = page?.hasMore ?? false
+    const more = page?.messages ?? []
+    if (!more.length) return
     const current = copyMessages.value
     if (!current) return
     const seen = new Set(current.map(m => m.id))
     const fresh = more.filter(m => !seen.has(m.id))
     if (fresh.length) copyMessages.value = [...fresh, ...current]
-    copyHasMore.value = more.length >= COPY_MESSAGE_LIMIT
   } catch {
     // 留给下次滚动重试
   } finally {

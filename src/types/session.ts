@@ -54,6 +54,12 @@ export interface TranscriptTool {
   isError?: boolean
 }
 
+/** transcript 的一页消息 + 更早的是否还有（由后端判定） */
+export interface SessionMessages {
+  messages: TranscriptMessage[]
+  hasMore: boolean
+}
+
 /** transcript 的一条消息（同一 message.id 的块归为一组） */
 export interface TranscriptMessage {
   id: string

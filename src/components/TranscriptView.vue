@@ -1,48 +1,49 @@
 <template>
   <div class="tv" @click="onClick">
-    <section v-for="m in messages" :key="m.id" class="tv-msg" :class="m.role">
-      <!-- 角色头：右侧整条消息的复制键（复制 markdown 源码） -->
-      <header v-if="m.role === 'user' || m.role === 'assistant'" class="tv-head" data-nosel>
-        <span class="tv-role">{{ m.role === 'user' ? t('copyReaderYou') : 'Claude' }}</span>
-        <button
-          v-if="messageSource(m)"
-          class="tv-btn"
-          :aria-label="t('selectModeCopy')"
-          @click.stop="flashCopy(messageSource(m), m.id)"
-        >
-          <svg v-if="copiedKey === m.id" viewBox="0 0 16 16" width="15" height="15"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M3 8.5l3.2 3.2L13 5"/></svg>
-          <svg v-else viewBox="0 0 16 16" width="15" height="15"><path fill="none" stroke="currentColor" stroke-width="1.4" d="M5.5 5.5V3.2c0-.7.5-1.2 1.2-1.2h6.1c.7 0 1.2.5 1.2 1.2v6.1c0 .7-.5 1.2-1.2 1.2h-2.3M3.2 5.5h6.1c.7 0 1.2.5 1.2 1.2v6.1c0 .7-.5 1.2-1.2 1.2H3.2c-.7 0-1.2-.5-1.2-1.2V6.7c0-.7.5-1.2 1.2-1.2z"/></svg>
-        </button>
+    <!-- 一节 = 连续的用户消息，或连续的 Claude 回复（夹在中间的系统内容 / 孤儿工具输出
+         归入 Claude 这一节）：标签只在节首出现一次，各块相邻 -->
+    <section v-for="g in groups" :key="g.key" class="tv-msg" :class="g.role">
+      <header class="tv-head" data-nosel>
+        <span class="tv-role">{{ g.role === 'user' ? t('copyReaderYou') : 'Claude' }}</span>
       </header>
 
-      <template v-for="(b, i) in m.blocks" :key="i">
-        <div
-          v-if="b.kind === 'text'"
-          class="md-body"
-          :data-bi="key(m, i)"
-          v-html="rendered[key(m, i)]?.html"
-        ></div>
-        <details v-else-if="b.kind === 'thinking'" class="tv-fold">
-          <summary data-nosel>{{ t('copyReaderThinking') }}</summary>
-          <pre class="tv-plain">{{ b.text }}</pre>
-        </details>
-        <!-- 其余一律折叠、按需展开：CLI 系统内容、形态不认识的新块（原始 JSON） -->
-        <details v-else-if="b.kind !== 'tools'" class="tv-fold">
-          <summary data-nosel>{{ foldTitle(b) }}</summary>
-          <pre class="tv-plain">{{ b.text }}</pre>
-        </details>
-        <!-- 工具组：连续调用合成一块（「N 个工具调用」），展开后每次调用带自己的输出 -->
-        <details v-else class="tv-fold">
-          <summary data-nosel>{{ toolsTitle(b) }}</summary>
-          <TranscriptToolCall
-            v-for="(c, ci) in b.children ?? []"
-            :key="ci"
-            :call="c"
-            :html="rendered[cKey(m, i, ci)]?.html"
-            :bi="cKey(m, i, ci)"
-            :titled="(b.children?.length ?? 0) > 1"
-          />
-        </details>
+      <template v-for="it in g.items" :key="it.m.id">
+        <template v-for="(b, i) in it.m.blocks" :key="i">
+          <!-- 正文块：右上角复制键（复制这一块的 markdown 源码） -->
+          <div v-if="b.kind === 'text'" class="tv-text">
+            <button
+              class="tv-btn"
+              data-nosel
+              :aria-label="t('selectModeCopy')"
+              @click.stop="flashCopy(b.text, key(it.m, i))"
+            >
+              <svg v-if="copiedKey === key(it.m, i)" viewBox="0 0 16 16" width="15" height="15"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M3 8.5l3.2 3.2L13 5"/></svg>
+              <svg v-else viewBox="0 0 16 16" width="15" height="15"><path fill="none" stroke="currentColor" stroke-width="1.4" d="M5.5 5.5V3.2c0-.7.5-1.2 1.2-1.2h6.1c.7 0 1.2.5 1.2 1.2v6.1c0 .7-.5 1.2-1.2 1.2h-2.3M3.2 5.5h6.1c.7 0 1.2.5 1.2 1.2v6.1c0 .7-.5 1.2-1.2 1.2H3.2c-.7 0-1.2-.5-1.2-1.2V6.7c0-.7.5-1.2 1.2-1.2z"/></svg>
+            </button>
+            <div class="md-body" :data-bi="key(it.m, i)" v-html="rendered[key(it.m, i)]?.html"></div>
+          </div>
+          <details v-else-if="b.kind === 'thinking'" class="tv-fold">
+            <summary data-nosel>{{ t('copyReaderThinking') }}</summary>
+            <pre class="tv-plain">{{ b.text }}</pre>
+          </details>
+          <!-- 其余一律折叠、按需展开：CLI 系统内容、形态不认识的新块（原始 JSON） -->
+          <details v-else-if="b.kind !== 'tools'" class="tv-fold">
+            <summary data-nosel>{{ foldTitle(b) }}</summary>
+            <pre class="tv-plain">{{ b.text }}</pre>
+          </details>
+          <!-- 工具组：连续调用合成一块（「N 个工具调用」），展开后每次调用带自己的输出 -->
+          <details v-else class="tv-fold">
+            <summary data-nosel>{{ toolsTitle(b) }}</summary>
+            <TranscriptToolCall
+              v-for="(c, ci) in b.children ?? []"
+              :key="ci"
+              :call="c"
+              :html="rendered[cKey(it.m, i, ci)]?.html"
+              :bi="cKey(it.m, i, ci)"
+              :titled="(b.children?.length ?? 0) > 1"
+            />
+          </details>
+        </template>
       </template>
     </section>
   </div>
@@ -52,11 +53,12 @@
 /**
  * transcript 消息视图（复制阅读器「原文」模式）：
  * - 正文按 markdown 渲染（表格 / 公式 / 高亮），长按选择复制的是看到的文字
- * - 整条消息的复制键 → markdown 源码；代码块（含 diff、Write 整文件）的复制键 → 代码本身
+ * - 正文块的复制键 → 这一块的 markdown 源码；代码块（含 diff、Write 整文件）的复制键 → 代码本身
+ * - 连续的 Claude 回复归成一节，只在节首带一次「Claude」标签
  * - thinking 默认折叠；工具调用按 tool_use_id 带上输出，连续调用合成「N 个工具调用」一块
  * - CLI 系统内容（通知、压缩摘要、命令回显）与形态不认识的新块一律折叠，按需展开
  */
-import { ref, shallowRef, watch, nextTick } from 'vue'
+import { ref, shallowRef, computed, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { copyText as copyToClipboard } from '@/api/platform'
 import type { TranscriptBlock, TranscriptMessage } from '@/types'
@@ -75,6 +77,25 @@ let copiedTimer: number | null = null
 const key = (m: TranscriptMessage, i: number) => `${m.id}:${i}`
 const cKey = (m: TranscriptMessage, i: number, ci: number) => `${m.id}:${i}.${ci}`
 
+/** 一节：连续的用户消息，或连续的 Claude 回复（系统内容 / 孤儿工具输出夹在
+ *  中间不打断）。key 取节首消息 id——向上翻页只在前面插消息，已有节的 key 不变 */
+interface Group {
+  key: string
+  role: 'user' | 'assistant'
+  items: { m: TranscriptMessage }[]
+}
+
+const groups = computed<Group[]>(() => {
+  const out: Group[] = []
+  for (const m of props.messages) {
+    const role: Group['role'] = m.role === 'user' ? 'user' : 'assistant'
+    const last = out[out.length - 1]
+    if (last && last.role === role) last.items.push({ m })
+    else out.push({ key: m.id, role, items: [{ m }] })
+  }
+  return out
+})
+
 /** 折叠块标题：系统内容 / 压缩摘要 / 其他内容（带原始类型名），未知的块类型显示类型名 */
 function foldTitle(b: TranscriptBlock): string {
   if (b.kind === 'system') return b.title === 'compact' ? t('copyReaderCompact') : t('copyReaderSystem')
@@ -91,14 +112,6 @@ function toolsTitle(b: TranscriptBlock): string {
     return c.title || t('copyReaderResult')
   }
   return t('copyReaderTools', { n: children.length })
-}
-
-/** 整条消息的源码：正文块按空行拼接（代码块已在源码里） */
-function messageSource(m: TranscriptMessage): string {
-  return m.blocks
-    .filter(b => b.kind === 'text')
-    .map(b => b.text)
-    .join('\n\n')
 }
 
 /** 渲染依赖较重，按需加载后再建 HTML。只渲染新出现的块（向上翻页不断在前面
@@ -165,7 +178,6 @@ function onClick(e: MouseEvent) {
 .tv-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   min-height: 28px;
   margin-bottom: 4px;
 }
@@ -176,8 +188,20 @@ function onClick(e: MouseEvent) {
   color: var(--accent-secondary);
 }
 
-.tv-btn {
+/* 正文块：复制键浮在右上角；首段右侧留出按钮的位置，文字不从按钮底下穿过 */
+.tv-text {
   position: relative;
+}
+
+.tv-msg :deep(.tv-text .md-body > :first-child:not(.md-code)) {
+  padding-right: 40px;
+}
+
+.tv-btn {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -376,6 +400,19 @@ function onClick(e: MouseEvent) {
 .tv-msg :deep(.md-copy[data-copied="1"]::before) {
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='M3 8.5l3.2 3.2L13 5'/%3E%3C/svg%3E") center / contain no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='M3 8.5l3.2 3.2L13 5'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+/* diff 行首标记：只是标记，选中时跳过（data-nosel） */
+.tv-msg :deep(.diff-sign.add) {
+  color: var(--status-success);
+}
+
+.tv-msg :deep(.diff-sign.del) {
+  color: var(--status-error);
+}
+
+.tv-msg :deep(.diff-sign.ctx) {
+  opacity: 0.45;
 }
 
 .tv-msg :deep(.md-code pre) {

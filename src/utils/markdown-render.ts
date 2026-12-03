@@ -3,7 +3,8 @@
  *
  * 渲染结果里的文本仍是纯文本节点（高亮只上色），所以长按选择拿到的就是
  * 看到的文字；markdown 源码只经「块复制键」取（renderMarkdown 返回的 codes
- * 与 HTML 里 data-copy 序号一一对应）。
+ * 与 HTML 里 data-copy 序号一一对应）。代码块里的纯标记（diff 行首的 + - 空格）
+ * 包在 data-nosel 里，不进选区。
  *
  * 依赖较重（KaTeX + highlight.js），调用方用动态 import 按需加载。
  */
@@ -39,13 +40,32 @@ function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
 
+/** diff 逐行渲染：行首的 + / - / 空格只是标记，包进 data-nosel——看得见、按语法着色，
+ *  但不进选区（选中复制得到纯内容）。文件头两行的 --- / +++ 是文件名不是内容 */
+function renderDiffLines(content: string): string {
+  return content.split('\n').map((line, i) => {
+    const sign = line[0] ?? ''
+    if (i < 2 && /^(---|\+\+\+) /.test(line)) {
+      return `<span class="diff-sign hljs-meta">${escapeHtml(line)}</span>`
+    }
+    if (sign === '+' || sign === '-' || sign === ' ') {
+      const cls = sign === '+' ? 'add' : sign === '-' ? 'del' : 'ctx'
+      return `<span class="diff-sign ${cls}" data-nosel>${escapeHtml(sign)}</span>${escapeHtml(line.slice(1))}`
+    }
+    if (line.startsWith('@@')) return `<span class="hljs-meta">${escapeHtml(line)}</span>`
+    return escapeHtml(line)
+  }).join('\n')
+}
+
 /** 渲染一段代码为带「复制」键的代码块；codes 追加原文 */
 function renderCode(content: string, lang: string, codes: string[]): string {
   let body: string
   try {
-    body = lang && hljs.getLanguage(lang)
-      ? hljs.highlight(content, { language: lang, ignoreIllegals: true }).value
-      : escapeHtml(content)
+    body = lang === 'diff'
+      ? renderDiffLines(content)
+      : lang && hljs.getLanguage(lang)
+        ? hljs.highlight(content, { language: lang, ignoreIllegals: true }).value
+        : escapeHtml(content)
   } catch {
     body = escapeHtml(content)
   }

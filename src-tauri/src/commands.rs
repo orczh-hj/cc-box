@@ -491,7 +491,7 @@ pub async fn get_session_messages(
     session_id: String,
     limit: Option<usize>,
     before: Option<String>,
-) -> Result<Option<Vec<crate::transcript::TranscriptMessage>>, String> {
+) -> Result<Option<crate::transcript::SessionMessages>, String> {
     let limit = limit.unwrap_or(40);
     crate::transcript::read_session_messages(&project_path, &session_id, limit, before.as_deref())
         .map_err(|e| e.to_string())

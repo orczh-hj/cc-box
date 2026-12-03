@@ -72,6 +72,15 @@ pub struct TranscriptMessage {
     pub blocks: Vec<TranscriptBlock>,
 }
 
+/// 一页消息 + 更早的是否还有
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionMessages {
+    pub messages: Vec<TranscriptMessage>,
+    /// 更早的消息是否还有（true 才会在滚到顶部时请求）
+    pub has_more: bool,
+}
+
 /// 读取会话最近的消息。文件不存在返回 None（调用方回退到终端快照）。
 /// `before` = 某条消息的 id：返回它之前的 `limit` 条（向上翻页）。首次读取只看
 /// 文件尾部（快）；翻页改读整个文件——尾部窗口起点的消息可能被截掉前半段，
@@ -81,7 +90,7 @@ pub fn read_session_messages(
     session_id: &str,
     limit: usize,
     before: Option<&str>,
-) -> Result<Option<Vec<TranscriptMessage>>> {
+) -> Result<Option<SessionMessages>> {
     // session_id 会拼进文件路径：只放行文件名安全字符（会话 id 是 UUID 或 agent-xxx）
     if session_id.is_empty() || !session_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         return Ok(None);
@@ -110,8 +119,12 @@ pub fn read_session_messages(
     // 翻页要整个文件，不受条数限制；首次读取只取尾部
     let msgs = parse_messages(text, if before.is_some() { usize::MAX } else { limit });
     match before {
-        None => Ok(Some(msgs)),
-        Some(before) => Ok(Some(messages_before(&msgs, limit, before))),
+        // 首次读取：窗口被截断 = 文件更早处还有内容（是否成消息由翻页时判定）
+        None => Ok(Some(SessionMessages { messages: msgs, has_more: start > 0 })),
+        Some(before) => {
+            let (page, has_more) = page_before(&msgs, limit, before);
+            Ok(Some(SessionMessages { messages: page, has_more }))
+        }
     }
 }
 
@@ -126,10 +139,20 @@ pub(crate) fn clamp_limit(limit: usize) -> usize {
     }
 }
 
-/// 锚点 `before` 之前的 `limit` 条（锚点不在列表里 = 已到最前，返回空）
-pub(crate) fn messages_before(msgs: &[TranscriptMessage], limit: usize, before: &str) -> Vec<TranscriptMessage> {
+/// 锚点 `before` 之前的 `limit` 条（锚点不在列表里 = 已到最前，返回空），
+/// 以及这页之前是否还有消息
+pub(crate) fn page_before(
+    msgs: &[TranscriptMessage],
+    limit: usize,
+    before: &str,
+) -> (Vec<TranscriptMessage>, bool) {
     let end = msgs.iter().position(|m| m.id == before).unwrap_or(0);
-    msgs[end.saturating_sub(limit)..end].to_vec()
+    let start = end.saturating_sub(limit);
+    (msgs[start..end].to_vec(), start > 0)
+}
+
+pub(crate) fn messages_before(msgs: &[TranscriptMessage], limit: usize, before: &str) -> Vec<TranscriptMessage> {
+    page_before(msgs, limit, before).0
 }
 
 /// 解析 transcript 文本，返回最近 `limit` 条消息（保持时间顺序）。

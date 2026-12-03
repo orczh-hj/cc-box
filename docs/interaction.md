@@ -163,6 +163,14 @@ if (isUndoShortcut(event)) {
 | tap 终端 | 位移 <10px 的起落 | 无自定义行为——浏览器合成 click/mousedown 透传 xterm（CLI 光标跳转等） |
 | 滚动 | touchmove 位移 ≥10px | preventDefault + 拖动量累积满一行派发一次合成 wheel（deltaY 像素，触点为有效坐标）；同时 blur 收起已弹出的软键盘 |
 | 选择复制 | 工具栏按钮打开复制阅读器 | **冻结快照 + DOM 原生选择**：`captureSnapshot` 抓 buffer 全量（scrollback+viewport，5000 行上限）→ `reflowSnapshot` 反渲染（`src/utils/terminal-reflow.ts`）→ 全屏 `<pre>`（user-select:text）展示；用户**长按唤起系统原生选择手柄**选择，「复制选中」（getSelection → copyText）/「复制全部」/「智能·原始」模式切换；`@contextmenu.stop` 放行 Android 长按菜单（阻隔 main.ts 的 PROD 全局拦截）；终端不暂停，退出重进可重抓 |
+| 复制阅读器「原文」模式 | 拿得到 transcript 时默认 | 数据源 `get_session_messages`（`transcript.rs`，返回 `{ messages, hasMore }`）；`TranscriptView` 渲染（表格 / 公式 / 高亮）。见下方「原文模式规则」 |
+
+原文模式规则（`TranscriptView` / `TerminalCopyReader`）：
+
+- **分块加载**：首次取尾部 40 条；滚到顶部以首条消息 id 为锚点取之前的 40 条插到前面，视口位置保持。`hasMore` 由后端判定（尾部窗口被截断 / 锚点之前还有消息），前端不按条数猜；渲染完内容不足一屏（滚不动）时直接请求更早的
+- **分节**：连续的用户消息、连续的 Claude 回复各归一节，标签（「你」/「Claude」）只在节首出现一次；夹在中间的系统内容、孤儿工具输出不打断 Claude 这一节
+- **复制键**：正文块右上角一个（复制该块 markdown 源码），代码块标题栏右侧一个（复制代码本身）；都带 `data-nosel` 不进选区
+- **选区只含内容**：Read 输出的行号（`N→`）、diff 行首的 `+ - 空格`、上下文行都包在 `data-nosel` 里，`selectionTextIn` 提取时跳过——看得见、不被选中。只对「复制选中」生效，系统长按菜单的原生复制仍会带上。Grep 输出（`N:内容`）按原样处理
 
 关键约束：
 

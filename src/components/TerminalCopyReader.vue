@@ -68,7 +68,7 @@ const props = defineProps<{
   truncated: boolean
   /** transcript 最近的消息（null/空 = 不可用，只给快照模式） */
   messages: TranscriptMessage[] | null
-  /** 更早的消息是否还有（true 才会在滚到顶部时请求） */
+  /** 更早的消息是否还有（true 才会在滚到顶部时请求；由后端判定） */
   hasMore?: boolean
   /** 正在加载更早的消息 */
   loading?: boolean
@@ -118,6 +118,14 @@ function scrollToBottom() {
   if (scrollRef.value) scrollRef.value.scrollTop = scrollRef.value.scrollHeight
 }
 
+/** 渲染完成后内容不足一屏（滚不动，触发不了 scroll 事件）：直接请求更早的消息，
+ *  否则短会话开头的消息永远加载不出来。clientHeight 为 0 = 还没量过布局，不判 */
+function fillIfShort() {
+  const el = scrollRef.value
+  if (!el || mode.value !== 'source' || !props.hasMore || props.loading) return
+  if (el.clientHeight > 0 && el.scrollHeight <= el.clientHeight + LOAD_MORE_THRESHOLD) emit('loadMore')
+}
+
 /** 首次渲染完成前：每次 rendered 都贴底；之后：插入旧消息后恢复原视口位置 */
 let settled = false
 /** 翻页前的视口快照（内容总高 + 滚动位置），渲染完成后据此还原 */
@@ -127,11 +135,13 @@ function onRendered() {
   if (!settled) {
     scrollToBottom()
     settled = true
+    fillIfShort()
     return
   }
   const el = scrollRef.value
   if (el && anchor) el.scrollTop = el.scrollHeight - anchor.height + anchor.top
   anchor = null
+  fillIfShort()
 }
 
 /** 滚到接近顶部 → 请求更早的消息（原文模式专属） */
