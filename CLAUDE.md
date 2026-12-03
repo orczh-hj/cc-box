@@ -190,7 +190,7 @@ npm run dev:relay          # 本地中继全链路（relay + tauri dev，改远�
 - **前端 invoke/listen 一律经 `src/api/transport.ts`**，组件禁止直接 import `@tauri-apps/api`
 - 添加新 Tauri Command：commands.rs 定义 → lib.rs 注册 → api/tauri.ts 封装（并完成检查清单登记）；新增 Tauri JS API 调用须确认 `capabilities/default.json` 有对应权限 → [docs/capabilities.md](docs/capabilities.md)
 - 修改项目后按「文档更新逻辑」同步文档；经验与偏好写入 docs/lessons.md，不往 CLAUDE.md 追加
-- **修 bug 走 `cc-box-fix-bug`、做功能走 `cc-box-feature`**（项目级 skill，`.claude/skills/`），发布走 `cc-box-release`
+- **开发任务（修 bug、做功能、分析报障）走 `cc-box-dev`**（项目级 skill，`.claude/skills/`），发布走 `cc-box-release`
 
 ### 新增功能检查清单
 
