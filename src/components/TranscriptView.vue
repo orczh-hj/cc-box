@@ -1,74 +1,134 @@
 <template>
   <div class="tv" @click="onClick">
-    <!-- 一节 = 连续的用户消息，或连续的 Claude 回复（夹在中间的系统内容 / 孤儿工具输出
-         归入 Claude 这一节）：标签只在节首出现一次，各块相邻 -->
-    <section v-for="g in groups" :key="g.key" class="tv-msg" :class="g.role">
-      <header class="tv-head" data-nosel>
-        <span class="tv-role">{{ g.role === 'user' ? t('copyReaderYou') : 'Claude' }}</span>
-      </header>
+    <!-- 压缩边界：之前的历史默认收起（原版「✻ Conversation compacted (ctrl+o for history)」） -->
+    <button v-if="hiddenCount > 0" class="tv-cut" data-nosel @click="showHistory = true">
+      <span>✻ Conversation compacted</span>
+      <span class="tv-cut-hint">{{ hiddenCount }} earlier {{ hiddenCount === 1 ? 'message' : 'messages' }} · show history</span>
+    </button>
 
-      <template v-for="it in g.items" :key="it.m.id">
-        <template v-for="(b, i) in it.m.blocks" :key="i">
-          <!-- 正文块：右上角复制键（复制这一块的 markdown 源码） -->
-          <div v-if="b.kind === 'text'" class="tv-text">
-            <button
-              class="tv-btn"
-              data-nosel
-              :aria-label="t('selectModeCopy')"
-              @click.stop="flashCopy(b.text, key(it.m, i))"
-            >
-              <svg v-if="copiedKey === key(it.m, i)" viewBox="0 0 16 16" width="15" height="15"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M3 8.5l3.2 3.2L13 5"/></svg>
-              <svg v-else viewBox="0 0 16 16" width="15" height="15"><path fill="none" stroke="currentColor" stroke-width="1.4" d="M5.5 5.5V3.2c0-.7.5-1.2 1.2-1.2h6.1c.7 0 1.2.5 1.2 1.2v6.1c0 .7-.5 1.2-1.2 1.2h-2.3M3.2 5.5h6.1c.7 0 1.2.5 1.2 1.2v6.1c0 .7-.5 1.2-1.2 1.2H3.2c-.7 0-1.2-.5-1.2-1.2V6.7c0-.7.5-1.2 1.2-1.2z"/></svg>
-            </button>
-            <div class="md-body" :data-bi="key(it.m, i)" v-html="rendered[key(it.m, i)]?.html"></div>
-          </div>
-          <details v-else-if="b.kind === 'thinking'" class="tv-fold">
-            <summary data-nosel>{{ t('copyReaderThinking') }}</summary>
-            <pre class="tv-plain">{{ b.text }}</pre>
-          </details>
-          <!-- 其余一律折叠、按需展开：CLI 系统内容、形态不认识的新块（原始 JSON） -->
-          <details v-else-if="b.kind !== 'tools'" class="tv-fold">
-            <summary data-nosel>{{ foldTitle(b) }}</summary>
-            <pre class="tv-plain">{{ b.text }}</pre>
-          </details>
-          <!-- 工具组：连续调用合成一块（「N 个工具调用」），展开后每次调用带自己的输出 -->
-          <details v-else class="tv-fold">
-            <summary data-nosel>{{ toolsTitle(b) }}</summary>
-            <TranscriptToolCall
-              v-for="(c, ci) in b.children ?? []"
-              :key="ci"
-              :call="c"
-              :html="rendered[cKey(it.m, i, ci)]?.html"
-              :bi="cKey(it.m, i, ci)"
-              :titled="(b.children?.length ?? 0) > 1"
-            />
-          </details>
-        </template>
+    <template v-for="m in shown" :key="m.id">
+      <template v-for="(b, i) in m.blocks" :key="i">
+        <!-- 用户发言：背景块区分，正文纯文本不渲染 markdown；超长时头尾各留一截（原版 UserPromptMessage） -->
+        <div
+          v-if="b.kind === 'text' && m.role === 'user'"
+          :id="userAnchorId(m)"
+          class="tv-user"
+          :class="{ 'is-flash': flashId === m.id }"
+        >
+          <span v-if="timeOf(m)" class="tv-time" data-nosel>{{ timeOf(m) }}</span>
+          <div class="tv-user-text">{{ userParts(b.text)?.[0] ?? b.text }}</div>
+          <div v-if="userParts(b.text)" class="tv-omit" data-nosel>… +{{ userParts(b.text)![1] }} lines …</div>
+          <div v-if="userParts(b.text)" class="tv-user-text">{{ userParts(b.text)![2] }}</div>
+        </div>
+
+        <!-- Claude 正文：圆点 + markdown（表格 / 公式 / 高亮）；右上角复制键复制这一块的 markdown 源码 -->
+        <div v-else-if="b.kind === 'text'" class="tv-text">
+          <span class="tv-dot" data-nosel>{{ dot }}</span>
+          <button
+            class="tv-btn"
+            data-nosel
+            :aria-label="t('selectModeCopy')"
+            @click.stop="flashCopy(b.text, key(m, i))"
+          >
+            <svg v-if="copiedKey === key(m, i)" viewBox="0 0 16 16" width="15" height="15"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M3 8.5l3.2 3.2L13 5"/></svg>
+            <svg v-else viewBox="0 0 16 16" width="15" height="15"><path fill="none" stroke="currentColor" stroke-width="1.4" d="M5.5 5.5V3.2c0-.7.5-1.2 1.2-1.2h6.1c.7 0 1.2.5 1.2 1.2v6.1c0 .7-.5 1.2-1.2 1.2h-2.3M3.2 5.5h6.1c.7 0 1.2.5 1.2 1.2v6.1c0 .7-.5 1.2-1.2 1.2H3.2c-.7 0-1.2-.5-1.2-1.2V6.7c0-.7.5-1.2 1.2-1.2z"/></svg>
+          </button>
+          <div class="md-body" :data-bi="key(m, i)" v-html="rendered[key(m, i)]?.html"></div>
+        </div>
+
+        <!-- 思考：一行收起（原版「∴ Thinking (ctrl+o to expand)」），展开后灰色斜体渲染全文 -->
+        <details v-else-if="b.kind === 'thinking'" class="tv-think">
+          <summary data-nosel>∴ Thinking</summary>
+          <div class="md-body tv-think-body" v-html="rendered[key(m, i)]?.html"></div>
+        </details>
+
+        <!-- 读 / 搜索折叠组：连续的 Read / Grep / Glob 合成一行汇总（原版「Read 2 files, Searched for 3 patterns」） -->
+        <details v-else-if="b.kind === 'tools' && groupSummary(b)" class="tv-group">
+          <summary data-nosel>
+            <span class="tv-group-dot">{{ dot }}</span>
+            <span class="tv-group-text">{{ groupSummary(b) }}</span>
+            <span v-if="groupHint(b)" class="tv-group-hint">{{ groupHint(b) }}</span>
+          </summary>
+          <TranscriptToolCall
+            v-for="(c, ci) in b.children ?? []"
+            :key="ci"
+            :call="c"
+            :html="rendered[cKey(m, i, ci)]?.html"
+            :bi="cKey(m, i, ci)"
+            :cwd="cwd"
+          />
+        </details>
+        <!-- 其他工具：逐条显示，调用行 + 结果行 -->
+        <TranscriptToolCall
+          v-else-if="b.kind === 'tools' && b.children?.length"
+          :call="b.children[0]"
+          :html="rendered[cKey(m, i, 0)]?.html"
+          :bi="cKey(m, i, 0)"
+          :cwd="cwd"
+        />
+
+        <!-- CLI 系统内容（通知、压缩摘要、命令回显）与形态不认识的新块：折叠，按需展开 -->
+        <details v-else-if="b.kind === 'system' || b.kind === 'other'" class="tv-fold">
+          <summary data-nosel>{{ foldTitle(b) }}</summary>
+          <pre class="tv-plain">{{ b.text }}</pre>
+        </details>
+
+        <!-- API 错误：红色，超长截断（原版 1000 字符），点击展开全文 -->
+        <div v-else-if="b.kind === 'error' || b.kind === 'api_error'" class="tv-notice is-error" @click="toggleError(key(m, i))">
+          {{ errorText(b.text, key(m, i)) }}
+        </div>
+
+        <!-- 用户中断（Esc） -->
+        <div v-else-if="b.kind === 'interrupt'" class="tv-notice">Interrupted · What should Claude do instead?</div>
+
+        <!-- 轮次耗时：原版动词随机取自 TURN_COMPLETION_VERBS，这里按消息 id 取定（刷新不变） -->
+        <div v-else-if="b.kind === 'duration'" class="tv-notice">
+          <span data-nosel>✻ </span>{{ verb(m.id) }} for {{ formatDuration(Number(b.text) || 0) }}
+        </div>
+
+        <!-- 压缩边界本身（历史已展开时）：一行分隔 -->
+        <div v-else-if="b.kind === 'boundary'" class="tv-notice">
+          <span data-nosel>✻ </span>Conversation compacted
+        </div>
       </template>
-    </section>
+    </template>
   </div>
 </template>
 
 <script setup lang="ts">
 /**
- * transcript 消息视图（复制阅读器「原文」模式）：
+ * transcript 消息视图（阅读器「原文」模式）。内容组织照搬 Claude Code 终端：
+ * - 用户发言用背景块区分（没有角色标签），Claude 正文带圆点 `⏺` / `●`
+ * - 思考、工具输出默认收起，点击展开（= 原版 ctrl+o 的完整视图）
+ * - 相邻的读 / 搜索类工具调用合成一行汇总；其他工具逐条显示
+ * - 压缩（compact）之前的历史默认收起，从边界处展开
  * - 正文按 markdown 渲染（表格 / 公式 / 高亮），长按选择复制的是看到的文字
- * - 正文块的复制键 → 这一块的 markdown 源码；代码块（含 diff、Write 整文件）的复制键 → 代码本身
- * - 连续的 Claude 回复归成一节，只在节首带一次「Claude」标签
- * - thinking 默认折叠；工具调用按 tool_use_id 带上输出，连续调用合成「N 个工具调用」一块
- * - CLI 系统内容（通知、压缩摘要、命令回显）与形态不认识的新块一律折叠，按需展开
+ * JSONL 里没有的（进行中、权限确认、spinner）不显示。
  */
 import { ref, shallowRef, computed, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { copyText as copyToClipboard } from '@/api/platform'
+import { isMac } from '@/utils/platform'
 import type { TranscriptBlock, TranscriptMessage } from '@/types'
 import type { RenderedMarkdown } from '@/utils/markdown-render'
+import { collapseGroupSummary, formatDuration, toolUseSummary } from '@/utils/transcriptSummary'
 import TranscriptToolCall from './TranscriptToolCall.vue'
 
-const props = defineProps<{ messages: TranscriptMessage[] }>()
-/** 内容渲染完（高度已定）——阅读器据此滚到底部 */
-const emit = defineEmits<{ rendered: [] }>()
+const props = defineProps<{
+  messages: TranscriptMessage[]
+  /** 项目目录：工具的文件路径写成相对路径 */
+  cwd?: string
+  /** 刚从左侧灰点跳转过来的用户发言 id：短暂高亮 */
+  flashId?: string
+}>()
+/** 内容渲染完（高度已定）——阅读器据此滚动 */
+const emit = defineEmits<{ rendered: []; historyHidden: [hidden: boolean]; anchors: [ids: string[]] }>()
 const { t } = useI18n()
+
+/** 用户发言块的锚点 id（左侧灰点跳转用） */
+const userAnchorId = (m: TranscriptMessage) => `tv-user-${m.id.replace(/[^\w-]/g, '_')}`
+
+const dot = isMac ? '⏺' : '●'
 
 const rendered = shallowRef<Record<string, RenderedMarkdown>>({})
 const copiedKey = ref('')
@@ -77,45 +137,112 @@ let copiedTimer: number | null = null
 const key = (m: TranscriptMessage, i: number) => `${m.id}:${i}`
 const cKey = (m: TranscriptMessage, i: number, ci: number) => `${m.id}:${i}.${ci}`
 
-/** 一节：连续的用户消息，或连续的 Claude 回复（系统内容 / 孤儿工具输出夹在
- *  中间不打断）。key 取节首消息 id——向上翻页只在前面插消息，已有节的 key 不变 */
-interface Group {
-  key: string
-  role: 'user' | 'assistant'
-  items: { m: TranscriptMessage }[]
+// ===== 压缩边界 =====
+
+/** 压缩边界：`compact_boundary` 系统行，或带 isCompactSummary 的摘要（旧文件没有边界行） */
+const isBoundary = (b: TranscriptBlock) => b.kind === 'boundary' || (b.kind === 'system' && b.title === 'compact')
+
+/** 最近一次压缩所在的消息下标；没有压缩过为 -1 */
+const cut = computed(() => props.messages.findLastIndex(m => m.blocks.some(isBoundary)))
+
+/** 压缩之前的历史是否展开（默认收起，与原版一致） */
+const showHistory = ref(false)
+
+/** 最近一次压缩换了位置（又压缩了一次）→ 重新收起。向上翻页翻出更早的边界不算 */
+watch(
+  () => (cut.value >= 0 ? props.messages[cut.value]?.id : ''),
+  (id, old) => {
+    if (id && id !== old) showHistory.value = false
+  },
+)
+
+const shown = computed(() =>
+  showHistory.value || cut.value < 0 ? props.messages : props.messages.slice(cut.value),
+)
+/** 被收起的压缩前消息条数 */
+const hiddenCount = computed(() => (showHistory.value || cut.value < 0 ? 0 : cut.value))
+
+/** 当前显示着的用户发言（左侧灰点列表的数据）；锚点 id 与消息 id 的对应见 userAnchorId */
+watch(
+  () => shown.value.filter(m => m.role === 'user' && m.blocks.some(b => b.kind === 'text')).map(m => m.id),
+  ids => emit('anchors', ids),
+  { immediate: true },
+)
+
+// 历史收起时不向上翻页（翻出来的也看不见）
+watch(hiddenCount, n => emit('historyHidden', n > 0), { immediate: true })
+
+// ===== 工具 =====
+
+function groupSummary(b: TranscriptBlock): string | null {
+  return collapseGroupSummary(b.children ?? [])
 }
 
-const groups = computed<Group[]>(() => {
-  const out: Group[] = []
-  for (const m of props.messages) {
-    const role: Group['role'] = m.role === 'user' ? 'user' : 'assistant'
-    const last = out[out.length - 1]
-    if (last && last.role === role) last.items.push({ m })
-    else out.push({ key: m.id, role, items: [{ m }] })
-  }
-  return out
-})
+/** 汇总行行尾带最近一次读的路径 / 搜索的模式（原版折叠组的提示） */
+function groupHint(b: TranscriptBlock): string {
+  const last = b.children?.[b.children.length - 1]
+  return last ? toolUseSummary(last.name, last.input, props.cwd) : ''
+}
 
-/** 折叠块标题：系统内容 / 压缩摘要 / 其他内容（带原始类型名），未知的块类型显示类型名 */
+// ===== 错误 =====
+
+/** 原版 MAX_API_ERROR_CHARS */
+const ERROR_MAX = 1000
+const openErrors = ref(new Set<string>())
+
+function errorText(text: string, k: string): string {
+  return text.length > ERROR_MAX && !openErrors.value.has(k) ? `${text.slice(0, ERROR_MAX)}…` : text
+}
+
+function toggleError(k: string) {
+  const next = new Set(openErrors.value)
+  if (next.has(k)) next.delete(k)
+  else next.add(k)
+  openErrors.value = next
+}
+
+// ===== 用户发言 =====
+
+/** 原版 UserPromptMessage 的截断阈值：超过 1 万字符时头尾各留 2500 */
+const USER_MAX = 10_000
+const USER_KEEP = 2_500
+
+/** [头, 省略的行数, 尾]；不超长为 null */
+function userParts(text: string): [string, number, string] | null {
+  if (text.length <= USER_MAX) return null
+  const omitted = text.slice(USER_KEEP, text.length - USER_KEEP)
+  return [text.slice(0, USER_KEEP), Math.max(1, omitted.split('\n').length), text.slice(-USER_KEEP)]
+}
+
+/** 用户发言的时间：当天只给时分，更早的带月日 */
+function timeOf(m: TranscriptMessage): string {
+  if (!m.timestamp) return ''
+  const d = new Date(m.timestamp)
+  if (Number.isNaN(d.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`
+  return d.toDateString() === new Date().toDateString() ? hm : `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}`
+}
+
+// ===== 轮次耗时 =====
+
+/** 原版 TURN_COMPLETION_VERBS */
+const TURN_VERBS = ['Baked', 'Brewed', 'Churned', 'Cogitated', 'Cooked', 'Crunched', 'Sautéed', 'Worked']
+
+function verb(id: string): string {
+  let h = 0
+  for (let k = 0; k < id.length; k++) h = (h * 31 + id.charCodeAt(k)) >>> 0
+  return TURN_VERBS[h % TURN_VERBS.length]
+}
+
+/** 折叠块标题：系统内容 / 压缩摘要 / 其他内容（带原始类型名） */
 function foldTitle(b: TranscriptBlock): string {
   if (b.kind === 'system') return b.title === 'compact' ? t('copyReaderCompact') : t('copyReaderSystem')
-  if (b.kind === 'other') return b.title ? `${t('copyReaderOther')} · ${b.title}` : t('copyReaderOther')
-  return b.title || b.kind
-}
-
-/** 工具组标题：单个调用直接用它的标题；多个 → 「N 个工具调用」 */
-function toolsTitle(b: TranscriptBlock): string {
-  const children = b.children ?? []
-  if (children.length === 1) {
-    const c = children[0]
-    if (c.kind === 'diff') return `Edit ${c.title}`
-    return c.title || t('copyReaderResult')
-  }
-  return t('copyReaderTools', { n: children.length })
+  return b.title ? `${t('copyReaderOther')} · ${b.title}` : t('copyReaderOther')
 }
 
 /** 渲染依赖较重，按需加载后再建 HTML。只渲染新出现的块（向上翻页不断在前面
- *  插入消息，已渲染的不重算） */
+ *  插消息，已渲染的不重算） */
 watch(
   () => props.messages,
   async msgs => {
@@ -123,7 +250,7 @@ watch(
     const out: Record<string, RenderedMarkdown> = { ...rendered.value }
     for (const m of msgs) {
       m.blocks.forEach((b: TranscriptBlock, i: number) => {
-        if (b.kind === 'text') {
+        if (b.kind === 'text' || b.kind === 'thinking') {
           if (!(key(m, i) in out)) out[key(m, i)] = renderMarkdown(b.text)
         } else if (b.kind === 'tools') {
           (b.children ?? []).forEach((c, ci) => {
@@ -147,6 +274,7 @@ async function flashCopy(text: string, k: string) {
   if (copiedTimer) window.clearTimeout(copiedTimer)
   copiedTimer = window.setTimeout(() => (copiedKey.value = ''), 1500)
 }
+
 /** 代码块复制键（v-html 内的按钮，事件委托到根）。按钮是 v-html 生成的不受响应式
  *  管辖，复制反馈直接改它的 data-copied 属性（样式换成打勾） */
 function onClick(e: MouseEvent) {
@@ -164,36 +292,98 @@ function onClick(e: MouseEvent) {
 <style scoped>
 .tv {
   padding-bottom: 24px;
+  font-size: 14px;
 }
 
-.tv-msg {
-  padding: 10px 0 14px;
-  border-bottom: 1px solid var(--border-light);
+/* 块与块之间留白；同一条消息里相邻的正文块（流式拆行后再合并的除外）也一样 */
+.tv > * + * {
+  margin-top: 10px;
 }
 
-.tv-msg.user .md-body {
-  color: var(--text-secondary);
+.tv .md-body {
+  color: var(--text-primary);
 }
 
-.tv-head {
+/* ===== 压缩边界 ===== */
+
+.tv-cut {
   display: flex;
-  align-items: center;
-  min-height: 28px;
-  margin-bottom: 4px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  width: 100%;
+  padding: 8px 10px;
+  margin: 0 0 12px;
+  border: 1px dashed var(--border-color);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
-.tv-role {
-  font-size: 12px;
-  font-weight: 600;
+.tv-cut-hint {
   color: var(--accent-secondary);
 }
 
-/* 正文块：复制键浮在右上角；首段右侧留出按钮的位置，文字不从按钮底下穿过 */
-.tv-text {
-  position: relative;
+/* ===== 用户发言 ===== */
+
+.tv-user {
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  transition: background-color 0.4s ease;
 }
 
-.tv-msg :deep(.tv-text .md-body > :first-child:not(.md-code)) {
+/* 从左侧灰点跳转过来：短暂高亮 */
+.tv-user.is-flash {
+  background: var(--hover-bg);
+  box-shadow: 0 0 0 2px var(--accent-color);
+}
+
+.tv-time {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.tv-user-text {
+  font-size: 15px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+}
+
+.tv-omit {
+  padding: 4px 0;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+/* ===== Claude 正文 ===== */
+
+/* 圆点占一列，正文从第二列起；复制键浮在右上角，首段右侧留出按钮的位置 */
+.tv-text {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1.6em minmax(0, 1fr);
+}
+
+.tv-dot {
+  color: var(--text-primary);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.tv :deep(.tv-text .md-body > :first-child:not(.md-code)) {
   padding-right: 40px;
 }
 
@@ -217,7 +407,7 @@ function onClick(e: MouseEvent) {
 
 /* 触屏点击区域扩到约 44px（视觉大小不变） */
 .tv-btn::after,
-.tv-msg :deep(.md-copy)::after {
+.tv :deep(.md-copy)::after {
   content: '';
   position: absolute;
   inset: -8px;
@@ -227,8 +417,69 @@ function onClick(e: MouseEvent) {
   background: var(--hover-bg);
 }
 
+/* ===== 思考 ===== */
+
+.tv-think {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.tv-think summary,
+.tv-group summary,
+.tv-fold summary {
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.tv-think summary::-webkit-details-marker,
+.tv-group summary::-webkit-details-marker,
+.tv-fold summary::-webkit-details-marker {
+  display: none;
+}
+
+.tv-think summary {
+  font-style: italic;
+}
+
+.tv-think-body {
+  margin: 4px 0 0 1.6em;
+  font-style: italic;
+  color: var(--text-secondary);
+}
+
+/* ===== 读 / 搜索折叠组 ===== */
+
+.tv-group summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  color: var(--text-secondary);
+}
+
+.tv-group-dot {
+  width: 1.6em;
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.tv-group-text {
+  min-width: 0;
+}
+
+.tv-group-hint {
+  color: var(--text-tertiary);
+}
+
+.tv-group[open] > :deep(.tc) {
+  margin-left: 1.6em;
+}
+
+/* ===== 系统内容 / 其他内容 ===== */
+
 .tv-fold {
-  margin: 6px 0;
   border: 1px solid var(--border-light);
   border-radius: 8px;
   background: var(--bg-secondary);
@@ -253,60 +504,74 @@ function onClick(e: MouseEvent) {
   color: var(--text-secondary);
 }
 
+/* ===== 提示行（中断 / 轮次耗时 / 压缩边界）===== */
+
+.tv-notice {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.tv-notice.is-error {
+  color: var(--status-error);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
 /* ===== markdown 正文 ===== */
-.tv-msg :deep(.md-body) {
+.tv :deep(.md-body) {
   font-size: 15px;
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
 
-.tv-msg :deep(.md-body > :first-child) {
+.tv :deep(.md-body > :first-child) {
   margin-top: 0;
 }
 
-.tv-msg :deep(.md-body p),
-.tv-msg :deep(.md-body ul),
-.tv-msg :deep(.md-body ol),
-.tv-msg :deep(.md-body blockquote),
-.tv-msg :deep(.md-body pre),
-.tv-msg :deep(.md-body .katex-display) {
+.tv :deep(.md-body p),
+.tv :deep(.md-body ul),
+.tv :deep(.md-body ol),
+.tv :deep(.md-body blockquote),
+.tv :deep(.md-body pre),
+.tv :deep(.md-body .katex-display) {
   margin: 0 0 10px;
 }
 
-.tv-msg :deep(.md-body ul),
-.tv-msg :deep(.md-body ol) {
+.tv :deep(.md-body ul),
+.tv :deep(.md-body ol) {
   padding-left: 22px;
 }
 
-.tv-msg :deep(.md-body li) {
+.tv :deep(.md-body li) {
   margin: 2px 0;
 }
 
-.tv-msg :deep(.md-body li > p) {
+.tv :deep(.md-body li > p) {
   margin: 0;
 }
 
-.tv-msg :deep(.md-body h1),
-.tv-msg :deep(.md-body h2),
-.tv-msg :deep(.md-body h3),
-.tv-msg :deep(.md-body h4) {
+.tv :deep(.md-body h1),
+.tv :deep(.md-body h2),
+.tv :deep(.md-body h3),
+.tv :deep(.md-body h4) {
   margin: 14px 0 8px;
   font-size: 16px;
   font-weight: 600;
   line-height: 1.4;
 }
 
-.tv-msg :deep(.md-body blockquote) {
+.tv :deep(.md-body blockquote) {
   padding-left: 10px;
   border-left: 3px solid var(--border-color);
   color: var(--text-secondary);
 }
 
-.tv-msg :deep(.md-body a) {
+.tv :deep(.md-body a) {
   color: var(--accent-secondary);
 }
 
-.tv-msg :deep(.md-body code:not(.hljs)) {
+.tv :deep(.md-body code:not(.hljs)) {
   padding: 1px 5px;
   border-radius: 4px;
   background: var(--bg-secondary);
@@ -314,14 +579,14 @@ function onClick(e: MouseEvent) {
   font-size: 0.88em;
 }
 
-.tv-msg :deep(.md-body hr) {
+.tv :deep(.md-body hr) {
   margin: 12px 0;
   border: none;
   border-top: 1px solid var(--border-color);
 }
 
 /* 表格：块内横向滚动，不撑破窄屏 */
-.tv-msg :deep(.md-body table) {
+.tv :deep(.md-body table) {
   display: block;
   max-width: 100%;
   margin: 0 0 10px;
@@ -330,24 +595,20 @@ function onClick(e: MouseEvent) {
   font-size: 13.5px;
 }
 
-.tv-msg :deep(.md-body th),
-.tv-msg :deep(.md-body td) {
+.tv :deep(.md-body th),
+.tv :deep(.md-body td) {
   padding: 5px 10px;
   border: 1px solid var(--border-color);
   white-space: nowrap;
 }
 
-.tv-msg :deep(.md-body th) {
+.tv :deep(.md-body th) {
   background: var(--bg-secondary);
   font-weight: 600;
 }
 
-.tv-msg :deep(.md-body img) {
-  max-width: 100%;
-}
-
 /* 代码块：标题栏（语言 + 复制键）不参与选择，正文横向滚动 */
-.tv-msg :deep(.md-code) {
+.tv :deep(.md-code) {
   margin: 0 0 10px;
   border: 1px solid var(--border-light);
   border-radius: 8px;
@@ -355,7 +616,7 @@ function onClick(e: MouseEvent) {
   overflow: hidden;
 }
 
-.tv-msg :deep(.md-code-head) {
+.tv :deep(.md-code-head) {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -364,12 +625,12 @@ function onClick(e: MouseEvent) {
   border-bottom: 1px solid var(--border-light);
 }
 
-.tv-msg :deep(.md-code-lang) {
+.tv :deep(.md-code-lang) {
   font-size: 11px;
   color: var(--text-tertiary);
 }
 
-.tv-msg :deep(.md-copy) {
+.tv :deep(.md-copy) {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -383,7 +644,7 @@ function onClick(e: MouseEvent) {
   cursor: pointer;
 }
 
-.tv-msg :deep(.md-copy::before) {
+.tv :deep(.md-copy::before) {
   content: '';
   width: 14px;
   height: 14px;
@@ -393,36 +654,36 @@ function onClick(e: MouseEvent) {
 }
 
 /* 代码块复制成功：图标换成打勾（脚本在按钮上设 data-copied，1.5 秒后移除） */
-.tv-msg :deep(.md-copy[data-copied="1"]) {
+.tv :deep(.md-copy[data-copied="1"]) {
   color: var(--status-success);
 }
 
-.tv-msg :deep(.md-copy[data-copied="1"]::before) {
+.tv :deep(.md-copy[data-copied="1"]::before) {
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='M3 8.5l3.2 3.2L13 5'/%3E%3C/svg%3E") center / contain no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='M3 8.5l3.2 3.2L13 5'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 
 /* diff 行首标记：只是标记，选中时跳过（data-nosel） */
-.tv-msg :deep(.diff-sign.add) {
+.tv :deep(.diff-sign.add) {
   color: var(--status-success);
 }
 
-.tv-msg :deep(.diff-sign.del) {
+.tv :deep(.diff-sign.del) {
   color: var(--status-error);
 }
 
-.tv-msg :deep(.diff-sign.ctx) {
+.tv :deep(.diff-sign.ctx) {
   opacity: 0.45;
 }
 
-.tv-msg :deep(.md-code pre) {
+.tv :deep(.md-code pre) {
   margin: 0;
   padding: 8px 10px;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
 }
 
-.tv-msg :deep(.md-code code) {
+.tv :deep(.md-code code) {
   display: block;
   min-width: max-content;
   padding: 0;
@@ -435,50 +696,50 @@ function onClick(e: MouseEvent) {
 }
 
 /* ===== 高亮配色（跟随主题变量） ===== */
-.tv-msg :deep(.hljs-comment),
-.tv-msg :deep(.hljs-quote) {
+.tv :deep(.hljs-comment),
+.tv :deep(.hljs-quote) {
   color: var(--text-tertiary);
   font-style: italic;
 }
 
-.tv-msg :deep(.hljs-keyword),
-.tv-msg :deep(.hljs-selector-tag),
-.tv-msg :deep(.hljs-meta) {
+.tv :deep(.hljs-keyword),
+.tv :deep(.hljs-selector-tag),
+.tv :deep(.hljs-meta) {
   color: var(--accent-secondary);
 }
 
-.tv-msg :deep(.hljs-string),
-.tv-msg :deep(.hljs-regexp),
-.tv-msg :deep(.hljs-addition) {
+.tv :deep(.hljs-string),
+.tv :deep(.hljs-regexp),
+.tv :deep(.hljs-addition) {
   color: var(--status-success);
 }
 
-.tv-msg :deep(.hljs-number),
-.tv-msg :deep(.hljs-literal),
-.tv-msg :deep(.hljs-symbol) {
+.tv :deep(.hljs-number),
+.tv :deep(.hljs-literal),
+.tv :deep(.hljs-symbol) {
   color: var(--status-warning);
 }
 
-.tv-msg :deep(.hljs-title),
-.tv-msg :deep(.hljs-section),
-.tv-msg :deep(.hljs-name),
-.tv-msg :deep(.hljs-selector-id),
-.tv-msg :deep(.hljs-selector-class) {
+.tv :deep(.hljs-title),
+.tv :deep(.hljs-section),
+.tv :deep(.hljs-name),
+.tv :deep(.hljs-selector-id),
+.tv :deep(.hljs-selector-class) {
   color: var(--accent-primary);
   font-weight: 600;
 }
 
-.tv-msg :deep(.hljs-attr),
-.tv-msg :deep(.hljs-attribute),
-.tv-msg :deep(.hljs-variable),
-.tv-msg :deep(.hljs-template-variable),
-.tv-msg :deep(.hljs-type),
-.tv-msg :deep(.hljs-built_in),
-.tv-msg :deep(.hljs-builtin-name) {
+.tv :deep(.hljs-attr),
+.tv :deep(.hljs-attribute),
+.tv :deep(.hljs-variable),
+.tv :deep(.hljs-template-variable),
+.tv :deep(.hljs-type),
+.tv :deep(.hljs-built_in),
+.tv :deep(.hljs-builtin-name) {
   color: var(--accent-gold-dark);
 }
 
-.tv-msg :deep(.hljs-deletion) {
+.tv :deep(.hljs-deletion) {
   color: var(--status-error);
 }
 </style>

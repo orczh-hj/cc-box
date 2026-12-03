@@ -163,14 +163,22 @@ if (isUndoShortcut(event)) {
 | tap 终端 | 位移 <10px 的起落 | 无自定义行为——浏览器合成 click/mousedown 透传 xterm（CLI 光标跳转等） |
 | 滚动 | touchmove 位移 ≥10px | preventDefault + 拖动量累积满一行派发一次合成 wheel（deltaY 像素，触点为有效坐标）；同时 blur 收起已弹出的软键盘 |
 | 选择复制 | 工具栏按钮打开复制阅读器 | **冻结快照 + DOM 原生选择**：`captureSnapshot` 抓 buffer 全量（scrollback+viewport，5000 行上限）→ `reflowSnapshot` 反渲染（`src/utils/terminal-reflow.ts`）→ 全屏 `<pre>`（user-select:text）展示；用户**长按唤起系统原生选择手柄**选择，「复制选中」（getSelection → copyText）/「复制全部」/「智能·原始」模式切换；`@contextmenu.stop` 放行 Android 长按菜单（阻隔 main.ts 的 PROD 全局拦截）；终端不暂停，退出重进可重抓 |
-| 复制阅读器「原文」模式 | 拿得到 transcript 时默认 | 数据源 `get_session_messages`（`transcript.rs`，返回 `{ messages, hasMore }`）；`TranscriptView` 渲染（表格 / 公式 / 高亮）。见下方「原文模式规则」 |
+| 阅读器模式（终端右上角按钮；手机工具条「选择复制」是同一入口） | 全端 | transcript 可用时默认「原文」：把会话内容按 **Claude Code 终端的组织方式**渲染成网页（公式可渲染、手机可长按复制），打开期间自动跟随。拿不到 transcript 时回退快照模式。交互仍在终端里进行，阅读器只读。见下方「原文模式规则」 |
 
-原文模式规则（`TranscriptView` / `TerminalCopyReader`）：
+原文模式规则（`TranscriptView` / `TranscriptToolCall` / `TerminalCopyReader`）：
 
+- **内容组织照搬 Claude Code 终端，视觉细节用 Web 样式**：用户发言是背景块（没有角色标签，块内显示时间），正文纯文本不走 markdown，超 1 万字符头尾各留 2500；Claude 正文带圆点 `⏺`（mac）/ `●`，按 markdown 渲染（表格 / 公式 / 高亮）。文案用原版英文
+- **默认态 = 原版普通模式，点击展开 = 原版 ctrl+o 的完整视图**：思考收成一行 `∴ Thinking`（展开为灰色斜体全文）；工具调用是一行「圆点 + 工具名 + 括号里的参数」，下面一条缩进的引用块给结果摘要（原版 `⎿` 行）；展开看完整输出 / Edit 的 diff / Write 的整文件。文案规则移植在 `src/utils/transcriptSummary.ts`（`toolDisplayName` / `toolUseSummary` / `toolResultSummary`）
+- **折叠组**：相邻的 Read / Grep / Glob 合成一行汇总（`Read 2 files, Searched for 3 patterns`），由后端 `transcript.rs::merge_tools` 决定成组范围；其他工具（Bash、Edit…）逐条显示
+- **压缩前历史默认收起**：最近一次压缩边界之前不显示，边界处一行 `✻ Conversation compacted` 点击展开；收起期间不向上翻页（`historyHidden`）
+- **对话流上的系统行**：用户中断（`[Request interrupted by user…]` 的 user 消息）→ `Interrupted · What should Claude do instead?`；轮次耗时（`system`/`turn_duration` 的 `durationMs`）→ `✻ Worked for 1m 2s`（动词按消息 id 取定，刷新不变）；API 错误（`system`/`api_error`、以 `API Error` 开头的 assistant 正文）→ 红色，超 1000 字符截断、点击展开
+- **JSONL 里没有的不显示**：进行中、排队、权限确认、spinner、Context low。阅读器顶部常驻提示「输入、权限确认请切回终端」
+- **自动跟随**（`TerminalView::pollCopyFollow`）：打开期间每 500ms 调 `get_session_file_stamp`（只 stat）比对大小与修改时间，变了才调 `get_session_messages` 重取（条数照已加载的，上限 200）。用轮询是因为 hook 事件覆盖不了纯文本回复；桌面与手机端走同一条读命令。用户停在底部 → 渲染完贴底；向上翻阅 → 先攒着，底部浮标报「N 条新消息」，点击才上屏。`/clear`、`/resume` 后会话 id 变化 → 内容整体重载。切到别的 Tab 后不再跟随
+- **左侧灰点列表**（`TerminalCopyReader`）：当前显示着的每条用户发言一个灰点（4px、淡色），竖排在正文左缘；悬停时圆点放大并预览该条消息的开头（120 字，最多两行，无框无阴影），点击滚到那条发言并短暂高亮。条数多时圆点间距按条数收窄（不滚动，滚动容器会裁掉预览），只列当前显示的范围（压缩前历史收起时不含）
 - **分块加载**：首次取尾部 40 条；滚到顶部以首条消息 id 为锚点取之前的 40 条插到前面，视口位置保持。`hasMore` 由后端判定（尾部窗口被截断 / 锚点之前还有消息），前端不按条数猜；渲染完内容不足一屏（滚不动）时直接请求更早的
-- **分节**：连续的用户消息、连续的 Claude 回复各归一节，标签（「你」/「Claude」）只在节首出现一次；夹在中间的系统内容、孤儿工具输出不打断 Claude 这一节
-- **复制键**：正文块右上角一个（复制该块 markdown 源码），代码块标题栏右侧一个（复制代码本身）；都带 `data-nosel` 不进选区
-- **选区只含内容**：Read 输出的行号（transcript 里是「数字 + 制表符」，终端上的 `→` 是 CLI 现场渲染的）、diff 行首的 `+ - 空格`、上下文行都包在 `data-nosel` 里，`selectionTextIn` 提取时跳过；阅读器内所有 `[data-nosel]` 另加 `user-select: none`，系统长按菜单的原生选区同样跳过。Grep 输出（`N:内容`）按原样处理
+- **复制键**：Claude 正文块右上角一个（复制该块 markdown 源码），代码块标题栏右侧一个（复制代码本身）；都带 `data-nosel` 不进选区
+- **选区只含内容**：圆点、Read 输出的行号（transcript 里是「数字 + 制表符」，终端上的 `→` 是 CLI 现场渲染的）、diff 行首的 `+ - 空格` 都包在 `data-nosel` 里，`selectionTextIn` 提取时跳过；阅读器内所有 `[data-nosel]` 另加 `user-select: none`，系统长按菜单的原生选区同样跳过。Grep 输出（`N:内容`）按原样处理
+- **数据层**（`transcript.rs`）：`TranscriptTool` 带 `name` / `input` / `toolUseResult`。`toolUseResult` 只透传摘要用得上的短字段（正文、补丁、结果列表丢弃，字符串截到 400、数组截到 200、嵌套 4 层），`structuredPatch` 换算成 `additions` / `removals`；Write 新建的行数由调用正文数出。工具输出行的摘要数据解析期借放在输出块的 `title` 里，`merge_tools` 时转给调用
 
 关键约束：
 

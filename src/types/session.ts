@@ -29,29 +29,44 @@ export interface SessionSearchResult {
   snippet: string
 }
 
-/** transcript 消息内的一个块（复制阅读器「原文」模式） */
+/** transcript 消息内的一个块（阅读器「原文」模式） */
 export interface TranscriptBlock {
-  /** text | thinking | tools | system（CLI 内部内容）| other（形态不认识的新块）| result（仅孤儿输出） */
+  /** text | thinking | tools | system（CLI 内部内容）| other（形态不认识的新块）| result（仅孤儿输出）
+   *  | error（API 错误正文）| interrupt（用户中断）| boundary（压缩边界）| duration（轮次耗时，text = 毫秒）
+   *  | api_error（system 行的 API 错误，text = 错误文本） */
   kind: string
   /** 展示标题（正文块为空；tools 块为调用个数；system 块为 system | compact；other 块为原始 type 名） */
   title: string
   /** text 为 markdown 源码 */
   text: string
   lang: string | null
-  /** tools 块：连续的工具调用 */
+  /** tools 块：读 / 搜索类调用相邻时并成的一组（其他工具各自成块，只有一个调用） */
   children?: TranscriptTool[]
 }
 
 /** 一次工具调用及其输出 */
 export interface TranscriptTool {
   title: string
+  /** 工具名（原样）：调用行与结果行的文案由它和入参生成 */
+  name: string
   /** tool（入参 JSON）| diff | code | result（孤儿输出） */
   kind: string
   text: string
   lang: string | null
+  /** 入参（Write 的正文不重复下发，已在 text 里） */
+  input?: Record<string, unknown>
+  /** 输出所在行带的 toolUseResult：只留摘要用得上的短字段；Edit / Write 更新带 additions / removals */
+  toolUseResult?: Record<string, unknown>
   result?: string
   /** 输出是错误 */
   isError?: boolean
+}
+
+/** 会话文件的大小与修改时间（阅读器自动跟随时轮询比对） */
+export interface SessionFileStamp {
+  size: number
+  /** 修改时间（Unix 毫秒） */
+  mtime: number
 }
 
 /** transcript 的一页消息 + 更早的是否还有（由后端判定） */
@@ -66,4 +81,6 @@ export interface TranscriptMessage {
   /** user | assistant | system（不显示角色头）| tool_result（仅孤儿工具输出，不显示角色头） */
   role: string
   blocks: TranscriptBlock[]
+  /** 行上的时间（ISO 8601，旧文件可能没有） */
+  timestamp?: string
 }
