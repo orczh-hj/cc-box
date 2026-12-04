@@ -156,7 +156,6 @@
   remoteDeviceName: 'Device {index}',
 
   // Quick key bar (mobile breakpoint)
-  quickKeySelectCopy: 'Select & Copy',
   quickKeyInputBox: 'Input',
   inputBoxPlaceholder: 'Type or long-press to paste, commit writes to terminal',
   inputBoxCommit: 'Commit',
@@ -223,20 +222,14 @@
   scQueueSubmit: 'Queue submit',
   scToggleAbovePrompt: 'Collapse / expand area above prompt',
 
-  // Terminal copy reader (mobile partial copy: snapshot + system selection handles)
-  selectModeHint: 'Long-press to select; drag system handles to adjust',
-  selectModeCopy: 'Copy Selected',
-  selectModeCopied: 'Copied',
-  selectModeExit: 'Exit',
-  copyReaderSmart: 'Smart',
-  copyReaderRaw: 'Raw',
-  copyReaderCopyAll: 'Copy All',
-  copyReaderTruncated: 'Content too long; showing the most recent part',
-  copyReaderSource: 'Source',
-  readerMode: 'Reader mode (render the conversation as a web page: formulas, easy copying)',
-  copyReaderInteractiveHint: 'The reader is read-only. Type, confirm permissions and respond to prompts in the terminal',
+  // Reader mode (toggled from the top-left header button: conversation rendered as a web page, native selection to copy)
+  readerMode: 'Reader',
+  copyReaderExpandMiddle: 'Show {n} more lines',
   copyReaderNew: '{n} new messages',
   copyReaderJumpTo: 'Jump to this message',
+  copyReaderToTop: 'Scroll to top',
+  copyReaderToBottom: 'Scroll to bottom',
+  copyReaderCopyBlock: 'Copy this block',
   copyReaderSystem: 'System message',
   copyReaderCompact: 'Context summary',
   copyReaderOther: 'Other content',

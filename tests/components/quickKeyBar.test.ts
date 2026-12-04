@@ -25,15 +25,13 @@ describe('QuickKeyBar（手机快捷键工具条）', () => {
     mockT.mockClear()
   })
 
-  // 键盘按钮 / 选择复制 / 输入：各自 emit 动作事件，不发字节
+  // 键盘按钮 / 输入：各自 emit 动作事件，不发字节（「选择复制」已并入阅读器模式，工具条不再有它）
   it('QuickKeyBar_ActionEmits_002', async () => {
     const wrapper = mount(QuickKeyBar)
     const buttons = wrapper.findAll('button')
     await buttons[0].trigger('click')
     await buttons[1].trigger('click')
-    await buttons[2].trigger('click')
     expect(wrapper.emitted('toggleKeyboard')).toHaveLength(1)
-    expect(wrapper.emitted('select')).toHaveLength(1)
     expect(wrapper.emitted('input')).toHaveLength(1)
     expect(wrapper.emitted('send')).toBeUndefined()
   })

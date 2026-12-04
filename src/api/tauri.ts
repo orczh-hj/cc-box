@@ -28,6 +28,7 @@ import type {
   SessionSearchResult,
   SessionMessages,
   SessionFileStamp,
+  ModelEffort,
   AppConfig,
   DefaultClaudeOptions,
   ProjectConfigResult,
@@ -279,6 +280,10 @@ export const getSessionMessages = (
 /** 会话文件当前的大小与修改时间（阅读器自动跟随时轮询比对）；文件不存在返回 null */
 export const getSessionFileStamp = (projectPath: string, sessionId: string): Promise<SessionFileStamp | null> =>
   invoke<SessionFileStamp | null>('get_session_file_stamp', { projectPath, sessionId });
+
+/** 合并设置里的模型与 effort（阅读器欢迎卡片显示用）；没有设置为 null */
+export const getModelEffort = (projectPath: string): Promise<ModelEffort> =>
+  invoke<ModelEffort>('get_model_effort', { projectPath });
 
 // ============================================
 // Configuration

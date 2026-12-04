@@ -153,7 +153,8 @@ function editStats(tur: Tur | undefined): string | null {
 
 /** 搜索类工具的结果行：`Found N files` / `Found N lines` / `Found N matches across M files`（单复数按原版） */
 function found(count: number, label: string, across?: number | null): string {
-  const word = count === 0 || count > 1 ? label : label.slice(0, -1)
+  // 单数去掉词尾（matches → match，lines → line）；0 保持复数
+  const word = count === 1 ? (label.endsWith('es') ? label.slice(0, -2) : label.slice(0, -1)) : label
   const secondary = across == null ? '' : ` across ${across} ${across === 1 ? 'file' : 'files'}`
   return `Found ${count} ${word}${secondary}`
 }

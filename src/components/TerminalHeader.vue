@@ -6,6 +6,23 @@
       <span v-if="sessionName" class="header-title">{{ sessionName }}</span>
     </div>
     <div class="header-right">
+      <!-- 阅读器开关（右侧按钮区的第一个）：把会话 transcript 按 Claude Code 终端的方式渲染成网页
+           （可渲染公式、手机上可复制）。同一个按钮切过去、切回来；终端在下面照常运行。全端可见 -->
+      <button class="header-btn reader-btn" :class="{ active: readerOpen }" @click="$emit('reader')" :title="t('readerMode')">
+        <!-- 与其他按钮同一套线性图标；开着时图标实心，不带颜色 -->
+        <svg v-if="readerOpen" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="var(--bg-secondary)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="3" width="18" height="18" rx="3" fill="currentColor" stroke="none" />
+          <line x1="7" y1="8" x2="17" y2="8" />
+          <line x1="7" y1="12" x2="17" y2="12" />
+          <line x1="7" y1="16" x2="17" y2="16" />
+        </svg>
+        <svg v-else viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="3" width="18" height="18" rx="3" />
+          <line x1="7" y1="8" x2="17" y2="8" />
+          <line x1="7" y1="12" x2="17" y2="12" />
+          <line x1="7" y1="16" x2="17" y2="16" />
+        </svg>
+      </button>
       <!-- 浏览器远程：连接断开指示（transport 检测到断开即现，恢复自动消失；
            页面级提示由 App.vue 的 ConnHealthOverlay 承担，这里只是轻量角标） -->
       <div
@@ -28,18 +45,6 @@
           <img src="@/assets/icons/half-right.svg" alt="Snap right" />
         </button>
       </template>
-      <!-- 阅读器模式：把会话 transcript 按 Claude Code 终端的方式渲染成网页（可渲染公式、手机上可复制）；
-           终端在下面照常运行，阅读器里点「退出」回来。全端可见 -->
-      <button class="header-btn" :class="{ active: readerOpen }" @click="$emit('reader')" :title="t('readerMode')">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="4" cy="6" r="1" />
-          <line x1="9" y1="6" x2="21" y2="6" />
-          <circle cx="4" cy="12" r="1" />
-          <line x1="9" y1="12" x2="21" y2="12" />
-          <circle cx="4" cy="18" r="1" />
-          <line x1="9" y1="18" x2="21" y2="18" />
-        </svg>
-      </button>
       <button class="header-btn home-btn" @click="$emit('back')" :title="t('backToProjects', { key: ctrl + '+Shift+H' })">
         <img src="@/assets/icons/home.svg" alt="Home" />
       </button>
@@ -116,6 +121,11 @@ const sessionName = computed(() => sessionStore.activeTab?.name || '')
   align-items: center;
   gap: 2px;
   flex-shrink: 0;
+}
+
+/* 阅读器开着：只是图标实心、取正文色，不带强调色 */
+.header-btn.reader-btn.active {
+  color: var(--text-primary);
 }
 
 .conn-indicator {

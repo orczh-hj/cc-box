@@ -69,6 +69,12 @@ export interface SessionFileStamp {
   mtime: number
 }
 
+/** 合并设置里的模型与 effort（阅读器欢迎卡片用；会话里 /model、/effort 的临时切换读不到） */
+export interface ModelEffort {
+  model: string | null
+  effort: string | null
+}
+
 /** transcript 的一页消息 + 更早的是否还有（由后端判定） */
 export interface SessionMessages {
   messages: TranscriptMessage[]

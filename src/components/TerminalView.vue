@@ -28,8 +28,8 @@
     <div class="main-content">
       <TerminalHeader
         @back="handleBack"
-        @reader="copyReaderData ? closeCopyReader() : handleSelectCopy()"
-        :reader-open="!!copyReaderData"
+        @reader="toggleReader"
+        :reader-open="readerOpen"
       />
       <!-- CLI 不可用状态条：检查失败或 spawn 失败统一在此展示与重试 -->
       <div v-if="cliHealthBar" class="cli-health-bar">
@@ -56,17 +56,32 @@
             </template>
           </div>
         </div>
-        <XTermTerminal
-          ref="terminalRef"
-          :font-size="appStore.fontSize"
-          @pty-started="handlePtyStarted"
-        />
-        <!-- 快捷键工具条（仅手机：窄屏触屏）：键盘面板唯一入口 + 选择复制；
+        <!-- 终端舞台：终端和阅读器共用同一个框，阅读器打开时盖在终端上（终端照常接收输出） -->
+        <div class="terminal-stage">
+          <XTermTerminal
+            ref="terminalRef"
+            :font-size="appStore.fontSize"
+            @pty-started="handlePtyStarted"
+          />
+          <!-- 阅读器模式：transcript 按 Claude Code 终端的方式渲染（表格 / 公式），
+               系统原生长按选择复制；打开期间自动跟随会话文件（见 pollCopyFollow） -->
+          <TerminalCopyReader
+            v-if="readerOpen"
+            :messages="copyMessages"
+            :has-more="copyHasMore"
+            :loading="copyLoading"
+            :cwd="copyCwd ?? undefined"
+            :font-size="appStore.fontSize"
+            :model="readerModel || undefined"
+            :effort="readerEffort || undefined"
+            @load-more="loadMoreCopy"
+          />
+        </div>
+        <!-- 快捷键工具条（仅手机：窄屏触屏）：键盘面板唯一入口；
              桌面鼠标设备窗口再窄也不渲染 -->
         <QuickKeyBar
           v-if="isMobile"
           :keyboard-open="kbMode"
-          @select="handleSelectCopy"
           @input="showInputBox = true"
           @toggle-keyboard="toggleKeyboardPanel"
           @send="handleQuickKey"
@@ -81,22 +96,6 @@
           @send="handleQuickKey"
           @action="handleBoxAction"
           @close="toggleKeyboardPanel"
-        />
-        <!-- 复制阅读器（阅读器模式）：transcript 原文优先（按 Claude Code 终端的方式组织，
-             渲染表格/公式），不可用时回退 buffer 快照反渲染；系统原生长按选择。
-             打开期间自动跟随会话文件（见 pollCopyFollow） -->
-        <TerminalCopyReader
-          v-if="copyReaderData"
-          :visible="true"
-          :smart="copyReaderData.smart"
-          :raw="copyReaderData.raw"
-          :truncated="copyReaderData.truncated"
-          :messages="copyMessages"
-          :has-more="copyHasMore"
-          :loading="copyLoading"
-          :cwd="copyCwd ?? undefined"
-          @close="closeCopyReader"
-          @load-more="loadMoreCopy"
         />
         <!-- 输入中转框（手机补充输入）：系统原生粘贴/复制 + 上屏进终端行 -->
         <TerminalInputBox
@@ -115,11 +114,11 @@
 import { ref, onMounted, onUnmounted, watch, nextTick, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
-import { useSessionStore } from '@/stores/session'
+import { useSessionStore, type TerminalTab } from '@/stores/session'
 import { useInstancePicker, NEW_INSTANCE } from '@/composables/useInstancePicker'
 import { useSidebarStore, type SidebarPanelType } from '@/stores/sidebar'
 import { useConfigStore } from '@/stores/config'
-import { openInFileManager, logMessage, onRemoteSessionCreated, onRemoteSessionClosed, onSessionRenamed, renameSession, spawnNewInstance, updateMemberWindowTitle, getSessionFileStamp, getSessionMessages } from '@/api/tauri'
+import { openInFileManager, logMessage, onRemoteSessionCreated, onRemoteSessionClosed, onSessionRenamed, renameSession, spawnNewInstance, updateMemberWindowTitle, getModelEffort, getSessionFileStamp, getSessionMessages } from '@/api/tauri'
 import { sendTerminalCommand } from '@/composables/useTerminalCommand'
 import { useWindowAttention } from '@/composables/useWindowAttention'
 import { useStatusMonitor } from '@/composables/useStatusMonitor'
@@ -135,13 +134,12 @@ import QuickKeyBar from './QuickKeyBar.vue'
 import KeyboardPanel, { type KeyboardTab } from './KeyboardPanel.vue'
 import TerminalCopyReader from './TerminalCopyReader.vue'
 import TerminalInputBox from './TerminalInputBox.vue'
-import { reflowSnapshot } from '@/utils/terminal-reflow'
 import SidebarPanel from './sidebar/SidebarPanel.vue'
 import { useIsMobile } from '@/composables/useMediaQuery'
 import { useRemotePanel } from '@/composables/useRemotePanel'
 import { switchTab } from '@/composables/useAppShortcuts'
 import type { BoxAction } from '@/config/claude-shortcuts'
-import type { SessionFileStamp, TranscriptMessage } from '@/types'
+import type { ModelEffort, SessionFileStamp, TranscriptMessage } from '@/types'
 import { checkCodeText } from '@/utils/check-i18n'
 
 const emit = defineEmits<{
@@ -204,13 +202,9 @@ const terminalRef = ref()
 
 const isMobile = useIsMobile()
 
-// 复制阅读器数据（null = 关闭；v-if 挂载即新快照，不常驻 DOM）
-const copyReaderData = ref<{
-  smart: string
-  raw: string
-  truncated: boolean
-} | null>(null)
-/** transcript 最近的消息（null = 不可用，只有快照模式）；向上翻页时在前面追加 */
+// 阅读器模式（false = 显示终端；v-if 挂载即新实例，不常驻 DOM）
+const readerOpen = ref(false)
+/** transcript 最近的消息（null = 还没有可渲染的消息）；向上翻页时在前面追加 */
 const copyMessages = ref<TranscriptMessage[] | null>(null)
 /** 更早的消息是否还有、是否正在加载 */
 const copyHasMore = ref(false)
@@ -218,7 +212,7 @@ const copyLoading = ref(false)
 /** 翻页请求的目标会话（打开阅读器时的 Tab） */
 let copyTarget: { projectPath: string; sessionId: string } | null = null
 
-/** 原文模式每页的消息条数 */
+/** 每页的消息条数 */
 const COPY_MESSAGE_LIMIT = 40
 
 /** 快捷键工具条：直发控制序列到当前显示终端（移动端不聚焦由 sendText
@@ -279,45 +273,65 @@ function toggleKeyboardPanel() {
 
 watch(kbTab, (tab) => syncSoftKeyboardForTab(tab))
 
-/** 「选择复制」按钮：transcript 最近消息（原文模式）+ buffer 快照（兜底模式）→ 复制阅读器。
- *  拿不到 sessionId / 文件不存在 / 请求超时或失败 → messages 为 null，只有快照模式 */
+/** 阅读器开关（终端右上角按钮，同一个按钮切过去、切回来）：打开 = 盖在终端上显示
+ *  当前 Tab 的 transcript 并开始跟随；关闭 = 停止跟随。拿不到 sessionId / 文件不存在 /
+ *  请求失败 → 阅读器先空着，等会话有消息落盘后自动出现 */
 /** 打开序号：每次打开/关闭递增。请求在途时阅读器可能已被关闭或换 Tab 重开，
  *  返回后序号对不上就丢弃，不让旧会话的结果混进新打开的阅读器 */
 let copySeq = 0
 
-async function handleSelectCopy() {
-  const tab = sessionStore.tabs.get(sessionStore.activeTabId ?? '')
-  // 快照在点击当刻抓：请求要等最多 3 秒，期间用户可能已切 Tab，终端显示的是别的会话
-  const snap = terminalRef.value?.captureSnapshot?.()
+function toggleReader() {
+  if (readerOpen.value) {
+    closeReader()
+    return
+  }
+  readerOpen.value = true
+  loadReaderFor(sessionStore.tabs.get(sessionStore.activeTabId ?? ''))
+}
+
+/** 阅读器显示某个 Tab 的会话：取最近消息并开始跟随。拿不到 sessionId / 文件不存在 /
+ *  请求失败 → 阅读器先空着（欢迎占位），等会话有消息落盘后自动出现。
+ *  打开时和切换 Tab 时各调一次 */
+function loadReaderFor(tab: TerminalTab | undefined) {
   const seq = ++copySeq
   copyMessages.value = null
   copyHasMore.value = false
   copyLoading.value = false
-  copyTarget = null
-  if (tab?.sessionId) {
+  copyTarget = tab?.sessionId ? { projectPath: tab.projectPath, sessionId: tab.sessionId } : null
+  copyCwd.value = tab?.projectPath ?? null
+  copyTabId = sessionStore.activeTabId ?? null
+  readerSettings.value = null
+  // 设置里的模型 / effort（欢迎卡片用）；旧桌面端没有这个命令，拿不到就不显示
+  if (tab?.projectPath) {
+    void getModelEffort(tab.projectPath)
+      .then(v => { if (seq === copySeq) readerSettings.value = v })
+      .catch(() => {})
+  }
+  // 跟随轮询必须无条件启动：恢复 / 新建会话时会话 id 要等 hook 上报（比终端晚一两秒），
+  // 这期间打开的阅读器先显示欢迎卡片，轮询发现 id 到了再加载
+  startCopyFollow()
+  if (!tab?.sessionId) return
+  void (async () => {
     try {
       const page = await withTimeout(getSessionMessages(tab.projectPath, tab.sessionId, COPY_MESSAGE_LIMIT), 3000)
       if (seq !== copySeq) return
       copyMessages.value = page?.messages.length ? page.messages : null
       copyHasMore.value = page?.hasMore ?? false
-      copyTarget = { projectPath: tab.projectPath, sessionId: tab.sessionId }
     } catch {
-      copyMessages.value = null
+      // 阅读器先空着；跟随轮询会在文件变化后重取
     }
-  }
-  if (seq !== copySeq) return
-  if (!copyMessages.value?.length && (!snap || snap.lines.length === 0)) return
-  const { smart, raw } = reflowSnapshot(snap ?? { lines: [], wrapped: [], cols: 80, truncated: false })
-  copyReaderData.value = { smart, raw, truncated: snap?.truncated ?? false }
-  copyCwd.value = tab?.projectPath ?? null
-  copyTabId = sessionStore.activeTabId ?? null
-  startCopyFollow()
+  })()
 }
 
-function closeCopyReader() {
+// 阅读器开着时切换 Tab：内容跟着换成新 Tab 的会话（不停留在上一个会话上）
+watch(() => sessionStore.activeTabId, id => {
+  if (readerOpen.value && id !== copyTabId) loadReaderFor(sessionStore.tabs.get(id ?? ''))
+})
+
+function closeReader() {
   copySeq++
   stopCopyFollow()
-  copyReaderData.value = null
+  readerOpen.value = false
   copyMessages.value = null
   copyTarget = null
 }
@@ -329,9 +343,17 @@ const COPY_POLL_MS = 500
 let copyPollTimer: number | null = null
 let copyStamp: SessionFileStamp | null = null
 let copyPolling = false
-/** 打开阅读器时所在的 Tab：切到别的 Tab 后不再跟随（阅读器还显示打开时的内容） */
+/** 连续失败次数（旧桌面端 + 新前端时 get_session_file_stamp 不在白名单，几次后不再重试） */
+let copyFailCount = 0
+const COPY_FAIL_MAX = 3
+/** 打开阅读器时所在的 Tab：切换 Tab 时由 watch 重新加载 */
 let copyTabId: string | null = null
 const copyCwd = ref<string | null>(null)
+/** 阅读器所在 Tab 的模型：会话启动后 hook 上报的实际模型优先，读不到用设置里的；
+ *  effort 只能读设置（会话里 /model、/effort 的临时切换不落盘） */
+const readerSettings = ref<ModelEffort | null>(null)
+const readerModel = computed(() => sessionStore.tabs.get(copyTabId ?? '')?.model || readerSettings.value?.model || '')
+const readerEffort = computed(() => readerSettings.value?.effort || '')
 
 function startCopyFollow() {
   stopCopyFollow()
@@ -345,13 +367,14 @@ function stopCopyFollow() {
   }
   copyStamp = null
   copyPolling = false
+  copyFailCount = 0
 }
 
 async function pollCopyFollow() {
   const seq = copySeq
-  // /clear、/resume 之后会话换了：内容整体重载
+  // 打开时会话还没建立，或 /clear、/resume 之后会话换了：换目标，内容整体重载
   const tab = sessionStore.tabs.get(copyTabId ?? '')
-  if (tab?.sessionId && copyTarget && tab.sessionId !== copyTarget.sessionId) {
+  if (tab?.sessionId && (!copyTarget || tab.sessionId !== copyTarget.sessionId)) {
     copyTarget = { projectPath: tab.projectPath, sessionId: tab.sessionId }
     copyStamp = null
     copyMessages.value = null
@@ -365,6 +388,7 @@ async function pollCopyFollow() {
     if (seq !== copySeq || !stamp) return
     if (copyStamp && stamp.size === copyStamp.size && stamp.mtime === copyStamp.mtime) return
     copyStamp = stamp
+    copyFailCount = 0
     // 已加载的条数照旧（上限 200）；还没有可渲染的消息时取默认一页
     const loaded = copyMessages.value?.length ?? 0
     const limit = loaded ? Math.min(200, Math.max(COPY_MESSAGE_LIMIT, loaded)) : COPY_MESSAGE_LIMIT
@@ -373,7 +397,8 @@ async function pollCopyFollow() {
     copyHasMore.value = page.hasMore
     copyMessages.value = page.messages.length ? page.messages : null
   } catch {
-    // 下次轮询再试
+    // 旧版桌面端没有这个命令（rpc 拒绝）或请求出错：连续失败就停止跟随，阅读器退回静态展示
+    if (++copyFailCount >= COPY_FAIL_MAX) stopCopyFollow()
   } finally {
     if (seq === copySeq) copyPolling = false
   }
@@ -840,11 +865,26 @@ function handlePtyStarted(tabId: string, _ptyId: string) {
   background: var(--terminal-bg);
 }
 
+/* 终端舞台：终端和阅读器共用这个框；阅读器 absolute inset:0 盖在上面 */
+.terminal-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
 /* 手机断点（≤768px 且触屏）：终端 + 快捷键工具条纵向排布（工具条占高，终端 fit 随之收缩） */
 @media (max-width: 768px) and (hover: none) {
   .terminal-container {
     display: flex;
     flex-direction: column;
+  }
+
+  .terminal-stage {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    height: auto;
   }
 
   .terminal-container :deep(.xterm-container) {

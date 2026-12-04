@@ -35,11 +35,6 @@
     </button>
     <button
       class="qk-btn qk-action"
-      :aria-label="'select'"
-      @click="$emit('select')"
-    >{{ t('quickKeySelectCopy') }}</button>
-    <button
-      class="qk-btn qk-action"
       :aria-label="'input'"
       @click="$emit('input')"
     >{{ t('quickKeyInputBox') }}</button>
@@ -57,7 +52,7 @@
 
 <script setup lang="ts">
 /**
- * 快捷键工具条（手机断点）：键盘面板唯一入口（图标）+ 选择复制
+ * 快捷键工具条（手机断点）：键盘面板唯一入口（图标）
  * + 高频键（Esc / Tab / Enter / 方向键）。次级与危险键（Ctrl+C 等）只在键盘面板
  * 内，工具条不放误触即打断/退出 CLI 的直发键。粘贴走原生键盘输入法路径
  * （XTermTerminal 的 input 事件拦截改道 term.paste）。
@@ -66,7 +61,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 defineProps<{ keyboardOpen?: boolean }>()
-defineEmits<{ select: []; input: []; toggleKeyboard: []; send: [bytes: string] }>()
+defineEmits<{ input: []; toggleKeyboard: []; send: [bytes: string] }>()
 
 const { t } = useI18n()
 

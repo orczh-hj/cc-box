@@ -156,7 +156,6 @@
   remoteDeviceName: '设备 {index}',
 
   // 快捷键工具条（手机断点）
-  quickKeySelectCopy: '选择复制',
   quickKeyInputBox: '输入',
   inputBoxPlaceholder: '输入或长按粘贴，上屏写入终端',
   inputBoxCommit: '上屏',
@@ -223,20 +222,14 @@
   scQueueSubmit: '排队提交',
   scToggleAbovePrompt: '折叠 / 展开输入上方区域',
 
-  // 终端复制阅读器（手机端复制部分内容：快照 + 系统原生长按选择手柄）
-  selectModeHint: '长按选择文本，用系统手柄调整范围',
-  selectModeCopy: '复制选中',
-  selectModeCopied: '已复制',
-  selectModeExit: '退出',
-  copyReaderSmart: '智能',
-  copyReaderRaw: '原始',
-  copyReaderCopyAll: '复制全部',
-  copyReaderTruncated: '内容过长，仅显示最近部分',
-  copyReaderSource: '原文',
-  readerMode: '阅读器模式（把会话内容渲染成网页，可渲染公式、方便复制）',
-  copyReaderInteractiveHint: '阅读器只读会话记录：输入、权限确认、报错提示请切回终端',
+  // 阅读器模式（终端右上角按钮切换：会话内容渲染成网页，系统原生长按选择复制）
+  readerMode: '阅读器',
+  copyReaderExpandMiddle: '展开中间 {n} 行',
   copyReaderNew: '{n} 条新消息',
   copyReaderJumpTo: '跳到这条消息',
+  copyReaderToTop: '到顶部',
+  copyReaderToBottom: '到底部',
+  copyReaderCopyBlock: '复制这一块',
   copyReaderSystem: '系统消息',
   copyReaderCompact: '上下文压缩摘要',
   copyReaderOther: '其他内容',

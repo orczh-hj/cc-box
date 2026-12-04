@@ -166,12 +166,12 @@ pub fn read_session_messages(
         return Ok(None);
     }
     // 翻页要整个文件，不受条数限制；首次读取只取尾部
-    let msgs = parse_messages(text, if before.is_some() { usize::MAX } else { limit });
+    let msgs = parse_messages_limited(text, if before.is_some() { usize::MAX } else { limit });
     match before {
-        // 首次读取：窗口被截断 = 文件更早处还有内容（是否成消息由翻页时判定）
-        None => Ok(Some(SessionMessages { messages: msgs, has_more: start > 0 })),
+        // 首次读取：更早处还有内容 = 尾部窗口被截断，或窗口内消息多于一页
+        None => Ok(Some(SessionMessages { messages: msgs.0, has_more: start > 0 || msgs.1 })),
         Some(before) => {
-            let (page, has_more) = page_before(&msgs, limit, before);
+            let (page, has_more) = page_before(&msgs.0, limit, before);
             Ok(Some(SessionMessages { messages: page, has_more }))
         }
     }
@@ -210,6 +210,13 @@ pub(crate) fn messages_before(msgs: &[TranscriptMessage], limit: usize, before: 
 /// （`id`+`name` → 调用、`tool_use_id` → 输出、`text` → 正文），
 /// CLI 新增的调用/输出类型只要字段不变就自动兼容
 pub(crate) fn parse_messages(text: &str, limit: usize) -> Vec<TranscriptMessage> {
+    parse_messages_limited(text, limit).0
+}
+
+/// 同 `parse_messages`，另外返回「窗口内是否还有更早的消息被条数上限丢掉」
+/// （历史 bug：首次读取的 hasMore 只看尾部窗口有没有被截断，窗口内消息多于一页时
+/// 判成没有更多，滚到顶部加载不出更早的消息）
+pub(crate) fn parse_messages_limited(text: &str, limit: usize) -> (Vec<TranscriptMessage>, bool) {
     let mut msgs: Vec<TranscriptMessage> = Vec::new();
     // 续接链：最近一条「实质内容」消息的下标。同一 message.id 的后续行（流式拆行）
     // 并入它；纯工具输出行、CLI 系统内容行不打断续接；真实用户消息打断
@@ -307,8 +314,9 @@ pub(crate) fn parse_messages(text: &str, limit: usize) -> Vec<TranscriptMessage>
         }
     }
 
+    // 更早处还有消息：本次按条数丢掉的（窗口内消息多于 limit）
     let skip = msgs.len().saturating_sub(limit);
-    merge_tools(msgs.split_off(skip))
+    (merge_tools(msgs.split_off(skip)), skip > 0)
 }
 
 /// CLI 写进 user 消息的内部内容，以这些标签开头的折叠为「系统」块，按需展开。
@@ -481,8 +489,9 @@ fn prune_tool_use_result(v: &Value, depth: usize) -> Value {
     }
 }
 
-/// `structuredPatch` 的增删行数（与原版一致：按行首 `+` / `-` 计数）
-fn patch_stats(tur: &Value) -> Option<(usize, usize)> {
+/// `structuredPatch` 的增删行数（与原版一致：按行首 `+` / `-` 计数）与起始行号
+/// （阅读器给 diff 标行号用：旧块号 / 新块号）
+fn patch_stats(tur: &Value) -> Option<(usize, usize, usize, usize)> {
     let hunks = tur["structuredPatch"].as_array()?;
     let (mut additions, mut removals) = (0, 0);
     for hunk in hunks {
@@ -495,7 +504,13 @@ fn patch_stats(tur: &Value) -> Option<(usize, usize)> {
             }
         }
     }
-    Some((additions, removals))
+    let first = hunks.first()?;
+    Some((
+        additions,
+        removals,
+        first["oldStart"].as_u64().unwrap_or(1) as usize,
+        first["newStart"].as_u64().unwrap_or(1) as usize,
+    ))
 }
 
 /// 输出行的 `toolUseResult` → 下发用的摘要数据；没有或是 `null` 时返回 `Null`（不下发）
@@ -504,10 +519,12 @@ fn tool_use_summary(tur: &Value) -> Value {
         return Value::Null;
     }
     let mut out = prune_tool_use_result(tur, 0);
-    if let Some((additions, removals)) = patch_stats(tur) {
+    if let Some((additions, removals, old_start, new_start)) = patch_stats(tur) {
         if let Some(m) = out.as_object_mut() {
             m.insert("additions".into(), additions.into());
             m.insert("removals".into(), removals.into());
+            m.insert("oldStart".into(), old_start.into());
+            m.insert("newStart".into(), new_start.into());
         }
     }
     // 裁剪后仍过大（结果列表的键名随工具而异，没列进丢弃名单）：宁可不给摘要

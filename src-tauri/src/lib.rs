@@ -436,6 +436,7 @@ pub fn run(initial_dir: Option<String>, new_window: bool) {
             commands::search_session_messages,
             commands::get_session_messages,
             commands::get_session_file_stamp,
+            commands::get_model_effort,
             commands::delete_history_session,
             commands::get_app_config,
             commands::update_app_config,

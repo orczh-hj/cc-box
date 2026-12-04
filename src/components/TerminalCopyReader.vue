@@ -1,76 +1,67 @@
 <template>
-  <div v-if="visible" class="copy-reader" @contextmenu.stop>
-    <!-- 顶栏：模式切换 + 复制操作（user-select:none 保证选区只在正文） -->
-    <div class="cr-topbar">
-      <div class="cr-modes">
-        <button
-          v-if="hasMessages"
-          class="cr-mode-btn"
-          :class="{ active: mode === 'source' }"
-          @click="mode = 'source'"
-        >{{ t('copyReaderSource') }}</button>
-        <button
-          class="cr-mode-btn"
-          :class="{ active: mode === 'smart' }"
-          @click="mode = 'smart'"
-        >{{ t('copyReaderSmart') }}</button>
-        <button
-          class="cr-mode-btn"
-          :class="{ active: mode === 'raw' }"
-          @click="mode = 'raw'"
-        >{{ t('copyReaderRaw') }}</button>
-      </div>
-      <div class="cr-actions">
-        <button
-          class="cr-btn primary"
-          :disabled="!selectionText"
-          @click="copySelected"
-        >{{ copiedKind === 'selected' ? t('selectModeCopied') : t('selectModeCopy') }}</button>
-        <button v-if="mode !== 'source'" class="cr-btn" @click="copyAll">
-          {{ copiedKind === 'all' ? t('selectModeCopied') : t('copyReaderCopyAll') }}
-        </button>
-        <button class="cr-btn exit" @click="emit('close')">{{ t('selectModeExit') }}</button>
-      </div>
-    </div>
-    <div v-if="truncated && mode !== 'source'" class="cr-truncated">{{ t('copyReaderTruncated') }}</div>
-    <div v-if="mode !== 'source'" class="cr-hint">{{ t('selectModeHint') }}</div>
-    <!-- 原文模式只读 transcript：权限确认、报错提示这些只出现在终端里，这里看不到 -->
-    <div v-else class="cr-hint">{{ t('copyReaderInteractiveHint') }}</div>
-
+  <!-- 阅读器：铺满终端区域（和终端同一个框），只读 transcript。长按 / 拖选走系统原生选择与复制 -->
+  <div class="copy-reader" :style="{ fontSize: `${fontSize}px` }" @contextmenu.stop>
     <div class="cr-body">
-      <!-- 左侧灰点：每个用户发言一个。悬停预览这条消息，点击跳过去（原版 ctrl+G 的用途） -->
-      <div v-if="mode === 'source' && anchors.length" class="cr-rail" :style="{ '--n': anchors.length }" data-nosel>
-        <button
-          v-for="a in anchors"
-          :key="a.id"
-          class="cr-rail-btn"
-          :aria-label="t('copyReaderJumpTo')"
-          @click="jumpTo(a.id)"
-        >
-          <span class="cr-rail-tip">{{ a.text }}</span>
-        </button>
+      <!-- 左侧灰点：每个用户发言一个。悬停预览这条消息，点击跳过去 -->
+      <div v-if="anchors.length" class="cr-rail" data-nosel>
+        <button class="cr-rail-btn cr-rail-edge" :aria-label="t('copyReaderToTop')" @click="scrollToEdge('top')">˄<span class="cr-rail-tip">{{ t('copyReaderToTop') }}</span></button>
+        <div class="cr-rail-dots">
+          <button
+            v-for="a in anchors"
+            :key="a.id"
+            class="cr-rail-btn"
+            :aria-label="t('copyReaderJumpTo')"
+            @click="jumpTo(a.id)"
+          >
+            <span class="cr-rail-tip">{{ a.text }}</span>
+          </button>
+        </div>
+        <button class="cr-rail-btn cr-rail-edge" :aria-label="t('copyReaderToBottom')" @click="scrollToEdge('bottom')">˅<span class="cr-rail-tip">{{ t('copyReaderToBottom') }}</span></button>
       </div>
       <!-- 正文：系统原生长按选择手柄接管 -->
-      <div ref="scrollRef" class="cr-content" :class="{ 'has-rail': mode === 'source' }" @scroll.passive="onScroll">
-      <template v-if="mode === 'source'">
-        <!-- 翻页状态条：只在加载中 / 已到开头时出现 -->
-        <div v-if="loading || !hasMore" class="cr-loadmore" data-nosel>
-          {{ loading ? t('copyReaderLoading') : t('copyReaderNoMore') }}
+      <div
+        ref="scrollRef"
+        class="cr-content"
+        :class="{ 'has-rail': anchors.length > 0 }"
+        @scroll.passive="onScroll"
+      >
+        <!-- 还没有可渲染的消息（会话刚开始 / transcript 不可用）：欢迎卡片，
+             内容同原版终端的欢迎框（标题、问候、小螃蟹、模型、当前目录） -->
+        <div v-if="!hasMessages && !loading" class="cr-empty" data-nosel>
+          <div class="cr-welcome">
+            <span class="cr-welcome-title">Claude Code</span>
+            <div class="cr-welcome-hi">Welcome back!</div>
+            <svg class="cr-welcome-crab" viewBox="0 0 64 58" width="64" height="58" aria-hidden="true">
+              <rect x="14" y="10" width="36" height="28" rx="3" fill="currentColor" />
+              <rect x="6" y="15" width="8" height="9" rx="2" fill="currentColor" />
+              <rect x="50" y="15" width="8" height="9" rx="2" fill="currentColor" />
+              <rect x="19" y="40" width="5" height="12" rx="2" fill="currentColor" />
+              <rect x="30" y="40" width="5" height="12" rx="2" fill="currentColor" />
+              <rect x="41" y="40" width="5" height="12" rx="2" fill="currentColor" />
+              <rect x="23" y="17" width="4" height="7" rx="1" class="crab-eye" />
+              <rect x="37" y="17" width="4" height="7" rx="1" class="crab-eye" />
+            </svg>
+            <div v-if="model" class="cr-welcome-line">{{ model }}<template v-if="effort"> with {{ effort }} effort</template></div>
+            <div v-if="cwd" class="cr-welcome-line cr-welcome-cwd">{{ cwd }}</div>
+          </div>
         </div>
-        <!-- 原文：transcript 按消息渲染（表格 / 公式 / 高亮），长按复制看到的内容。
-             内容异步渲染，高度要等 rendered 才定：首次滚到底（最新消息在底部），
-             之后向上翻页插入旧消息时保持视口位置 -->
-        <TranscriptView
-          :messages="shownMessages ?? []"
-          :cwd="cwd"
-          :flash-id="flashId"
-          @rendered="onRendered"
-          @history-hidden="historyHidden = $event"
-          @anchors="anchorIds = $event"
-        />
-      </template>
-      <pre v-else>{{ displayText }}</pre>
-    </div>
+        <template v-else>
+          <!-- 翻页状态条：只在加载中 / 已到开头时出现 -->
+          <div v-if="loading || !hasMore" class="cr-loadmore" data-nosel>
+            {{ loading ? t('copyReaderLoading') : t('copyReaderNoMore') }}
+          </div>
+          <!-- transcript 按消息渲染。内容异步渲染，高度要等 rendered 才定：首次滚到底
+               （最新消息在底部），之后向上翻页插入旧消息时保持视口位置 -->
+          <TranscriptView
+            :messages="shownMessages ?? []"
+            :cwd="cwd"
+            :flash-id="flashId"
+            @rendered="onRendered"
+            @history-hidden="historyHidden = $event"
+            @anchors="anchorIds = $event"
+          />
+        </template>
+      </div>
     </div>
     <!-- 向上翻阅时有新消息：视口不动，底部浮标提示，点击回到底部 -->
     <button v-if="pendingCount > 0" class="cr-new" data-nosel @click="applyPending">
@@ -80,20 +71,17 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
+/**
+ * 阅读器模式：把会话 transcript 按 Claude Code 终端的方式渲染成网页（公式可渲染、
+ * 手机上可长按复制）。交互仍在终端里进行，这里只读；打开与关闭由终端右上角的按钮切换。
+ */
+import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { copyText } from '@/api/platform'
 import type { TranscriptMessage } from '@/types'
-import { squeezeDisplaySpaces } from '@/utils/terminal-reflow'
-import { selectionTextIn } from '@/utils/selection-text'
 import TranscriptView from './TranscriptView.vue'
 
 const props = defineProps<{
-  visible: boolean
-  smart: string
-  raw: string
-  truncated: boolean
-  /** transcript 最近的消息（null/空 = 不可用，只给快照模式） */
+  /** transcript 最近的消息（null/空 = 还没有可渲染的消息） */
   messages: TranscriptMessage[] | null
   /** 更早的消息是否还有（true 才会在滚到顶部时请求；由后端判定） */
   hasMore?: boolean
@@ -101,14 +89,17 @@ const props = defineProps<{
   loading?: boolean
   /** 项目目录：工具的文件路径写成相对路径 */
   cwd?: string
+  /** 字号（px）：和终端字号一致 */
+  fontSize?: number
+  /** 当前会话使用的模型（欢迎卡片上显示；会话还没启动时退回设置里的） */
+  model?: string
+  /** effort 级别（读自设置；会话里 /effort 的临时切换读不到） */
+  effort?: string
 }>()
 
-const emit = defineEmits<{ close: []; loadMore: [] }>()
+const emit = defineEmits<{ loadMore: [] }>()
 
 const { t } = useI18n()
-
-type Mode = 'source' | 'smart' | 'raw'
-const mode = ref<Mode>('smart')
 
 /** 实际渲染的消息：自动跟随送来的更新，在用户向上翻阅时先攒着（不打断阅读），
  *  回到底部或点浮标再上 */
@@ -120,71 +111,10 @@ let stick = false
 /** 压缩前的历史收起着：不向上翻页（翻出来的也看不见） */
 const historyHidden = ref(false)
 
-// ===== 左侧灰点列表 =====
-
-/** 当前显示着的用户发言 id（TranscriptView 按它实际显示的范围给出） */
-const anchorIds = ref<string[]>([])
-/** 预览用的文字上限（预览最多两行，够用即可） */
-const RAIL_TIP_MAX = 120
-
-const anchors = computed(() => {
-  const byId = new Map((shownMessages.value ?? []).map(m => [m.id, m]))
-  return anchorIds.value.flatMap(id => {
-    const m = byId.get(id)
-    const text = m?.blocks.find(b => b.kind === 'text' && b.title !== 'compact')?.text ?? ''
-    if (!m || !text) return []
-    return [{ id, text: text.length > RAIL_TIP_MAX ? `${text.slice(0, RAIL_TIP_MAX)}…` : text }]
-  })
-})
-
-/** 刚跳转到的用户发言 id：短暂高亮 */
-const flashId = ref('')
-let flashTimer: number | null = null
-
-/** 跳到某条用户发言：滚到它的位置并高亮一下 */
-function jumpTo(id: string) {
-  const target = scrollRef.value?.querySelector(`[id="tv-user-${id.replace(/[^\w-]/g, '_')}"]`)
-  if (!target) return
-  target.scrollIntoView?.({ block: 'start' })
-  flashId.value = id
-  if (flashTimer) window.clearTimeout(flashTimer)
-  flashTimer = window.setTimeout(() => (flashId.value = ''), 1200)
-}
-
 const hasMessages = computed(() => (shownMessages.value?.length ?? 0) > 0)
-const selectionText = ref('')
-const copiedKind = ref<'' | 'selected' | 'all'>('')
 const scrollRef = ref<HTMLElement | null>(null)
-let copiedTimer: number | null = null
 
-/** 展示文本：smart 压缩终端帧的对齐/填充空格（窄屏换行后大片空隙不可读） */
-const displayText = computed(() =>
-  mode.value === 'smart' ? squeezeDisplaySpaces(props.smart) : props.raw,
-)
-
-/** 选区实时跟踪（顶栏禁用态）：按渲染后的 DOM 提取，表格单元格以制表符分隔 */
-function refreshSelection() {
-  selectionText.value = selectionTextIn(scrollRef.value)
-}
-
-function flashCopied(kind: 'selected' | 'all') {
-  copiedKind.value = kind
-  if (copiedTimer) window.clearTimeout(copiedTimer)
-  copiedTimer = window.setTimeout(() => (copiedKind.value = ''), 2000)
-}
-
-async function copySelected() {
-  if (!selectionText.value) return
-  await copyText(selectionText.value)
-  flashCopied('selected')
-}
-
-async function copyAll() {
-  await copyText(displayText.value)
-  flashCopied('all')
-}
-
-/** 滚到底：最新输出在底部（打开时一次；原文模式等内容渲染完再一次） */
+/** 滚到底：最新消息在底部（打开时一次；内容渲染完再一次） */
 function scrollToBottom() {
   if (scrollRef.value) scrollRef.value.scrollTop = scrollRef.value.scrollHeight
 }
@@ -193,7 +123,7 @@ function scrollToBottom() {
  *  否则短会话开头的消息永远加载不出来。clientHeight 为 0 = 还没量过布局，不判 */
 function fillIfShort() {
   const el = scrollRef.value
-  if (!el || mode.value !== 'source' || !props.hasMore || props.loading || historyHidden.value) return
+  if (!el || !props.hasMore || props.loading || historyHidden.value) return
   if (el.clientHeight > 0 && el.scrollHeight <= el.clientHeight + LOAD_MORE_THRESHOLD) emit('loadMore')
 }
 
@@ -216,16 +146,19 @@ function onRendered() {
     anchor = null
   } else if (el && stick) {
     scrollToBottom()
+    // 贴底后视为停在底部（不依赖滚动事件：内容不足一屏时不触发）
+    pinned.value = true
   }
   stick = false
   fillIfShort()
 }
 
-/** 滚到接近顶部 → 请求更早的消息（原文模式专属） */
+/** 滚到接近顶部 → 请求更早的消息 */
 const LOAD_MORE_THRESHOLD = 80
 function onScroll() {
   const el = scrollRef.value
-  if (!el || mode.value !== 'source' || !props.hasMore || props.loading || historyHidden.value) return
+  if (el) pinned.value = atBottom(el)
+  if (!el || !props.hasMore || props.loading || historyHidden.value) return
   if (el.scrollTop < LOAD_MORE_THRESHOLD) emit('loadMore')
 }
 
@@ -236,14 +169,18 @@ function atBottom(el: HTMLElement): boolean {
   return el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_THRESHOLD
 }
 
+/** 用户是不是停在底部。初始为 true：刚打开（内容还在陆续到达、自动贴底）期间不弹
+ *  「新消息」提示；只有滚动事件表明离开了底部（用户往上翻）才变 false，回到底部再变 true */
+const pinned = ref(true)
+
 /** 把一批消息上到视图：向上翻页（前面插入了旧消息）记视口锚点；
  *  跟随新消息（末尾变了）渲染完贴底 */
 function applyMessages(now: TranscriptMessage[] | null) {
   const el = scrollRef.value
   const old = shownMessages.value
-  if (settled && el && mode.value === 'source' && now && old && now.length > old.length && now[0]?.id !== old[0]?.id) {
+  if (settled && el && now && old && now.length > old.length && now[0]?.id !== old[0]?.id) {
     anchor = { height: el.scrollHeight, top: el.scrollTop }
-  } else if (now && old && now[now.length - 1] !== old[old.length - 1]) {
+  } else if (now && (!old || now[now.length - 1] !== old[old.length - 1])) {
     stick = true
   }
   shownMessages.value = now
@@ -263,7 +200,7 @@ watch(
     // 跟随更新（整批换成新对象，末尾那条不再是同一个）且用户正往上翻阅：
     // 先攒着，视口不动，底部浮标提示条数
     const follow = !!now && !!old && now[now.length - 1] !== old[old.length - 1]
-    if (follow && settled && el && mode.value === 'source' && !atBottom(el)) {
+    if (follow && settled && el && !pinned.value) {
       pending = now
       const lastShown = old[old.length - 1].id
       const idx = now.findIndex(m => m.id === lastShown)
@@ -276,147 +213,63 @@ watch(
   { flush: 'pre' }
 )
 
-// 打开：收软键盘 + 滚到底（最新输出在底部）
-watch(
-  () => props.visible,
-  async (v) => {
-    if (!v) return
-    // transcript 可用 → 默认「原文」（渲染表格/公式）；否则回退快照反渲染
-    mode.value = hasMessages.value ? 'source' : 'smart'
-    copiedKind.value = ''
-    selectionText.value = ''
-    ;(document.activeElement as HTMLElement | null)?.blur()
-    await nextTick()
-    settled = false
-    anchor = null
-    pending = null
-    pendingCount.value = 0
-    scrollToBottom()
-  },
-  { immediate: true }
-)
+// ===== 左侧灰点列表 =====
 
-// 原文模式下 transcript 变得不可用（会话被清、文件移走）→ 回退快照模式
-watch(hasMessages, ok => {
-  if (!ok && mode.value === 'source') mode.value = 'smart'
+/** 当前显示着的用户发言 id（TranscriptView 按它实际显示的范围给出） */
+const anchorIds = ref<string[]>([])
+/** 预览用的文字上限（预览最多两行，够用即可） */
+const RAIL_TIP_MAX = 120
+
+const anchors = computed(() => {
+  const byId = new Map((shownMessages.value ?? []).map(m => [m.id, m]))
+  return anchorIds.value.flatMap(id => {
+    const m = byId.get(id)
+    const text = m?.blocks.find(b => b.kind === 'text')?.text ?? ''
+    if (!m || !text) return []
+    return [{ id, text: text.length > RAIL_TIP_MAX ? `${text.slice(0, RAIL_TIP_MAX)}…` : text }]
+  })
 })
 
-document.addEventListener('selectionchange', refreshSelection)
+/** 刚跳转到的用户发言 id：短暂高亮 */
+const flashId = ref('')
+let flashTimer: number | null = null
+
+/** 跳到某条用户发言：滚到它的位置并高亮一下 */
+function jumpTo(id: string) {
+  const target = scrollRef.value?.querySelector(`[id="tv-user-${id.replace(/[^\w-]/g, '_')}"]`)
+  if (!target) return
+  target.scrollIntoView?.({ block: 'start' })
+  flashId.value = id
+  if (flashTimer) window.clearTimeout(flashTimer)
+  flashTimer = window.setTimeout(() => (flashId.value = ''), 1200)
+}
+
+/** 灰点列表上下的箭头：直接到顶部 / 底部 */
+function scrollToEdge(edge: 'top' | 'bottom') {
+  const el = scrollRef.value
+  if (!el) return
+  el.scrollTop = edge === 'top' ? 0 : el.scrollHeight
+}
+
 onBeforeUnmount(() => {
-  document.removeEventListener('selectionchange', refreshSelection)
-  if (copiedTimer) window.clearTimeout(copiedTimer)
   if (flashTimer) window.clearTimeout(flashTimer)
 })
 </script>
 
 <style scoped>
+/* 铺满终端区域（父级 .terminal-stage 和终端同一个框），盖在终端上 */
 .copy-reader {
-  position: fixed;
+  position: absolute;
   inset: 0;
-  z-index: 1000;
+  z-index: 5;
   display: flex;
   flex-direction: column;
-  background: var(--bg-primary);
+  border-radius: 8px;
+  /* 底色与终端一致 */
+  background: var(--terminal-bg);
   /* Android 长按选择菜单依赖 contextmenu（模板 @contextmenu.stop 已阻隔全局拦截） */
   -webkit-user-select: none;
   user-select: none;
-}
-
-.cr-topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding: 8px 12px;
-  padding-top: calc(8px + env(safe-area-inset-top));
-  background: var(--bg-secondary);
-  border-bottom: 1px solid var(--border-color);
-  -webkit-user-select: none;
-  user-select: none;
-}
-
-.cr-modes {
-  display: flex;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
-  overflow: hidden;
-}
-
-.cr-mode-btn {
-  padding: 6px 12px;
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.cr-mode-btn.active {
-  background: var(--accent-color);
-  color: var(--bg-primary);
-}
-
-.cr-actions {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.cr-btn {
-  padding: 6px 10px;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.cr-btn.primary {
-  border-color: var(--accent-color);
-  color: var(--accent-color);
-}
-
-.cr-btn:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.cr-btn.exit {
-  color: var(--text-secondary);
-}
-
-.cr-truncated {
-  padding: 6px 12px;
-  background: var(--warning-bg, rgba(204, 153, 0, 0.12));
-  color: var(--warning, #b8860b);
-  font-size: 12px;
-}
-
-.cr-hint {
-  padding: 4px 12px;
-  color: var(--text-secondary);
-  font-size: 11px;
-  -webkit-user-select: none;
-  user-select: none;
-}
-
-/* 新消息浮标：贴在底部居中，不挡住太多正文 */
-.cr-new {
-  position: absolute;
-  left: 50%;
-  bottom: calc(16px + env(safe-area-inset-bottom));
-  transform: translateX(-50%);
-  padding: 7px 14px;
-  border: 1px solid var(--accent-color);
-  border-radius: 16px;
-  background: var(--bg-primary);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
-  color: var(--accent-color);
-  font-size: 12px;
-  white-space: nowrap;
-  cursor: pointer;
 }
 
 .cr-body {
@@ -426,8 +279,8 @@ onBeforeUnmount(() => {
   min-height: 0;
 }
 
-/* 左侧灰点列表：贴着正文左缘竖排。条数多时圆点间距自动收窄（不滚动——
-   滚动容器会裁掉悬停预览），超过一屏放不下才会溢出 */
+/* 左侧灰点列表：贴着正文左缘竖排。条数多时圆点间距自动收窄（flex 收缩，不滚动——
+   滚动容器会裁掉悬停预览），密到 6px 一格还放不下才会溢出 */
 .cr-rail {
   position: absolute;
   top: 10px;
@@ -438,15 +291,43 @@ onBeforeUnmount(() => {
   flex-direction: column;
   align-items: center;
   padding: 2px;
+  /* 条目长到各自的上限后剩下的空间上下均分：整列（箭头 + 圆点 + 箭头）纵向居中 */
+  justify-content: center;
   user-select: none;
   -webkit-user-select: none;
 }
 
+/* 圆点列表的包裹层不参与布局：圆点和上下两个箭头在同一条 flex 列里等距排布 */
+.cr-rail-dots {
+  display: contents;
+}
+
+/* 箭头与圆点同规格的格子（同样的伸缩与上限），所以间距一致；不画圆点，
+   悬停预览沿用圆点的样式 */
+.cr-rail-btn.cr-rail-edge {
+  color: var(--text-tertiary);
+  font-size: 0.86em;
+  line-height: 1;
+}
+
+.cr-rail-btn.cr-rail-edge::after {
+  display: none;
+}
+
+.cr-rail-btn.cr-rail-edge:hover {
+  color: var(--text-primary);
+}
+
+.cr-rail-btn.cr-rail-edge:hover::after {
+  transform: none;
+}
+
 .cr-rail-btn {
   position: relative;
-  flex: none;
+  flex: 1 1 auto;
+  min-height: 6px;
+  max-height: 16px;
   width: 16px;
-  height: max(8px, min(16px, calc(100% / var(--n))));
   padding: 0;
   border: none;
   background: transparent;
@@ -468,18 +349,19 @@ onBeforeUnmount(() => {
   position: absolute;
   inset: 0;
   margin: auto;
-  width: 4px;
-  height: 4px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
-  background: var(--text-tertiary);
-  opacity: 0.4;
+  background: var(--text-secondary);
+  opacity: 0.6;
   transition: transform 0.15s ease, opacity 0.15s ease;
 }
 
 .cr-rail-btn:hover::after,
 .cr-rail-btn:focus-visible::after {
-  transform: scale(2);
+  transform: scale(1.8);
   opacity: 1;
+  background: var(--accent-color);
 }
 
 /* 悬停预览：只有两行文字，不加框不加阴影 */
@@ -494,8 +376,8 @@ onBeforeUnmount(() => {
   padding: 3px 8px;
   border-radius: 4px;
   background: var(--bg-tertiary);
-  color: var(--text-secondary);
-  font-size: 12px;
+  color: var(--text-primary);
+  font-size: 1em;
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -527,23 +409,67 @@ onBeforeUnmount(() => {
   padding-left: 28px;
 }
 
-.cr-content pre {
-  margin: 0;
-  font-family: 'Cascadia Code', 'Cascadia Mono', Consolas, 'Courier New', monospace;
-  font-size: 13px;
-  line-height: 1.45;
-  /* 在已有宽度内自动换行（不横向滚动）；长 token（URL/路径）强制断行防撑宽 */
-  white-space: pre-wrap;
-  overflow-wrap: break-word;
-  /* 系统原生选择手柄（iOS 放大镜 / Android 双锚点） */
-  -webkit-user-select: text;
-  user-select: text;
-  -webkit-touch-callout: default;
+/* 欢迎卡片：在阅读器里居中的圆角卡片，标题嵌在上边线上；小螃蟹取原版的橙色 */
+.cr-empty {
+  flex: none;
+  width: 100%;
+  margin: auto;
+  padding: 24px 0;
+  display: flex;
+  justify-content: center;
+}
+
+.cr-welcome {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  width: min(520px, 84%);
+  padding: 36px 24px 32px;
+  border: 1px solid color-mix(in srgb, var(--accent-color) 60%, transparent);
+  border-radius: 14px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.06);
+  text-align: center;
+}
+
+.cr-welcome-title {
+  position: absolute;
+  top: 0;
+  left: 18px;
+  transform: translateY(-55%);
+  padding: 0 8px;
+  background: var(--terminal-bg);
+  color: var(--accent-color);
+  font-size: 0.93em;
+  letter-spacing: 0.04em;
+}
+
+.cr-welcome-hi {
+  font-size: 1.2em;
+  font-weight: 600;
   color: var(--text-primary);
 }
 
-/* 原文模式：消息视图是块级结构，排版交给 TranscriptView；正文整体可选中，
-   复制键 / 代码块标题栏在子组件里以 data-nosel 排除 */
+.cr-welcome-crab {
+  color: #d97757;
+}
+
+.crab-eye {
+  fill: var(--terminal-bg);
+}
+
+.cr-welcome-line {
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.cr-welcome-cwd {
+  color: var(--text-tertiary);
+}
+
+/* 阅读器正文整体可选中；复制键 / 代码块标题栏 / 行号等纯标记以 data-nosel 排除
+   （data-nosel 只管「复制选中」，原生选区要靠 user-select: none） */
 .cr-content :deep(.tv) {
   -webkit-user-select: text;
   user-select: text;
@@ -551,8 +477,6 @@ onBeforeUnmount(() => {
   color: var(--text-primary);
 }
 
-/* 纯标记（行号、diff 的 + - 空格、复制键）：系统长按菜单的原生选区也跳过。
-   data-nosel 只管阅读器自己的「复制选中」，原生选区要靠 user-select: none */
 .cr-content :deep(.tv [data-nosel]) {
   -webkit-user-select: none;
   user-select: none;
@@ -561,9 +485,26 @@ onBeforeUnmount(() => {
 .cr-loadmore {
   padding: 8px 0 2px;
   text-align: center;
-  font-size: 11px;
+  font-size: 0.86em;
   color: var(--text-tertiary);
   -webkit-user-select: none;
   user-select: none;
+}
+
+/* 新消息浮标：贴在底部居中，不挡住太多正文 */
+.cr-new {
+  position: absolute;
+  left: 50%;
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  padding: 7px 14px;
+  border: 1px solid var(--accent-color);
+  border-radius: 16px;
+  background: var(--bg-primary);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
+  color: var(--accent-color);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
 }
 </style>

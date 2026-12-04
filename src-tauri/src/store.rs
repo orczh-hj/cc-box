@@ -1884,6 +1884,47 @@ pub fn get_project_config(project_path: &str) -> Result<ProjectConfig> {
 
 // ==================== 配置读取辅助函数 ====================
 
+/// 会话默认使用的模型与 effort（阅读器欢迎卡片用）。合并设置里的 `model` / `effortLevel`，
+/// 优先级同 Claude Code：项目 `.claude/settings.local.json` > 项目 `.claude/settings.json` >
+/// 用户 settings.json。会话里用 /model、/effort 临时切换的不落盘，这里读不到
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelEffort {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+/// 从按优先级从低到高排列的设置层里取 `model` / `effortLevel`（后面的层覆盖前面的；空串忽略）
+pub(crate) fn merge_model_effort(layers: &[serde_json::Value]) -> ModelEffort {
+    let pick = |key: &str| {
+        layers
+            .iter()
+            .rev()
+            .find_map(|v| v.get(key).and_then(|x| x.as_str()))
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    ModelEffort {
+        model: pick("model"),
+        effort: pick("effortLevel"),
+    }
+}
+
+pub fn get_model_effort(project_path: &str) -> Result<ModelEffort> {
+    let read = |path: PathBuf| {
+        fs::read_to_string(path)
+            .ok()
+            .and_then(|c| serde_json::from_str::<serde_json::Value>(&c).ok())
+            .unwrap_or(serde_json::Value::Null)
+    };
+    let layers = [
+        read(claude_config_dir()?.join("settings.json")),
+        read(PathBuf::from(project_path).join(".claude").join("settings.json")),
+        read(PathBuf::from(project_path).join(".claude").join("settings.local.json")),
+    ];
+    Ok(merge_model_effort(&layers))
+}
+
 fn read_basic_config(project_path: &str) -> Result<Vec<BasicConfigItem>> {
     let mut result = Vec::new();
 

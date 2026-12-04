@@ -1843,3 +1843,28 @@ fn MarketManifestChanged_MixedValidity_FallbackTrim() {
     assert!(crate::store::market_manifest_changed(valid, "{broken"));
     assert!(!crate::store::market_manifest_changed("  {broken", "{broken"));
 }
+
+/// 模型与 effort 按设置层合并：后面的层（项目本地 > 项目 > 用户）覆盖前面的；
+/// 空串不当成值；某一层没有或不是 JSON 时跳过
+#[test]
+fn Store_MergeModelEffort_层级覆盖_001() {
+    use crate::store::merge_model_effort;
+    use serde_json::json;
+    let user = json!({ "model": "opus", "effortLevel": "high" });
+    let project = json!({ "model": "sonnet" });
+    let local = json!({ "model": "", "effortLevel": "low" });
+    assert_eq!(
+        merge_model_effort(&[user.clone(), project, local]),
+        crate::store::ModelEffort { model: Some("sonnet".into()), effort: Some("low".into()) }
+    );
+    // 只有用户层
+    assert_eq!(
+        merge_model_effort(&[user]),
+        crate::store::ModelEffort { model: Some("opus".into()), effort: Some("high".into()) }
+    );
+    // 全空
+    assert_eq!(
+        merge_model_effort(&[serde_json::Value::Null, json!({})]),
+        crate::store::ModelEffort::default()
+    );
+}

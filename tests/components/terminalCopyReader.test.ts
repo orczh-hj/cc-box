@@ -12,99 +12,55 @@ vi.mock('@/api/platform', () => ({
 }))
 
 import TerminalCopyReader from '@/components/TerminalCopyReader.vue'
-import { selectionTextIn } from '@/utils/selection-text'
 import type { TranscriptMessage } from '@/types'
 
 const PROPS = {
   visible: true,
-  smart: 'smart paragraph text',
-  raw: 'smart paragraph\ntext',
-  truncated: false,
   messages: null as TranscriptMessage[] | null,
   hasMore: false,
   loading: false,
-}
-
-/** 选中 root 内全部内容（阅读器按选区范围遍历 DOM 提取文本，不用 toString） */
-function stubSelection(root: Element) {
-  const range = document.createRange()
-  range.selectNodeContents(root)
-  const sel = { rangeCount: 1, getRangeAt: () => range, toString: () => '' } as unknown as Selection
-  vi.spyOn(window, 'getSelection').mockReturnValue(sel)
-}
-
-function noSelection() {
-  const sel = { rangeCount: 0, toString: () => '' } as unknown as Selection
-  vi.spyOn(window, 'getSelection').mockReturnValue(sel)
 }
 
 function mountReader(props: Partial<typeof PROPS> = {}) {
   return mount(TerminalCopyReader, { props: { ...PROPS, ...props } })
 }
 
-/** 顶栏按钮（按渲染顺序：智能/原始为模式钮，其后 复制选中/复制全部/退出） */
-function actionBtn(wrapper: ReturnType<typeof mountReader>, index: number) {
-  const btns = wrapper.findAll('.cr-actions button')
-  return btns[index]
-}
-
-describe('TerminalCopyReader（复制阅读器）', () => {
+describe('TerminalCopyReader（阅读器模式）', () => {
   beforeEach(() => {
     mockT.mockClear()
     mockCopyText.mockClear()
-    noSelection()
   })
   afterEach(() => {
     vi.restoreAllMocks()
   })
 
-  it('CopyReader_模式切换_002：切原始后 pre 显示 raw 文本', async () => {
+  it('CopyReader_没有顶栏_002：阅读器里没有模式切换和复制按钮（切换靠终端右上角的按钮，复制走系统原生选择）', () => {
     const wrapper = mountReader()
-    await wrapper.findAll('.cr-mode-btn')[1].trigger('click')
-    expect(wrapper.find('pre').text()).toBe(PROPS.raw)
+    expect(wrapper.findAll('button').filter(b => !b.classes().includes('cr-rail-btn') && !b.classes().includes('cr-new')).length).toBe(0)
   })
 
-  it('CopyReader_空选区禁用_003：无选区时复制选中禁用且不调 copyText', async () => {
-    const wrapper = mountReader()
-    const btn = actionBtn(wrapper, 0)
-    expect(btn.attributes('disabled')).toBeDefined()
-    await btn.trigger('click')
-    expect(mockCopyText).not.toHaveBeenCalled()
-  })
-
-  it('CopyReader_复制选中_004：selectionchange 后可点，传选中的渲染文本', async () => {
-    const wrapper = mountReader()
-    stubSelection(wrapper.find('pre').element)
-    document.dispatchEvent(new Event('selectionchange'))
-    await wrapper.vm.$nextTick()
-    const btn = actionBtn(wrapper, 0)
-    expect((btn.element as HTMLButtonElement).disabled).toBe(false)
-    await btn.trigger('click')
-    expect(mockCopyText).toHaveBeenCalledWith(PROPS.smart)
-  })
-
-  it('CopyReader_有transcript默认原文_010：无「复制全部」；消息可切回快照模式', async () => {
-    const messages = [
-      { id: 'a1', role: 'assistant', blocks: [{ kind: 'text', title: '', text: 'hi', lang: null }] },
-    ]
-    const wrapper = mountReader({ messages })
+  it('CopyReader_没有消息_003：transcript 还不可用时显示欢迎占位，消息到达后换成正文', async () => {
+    const wrapper = mountReader({ cwd: 'C:\\proj' })
     await vi.dynamicImportSettled()
     await flushPromises()
-    await wrapper.vm.$nextTick()
-    expect(wrapper.findAll('.cr-mode-btn')[0].classes()).toContain('active')
-    expect(wrapper.find('.tv').exists()).toBe(true)
-    expect(wrapper.findAll('.cr-actions button').length).toBe(2)
+    // 内容同原版终端的欢迎框：问候、小螃蟹、当前目录
+    const empty = wrapper.find('.cr-empty')
+    expect(empty.text()).toContain('Claude Code')
+    expect(empty.text()).toContain('Welcome back!')
+    expect(empty.text()).toContain('C:\\proj')
+    expect(empty.find('.cr-welcome-crab').exists()).toBe(true)
+    expect(wrapper.find('.tv').exists()).toBe(false)
+    await wrapper.setProps({ messages: [{ id: 'a1', role: 'assistant', blocks: [{ kind: 'text', title: '', text: 'hi', lang: null }] }] })
+    await vi.dynamicImportSettled()
+    await flushPromises()
+    expect(wrapper.find('.cr-empty').exists()).toBe(false)
     expect(wrapper.text()).toContain('hi')
-    // 无 transcript：不显示「原文」模式钮，默认智能
-    const plain = mountReader()
-    expect(plain.findAll('.cr-mode-btn').length).toBe(2)
-    expect(plain.findAll('.cr-mode-btn')[0].classes()).toContain('active')
   })
 
   it('CopyReader_系统内容与其他块折叠_011：不带角色头，标题按类型', async () => {
     const messages = [
       { id: 'n1', role: 'system', blocks: [{ kind: 'system', title: 'system', text: '<task-notification>x</task-notification>', lang: null }] },
-      { id: 'c1', role: 'system', blocks: [{ kind: 'system', title: 'compact', text: 'This session is being continued', lang: null }] },
+      { id: 'c1', role: 'system', blocks: [{ kind: 'system', title: 'system', text: '<local-command-stdout>/clear</local-command-stdout>', lang: null }] },
       {
         id: 'a1', role: 'assistant',
         blocks: [{ kind: 'other', title: 'future_block', text: '{"foo":1}', lang: null }],
@@ -116,7 +72,7 @@ describe('TerminalCopyReader（复制阅读器）', () => {
     // 没有角色标签：身份只靠样式区分（用户发言 = 背景块，Claude 正文 = 圆点）
     expect(wrapper.findAll('.tv-role').length).toBe(0)
     const summaries = wrapper.findAll('.tv-fold summary').map(s => s.text())
-    expect(summaries).toEqual(['copyReaderSystem', 'copyReaderCompact', 'copyReaderOther · future_block'])
+    expect(summaries).toEqual(['copyReaderSystem', 'copyReaderSystem', 'copyReaderOther · future_block'])
     expect(wrapper.text()).toContain('{"foo":1}')
   })
 
@@ -148,13 +104,6 @@ describe('TerminalCopyReader（复制阅读器）', () => {
     expect(wrapper.find('.cr-loadmore').text()).toBe('copyReaderNoMore')
   })
 
-  /** 选区 → 文本 */
-  function selectedText(root: Element) {
-    stubSelection(root)
-    document.dispatchEvent(new Event('selectionchange'))
-    return selectionTextIn(root as HTMLElement)
-  }
-
   it('CopyReader_消息形态_013：没有角色标签——用户发言是背景块、Claude 正文带圆点，按时间顺序逐条显示', async () => {
     const text = (t: string) => [{ kind: 'text', title: '', text: t, lang: null }]
     const messages = [
@@ -180,10 +129,11 @@ describe('TerminalCopyReader（复制阅读器）', () => {
     expect(wrapper.find('.tv-fold summary').text()).toBe('copyReaderSystem')
   })
 
-  it('CopyReader_用户发言时间与截断_017：块内显示时间；超长只留头尾，中间折成行数提示', async () => {
+  it('CopyReader_用户发言时间与中段折叠_017：块内显示时间；超过 180 行只留收尾 80 行，点「···」展开', async () => {
+    const long = Array.from({ length: 250 }, (_, i) => `line ${i + 1}`).join('\n')
     const messages = [
       { id: 'u1', role: 'user', timestamp: '2026-12-03T01:02:00.000Z', blocks: [
-        { kind: 'text', title: '', text: `${'a'.repeat(2500)}\n${'b'.repeat(6000)}\n${'c'.repeat(2500)}`, lang: null },
+        { kind: 'text', title: '', text: long, lang: null },
       ] },
       { id: 'u2', role: 'user', blocks: [{ kind: 'text', title: '', text: 'short', lang: null }] },
     ]
@@ -193,11 +143,50 @@ describe('TerminalCopyReader（复制阅读器）', () => {
     const users = wrapper.findAll('.tv-user')
     // 时间按本地时区渲染：只断言存在
     expect(users[0].find('.tv-time').exists()).toBe(true)
-    expect(users[0].find('.tv-omit').text()).toBe('… +3 lines …')
-    expect(users[0].find('.tv-user-text').text()).toBe('a'.repeat(2500))
-    expect(users[0].findAll('.tv-user-text')[1].text()).toBe('c'.repeat(2500))
+    const parts = users[0].findAll('.tv-user-text')
+    expect(parts[0].text()).toBe(Array.from({ length: 80 }, (_, i) => `line ${i + 1}`).join('\n'))
+    expect(parts[1].text()).toBe(Array.from({ length: 80 }, (_, i) => `line ${i + 171}`).join('\n'))
+    expect(users[0].find('.tv-more').text()).toBe('··· copyReaderExpandMiddle ···')
+    await users[0].find('.tv-more').trigger('click')
+    expect(users[0].find('.tv-more').exists()).toBe(false)
+    expect(users[0].find('.tv-user-text').text()).toBe(long)
+    // 短发言不折叠
     expect(users[1].find('.tv-time').exists()).toBe(false)
-    expect(users[1].find('.tv-omit').exists()).toBe(false)
+    expect(users[1].find('.tv-more').exists()).toBe(false)
+  })
+
+  it('CopyReader_正文与工具输出中段折叠_025：长正文收尾两段各自渲染，切点避开代码围栏；工具输出同理', async () => {
+    const code = ['```ts', ...Array.from({ length: 60 }, (_, i) => `const a${i} = ${i};`), '```'].join('\n')
+    const text = [code, ...Array.from({ length: 110 }, (_, i) => `para ${i + 1}`), code].join('\n\n')
+    const out = Array.from({ length: 300 }, (_, i) => `out ${i + 1}`).join('\n')
+    const wrapper = mountReader({ messages: [{
+      id: 'a1', role: 'assistant', blocks: [
+        { kind: 'text', title: '', text, lang: null },
+        { kind: 'tools', title: '1', text: '', lang: null, children: [
+          { title: 'Bash', name: 'Bash', kind: 'tool', text: '{}', lang: null, result: out },
+        ] },
+      ],
+    }] })
+    await vi.dynamicImportSettled()
+    await flushPromises()
+    // 正文：收尾两段（两个 md-body）+ 一个展开按钮；两段里都没有未闭合的代码块
+    const bodies = wrapper.findAll('.tv-text .md-body')
+    expect(bodies.length).toBe(2)
+    expect(bodies[0].text()).toContain('const a0 = 0;')
+    expect(bodies[0].text()).not.toContain('para 110')
+    expect(bodies[1].text()).toContain('para 110')
+    expect(wrapper.find('.tv-text .tv-more').exists()).toBe(true)
+    await wrapper.find('.tv-text .tv-more').trigger('click')
+    expect(wrapper.findAll('.tv-text .md-body').length).toBe(1)
+    // 工具输出：展开后 300 行也只留收尾 80 行
+    await wrapper.find('.tc-head').trigger('click')
+    const outs = wrapper.findAll('.tc-full .tc-out')
+    expect(outs.length).toBe(2)
+    expect(outs[0].text().split('\n')[0]).toBe('out 1')
+    expect(outs[1].text().split('\n')[0]).toBe('out 221')
+    await wrapper.find('.tc-more').trigger('click')
+    expect(wrapper.findAll('.tc-full .tc-out').length).toBe(1)
+    expect(wrapper.find('.tc-full .tc-out').text().split('\n').length).toBe(300)
   })
 
   it('CopyReader_正文块复制键_014：每个 Claude 正文块右上角一个复制键，只复制这一块的 markdown 源码', async () => {
@@ -285,7 +274,7 @@ describe('TerminalCopyReader（复制阅读器）', () => {
     const wrapper = mountReader({ messages, hasMore: true })
     await vi.dynamicImportSettled()
     await flushPromises()
-    expect(wrapper.findAll('.tv-text').map(e => e.text())).toEqual(['new1'])
+    expect(wrapper.findAll('.tv-text .md-body').map(e => e.text())).toEqual(['new1'])
     const cut = wrapper.find('.tv-cut')
     expect(cut.text()).toContain('Conversation compacted')
     expect(cut.text()).toContain('2 earlier messages')
@@ -296,7 +285,7 @@ describe('TerminalCopyReader（复制阅读器）', () => {
     expect(wrapper.emitted('loadMore')).toBeUndefined()
     await cut.trigger('click')
     await flushPromises()
-    expect(wrapper.findAll('.tv-text').map(e => e.text())).toEqual(['old1', 'old2', 'new1'])
+    expect(wrapper.findAll('.tv-text .md-body').map(e => e.text())).toEqual(['old1', 'old2', 'new1'])
     expect(wrapper.find('.tv-cut').exists()).toBe(false)
     // 展开后边界是一行分隔
     expect(wrapper.findAll('.tv-notice').map(e => e.text())).toEqual(['✻ Conversation compacted'])
@@ -314,14 +303,14 @@ describe('TerminalCopyReader（复制阅读器）', () => {
     await flushPromises()
     const notices = wrapper.findAll('.tv-notice')
     expect(notices[0].text()).toBe('Interrupted · What should Claude do instead?')
-    expect(notices[1].text()).toMatch(/^[A-Za-zé]+ for 1m 2s$/)
+    expect(notices[1].text()).toMatch(/^✻ [A-Za-zé]+ for 1m 2s$/)
     expect(notices[2].text()).toBe(`${'e'.repeat(1000)}…`)
     await notices[2].trigger('click')
     expect(wrapper.findAll('.tv-notice')[2].text()).toBe(long)
   })
 
-  it('CopyReader_选区不含行号与diff标记_015：Read 输出的行号、diff 的 + - 和前导空格看得见但不进选区', async () => {
-    // transcript 里 Read 输出的行号是「数字 + 制表符」（历史 bug：按屏幕上的 `N→` 匹配，一条都没命中）
+  it('CopyReader_选区标记_015：Read 输出的行号、diff 的行号和 + - 标记是纯标记（data-nosel），内容原样', async () => {
+    // transcript 里 Read 输出的行号是「数字 + 制表符」（终端上的 `→` 是 CLI 现场渲染的）
     const readOut = '     1\talpha\n     2\t\n     3\tbeta'
     const messages = [{
       id: 'a1', role: 'assistant', blocks: [
@@ -329,23 +318,26 @@ describe('TerminalCopyReader（复制阅读器）', () => {
           { title: 'Read a.ts', name: 'Read', kind: 'tool', text: '{}', lang: null, result: readOut },
         ] },
         { kind: 'tools', title: '1', text: '', lang: null, children: [
-          { title: 'Edit b.ts', name: 'Edit', kind: 'diff', text: '+added\n-removed\n kept', lang: 'diff' },
+          { title: 'Edit b.ts', name: 'Edit', kind: 'diff', text: '+added\n-removed\n kept', lang: 'diff',
+            toolUseResult: { oldStart: 10, newStart: 10 } },
         ] },
       ],
     }]
     const wrapper = mountReader({ messages })
     await vi.dynamicImportSettled()
     await flushPromises()
-    // 没有摘要的工具：收起时输出预览就在
     const out = wrapper.find('.tc-out')
     expect(out.element.textContent).toBe(readOut)
-    expect(selectedText(out.element)).toBe('alpha\n\nbeta')
-    // diff：展开后才能选到
-    await wrapper.findAll('.tc-head')[1].trigger('click')
-    const diff = wrapper.find('.md-code pre')
-    expect(diff.text()).toBe('+added\n-removed\n kept')
-    expect(selectedText(diff.element)).toBe('added\nremoved\nkept')
-    // 普通输出（不是逐行带行号）原样可选
+    expect(out.find('.tc-ln').attributes('data-nosel')).toBeDefined()
+    // diff 默认展开：行号按 newStart 起，删除行按旧文件计；行号与标记不进选区
+    expect(wrapper.findAll('.tc-diff-line').map(l => l.classes())).toEqual([
+      ['tc-diff-line', 'add'], ['tc-diff-line', 'del'], ['tc-diff-line', 'ctx'],
+    ])
+    expect(wrapper.findAll('.tc-diff-text').map(t => t.text())).toEqual(['added', 'removed', 'kept'])
+    expect(wrapper.findAll('.tc-diff-ln').map(t => t.text())).toEqual(['10', '10', '11'])
+    expect(wrapper.findAll('.tc-diff-sign').map(t => t.text())).toEqual(['+', '-', ''])
+    expect(wrapper.findAll('.tc-diff [data-nosel]').length).toBe(6)
+    // 普通输出（不是逐行带行号）不加行号标记
     await wrapper.setProps({ messages: [{
       id: 'a2', role: 'assistant', blocks: [
         { kind: 'tools', title: '1', text: '', lang: null, children: [
@@ -355,7 +347,7 @@ describe('TerminalCopyReader（复制阅读器）', () => {
     }] })
     await vi.dynamicImportSettled()
     await flushPromises()
-    expect(selectedText(wrapper.find('.tc-out').element)).toBe('total 0\n1\todd\nplain')
+    expect(wrapper.find('.tc-out').find('.tc-ln').exists()).toBe(false)
   })
 
   it('CopyReader_左侧灰点列表_023：每个用户发言一个灰点，预览是该条消息；点击高亮对应的用户块', async () => {
@@ -363,14 +355,58 @@ describe('TerminalCopyReader（复制阅读器）', () => {
     const wrapper = mountReader({ messages: [text('u1', 'user', '第一个问题'), text('a1', 'assistant', '回答'), text('u2', 'user', 'b'.repeat(400))] })
     await vi.dynamicImportSettled()
     await flushPromises()
-    const dots = wrapper.findAll('.cr-rail-btn')
+    const dots = wrapper.findAll('.cr-rail-dots .cr-rail-btn')
     expect(dots.length).toBe(2)
+    // 上下箭头也带悬停提示
+    expect(wrapper.findAll('.cr-rail-edge .cr-rail-tip').map(e => e.text())).toEqual(['copyReaderToTop', 'copyReaderToBottom'])
     expect(dots[0].find('.cr-rail-tip').text()).toBe('第一个问题')
     // 预览截到 120 字加省略号
     expect(dots[1].find('.cr-rail-tip').text()).toBe(`${'b'.repeat(120)}…`)
     expect(wrapper.findAll('.tv-user')[0].classes()).not.toContain('is-flash')
     await dots[0].trigger('click')
     expect(wrapper.findAll('.tv-user')[0].classes()).toContain('is-flash')
+  })
+
+  it('CopyReader_diff词级高亮_024：删除行与新增行配对做词级 diff，只给改动的字符加第二层底色；改动过大不标', async () => {
+    const diff = (text: string) => ({
+      id: 'a1', role: 'assistant', blocks: [
+        { kind: 'tools', title: '1', text: '', lang: null, children: [
+          { title: 'a.rs', name: 'Edit', kind: 'diff', text, lang: 'diff', input: { file_path: '/p/a.rs', old_string: 'x' } },
+        ] },
+      ],
+    })
+    const wrapper = mountReader({ messages: [diff('-const a = 1;\n+const a = 2;\n-let x = foo(1);\n+let y = bar(2);')] })
+    await vi.dynamicImportSettled()
+    await flushPromises()
+    const lines = wrapper.findAll('.tc-diff-line')
+    expect(lines.map(l => l.classes())).toEqual([
+      ['tc-diff-line', 'del'], ['tc-diff-line', 'add'], ['tc-diff-line', 'del'], ['tc-diff-line', 'add'],
+    ])
+    // 配对的第 1、2 行：只有变动的字符带 word 底色
+    expect(lines[0].findAll('.word').map(w => w.text())).toEqual(['1;'])
+    expect(lines[1].findAll('.word').map(w => w.text())).toEqual(['2;'])
+    // 配对的第 3、4 行：改动占比超过 0.4，整行同色
+    expect(lines[2].findAll('.word').length).toBe(0)
+    expect(lines[3].findAll('.word').length).toBe(0)
+    // 文本仍是完整的一行
+    expect(lines[0].find('.tc-diff-text').text()).toBe('const a = 1;')
+  })
+
+  it('CopyReader_初始进入不弹新消息_026：刚打开、内容还没贴底时来了新消息，直接上屏，不出浮标', async () => {
+    const text = (id: string, t: string) => ({ id, role: 'assistant', blocks: [{ kind: 'text', title: '', text: t, lang: null }] })
+    const wrapper = mountReader({ messages: [text('a1', 'one')] })
+    await vi.dynamicImportSettled()
+    await flushPromises()
+    const content = wrapper.find('.cr-content')
+    // 模拟「内容渲染后高度还在变、尚未贴底」：此时没有用户的滚动事件
+    Object.defineProperty(content.element, 'scrollHeight', { value: 2000, configurable: true })
+    Object.defineProperty(content.element, 'clientHeight', { value: 600, configurable: true })
+    Object.defineProperty(content.element, 'scrollTop', { value: 0, configurable: true })
+    await wrapper.setProps({ messages: [text('a1', 'one'), text('a2', 'two')] })
+    await vi.dynamicImportSettled()
+    await flushPromises()
+    expect(wrapper.find('.cr-new').exists()).toBe(false)
+    expect(wrapper.findAll('.tv-text .md-body').map(e => e.text())).toEqual(['one', 'two'])
   })
 
   it('CopyReader_向上翻阅时攒住新消息_022：不在底部时视口内容不变、浮标报条数；点击浮标后上屏', async () => {
@@ -383,14 +419,16 @@ describe('TerminalCopyReader（复制阅读器）', () => {
     Object.defineProperty(content.element, 'scrollHeight', { value: 2000, configurable: true })
     Object.defineProperty(content.element, 'clientHeight', { value: 600, configurable: true })
     Object.defineProperty(content.element, 'scrollTop', { value: 100, configurable: true })
+    // 用户往上翻：滚动事件表明离开了底部
+    await content.trigger('scroll')
     await wrapper.setProps({ messages: [text('a1', 'one'), text('a2', 'two')] })
     await vi.dynamicImportSettled()
     await flushPromises()
-    expect(wrapper.findAll('.tv-text').map(e => e.text())).toEqual(['one'])
+    expect(wrapper.findAll('.tv-text .md-body').map(e => e.text())).toEqual(['one'])
     expect(wrapper.find('.cr-new').text()).toBe('copyReaderNew')
     await wrapper.find('.cr-new').trigger('click')
     await flushPromises()
-    expect(wrapper.findAll('.tv-text').map(e => e.text())).toEqual(['one', 'two'])
+    expect(wrapper.findAll('.tv-text .md-body').map(e => e.text())).toEqual(['one', 'two'])
     expect(wrapper.find('.cr-new').exists()).toBe(false)
   })
 
@@ -414,16 +452,6 @@ describe('TerminalCopyReader（复制阅读器）', () => {
     await vi.dynamicImportSettled()
     await flushPromises()
     expect(wrapper.emitted('loadMore')!.length).toBe(1)
-  })
-
-  it('CopyReader_复制全部按模式_005：smart 模式传 smart，切 raw 后传 raw', async () => {
-    const wrapper = mountReader()
-    await actionBtn(wrapper, 1).trigger('click')
-    expect(mockCopyText).toHaveBeenCalledWith(PROPS.smart)
-    mockCopyText.mockClear()
-    await wrapper.findAll('.cr-mode-btn')[1].trigger('click')
-    await actionBtn(wrapper, 1).trigger('click')
-    expect(mockCopyText).toHaveBeenCalledWith(PROPS.raw)
   })
 
   it('CopyReader_Contextmenu放行_009：根元素 contextmenu 不冒泡到 window', async () => {

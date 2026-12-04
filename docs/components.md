@@ -79,13 +79,13 @@ Events：
 - 管理会话操作（新建/切换/重命名/恢复/关闭）
 - 监听 cwd 变化，加载项目配置和历史会话
 - 初始化 `useWindowAttention`（窗口聚焦状态）和 `useStatusMonitor`（hook 事件→Tab 状态）
-- 阅读器模式：`TerminalHeader` 右上角按钮 / 手机 QuickKeyBar「选择复制」→ 打开 `TerminalCopyReader`；`pollCopyFollow` 在打开期间轮询会话文件版本戳并刷新 `copyMessages`
+- 阅读器模式：`TerminalHeader` 最左侧按钮切换 `readerOpen`；`.terminal-stage` 里 `XTermTerminal` 与 `TerminalCopyReader` 共用同一个框；`pollCopyFollow` 在打开期间轮询会话文件版本戳并刷新 `copyMessages`
 
 ### TerminalCopyReader.vue / TranscriptView.vue / TranscriptToolCall.vue — 阅读器模式
 
-全屏覆盖层（z-index 1000），终端在下层照常接收输出。三种模式：「原文」（transcript 渲染，拿不到 transcript 时不可用）、「智能」「原始」（终端 buffer 快照反渲染）。
+铺满终端区域（`.terminal-stage` 内 absolute inset:0，z-index 5），终端在下层照常接收输出；手机端 QuickKeyBar 仍在它下方。没有顶栏和按钮，切换靠 header 的按钮，复制走系统原生选择。
 
-- `TerminalCopyReader`：顶栏（模式切换 / 复制选中 / 退出）、选区跟踪、滚动与翻页（向上翻页保持视口）、自动跟随的贴底规则（停在底部贴底；向上翻阅时攒住新消息，浮标 `cr-new` 报条数）
+- `TerminalCopyReader`：顶部一行提示、滚动与翻页（向上翻页保持视口）、自动跟随的贴底规则（停在底部贴底；向上翻阅时攒住新消息，浮标 `cr-new` 报条数）、左侧灰点列表
 - `TranscriptView`：消息序列。用户发言背景块、Claude 正文圆点 + markdown、思考折叠、读/搜索折叠组、工具调用、压缩边界（`showHistory`）、中断 / 轮次耗时 / 错误行；渲染结果缓存在 `rendered`（按 `消息id:块下标`，只渲染新出现的块）
 - `TranscriptToolCall`：一次工具调用。调用行（`toolDisplayName` + `toolUseSummary`）、结果行（`toolResultSummary`，没有摘要时给输出预览）、展开后的完整内容；`open` 是组件内状态，按 key 保持
 

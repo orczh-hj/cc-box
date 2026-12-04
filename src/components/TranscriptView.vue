@@ -16,9 +16,12 @@
           :class="{ 'is-flash': flashId === m.id }"
         >
           <span v-if="timeOf(m)" class="tv-time" data-nosel>{{ timeOf(m) }}</span>
-          <div class="tv-user-text">{{ userParts(b.text)?.[0] ?? b.text }}</div>
-          <div v-if="userParts(b.text)" class="tv-omit" data-nosel>… +{{ userParts(b.text)![1] }} lines …</div>
-          <div v-if="userParts(b.text)" class="tv-user-text">{{ userParts(b.text)![2] }}</div>
+          <div class="tv-user-text">{{ isUnfolded(key(m, i)) ? b.text : (fold(b.text)?.head ?? b.text) }}</div>
+          <!-- 过长：中段折叠，只留收尾 80 行 -->
+          <template v-if="fold(b.text) && !isUnfolded(key(m, i))">
+            <button class="tv-more" data-nosel @click.stop="toggleUnfold(key(m, i))">··· {{ t('copyReaderExpandMiddle', { n: fold(b.text)!.hidden }) }} ···</button>
+            <div class="tv-user-text">{{ fold(b.text)!.tail }}</div>
+          </template>
         </div>
 
         <!-- Claude 正文：圆点 + markdown（表格 / 公式 / 高亮）；右上角复制键复制这一块的 markdown 源码 -->
@@ -27,13 +30,19 @@
           <button
             class="tv-btn"
             data-nosel
-            :aria-label="t('selectModeCopy')"
+            :aria-label="t('copyReaderCopyBlock')"
             @click.stop="flashCopy(b.text, key(m, i))"
           >
             <svg v-if="copiedKey === key(m, i)" viewBox="0 0 16 16" width="15" height="15"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M3 8.5l3.2 3.2L13 5"/></svg>
             <svg v-else viewBox="0 0 16 16" width="15" height="15"><path fill="none" stroke="currentColor" stroke-width="1.4" d="M5.5 5.5V3.2c0-.7.5-1.2 1.2-1.2h6.1c.7 0 1.2.5 1.2 1.2v6.1c0 .7-.5 1.2-1.2 1.2h-2.3M3.2 5.5h6.1c.7 0 1.2.5 1.2 1.2v6.1c0 .7-.5 1.2-1.2 1.2H3.2c-.7 0-1.2-.5-1.2-1.2V6.7c0-.7.5-1.2 1.2-1.2z"/></svg>
           </button>
-          <div class="md-body" :data-bi="key(m, i)" v-html="rendered[key(m, i)]?.html"></div>
+          <!-- 过长：中段折叠，收尾两段各自渲染（切点避开代码围栏） -->
+          <template v-if="fold(b.text) && !isUnfolded(key(m, i))">
+            <div class="md-body" :data-bi="`${key(m, i)}:head`" v-html="rendered[`${key(m, i)}:head`]?.html"></div>
+            <button class="tv-more" data-nosel @click.stop="toggleUnfold(key(m, i))">··· {{ t('copyReaderExpandMiddle', { n: fold(b.text)!.hidden }) }} ···</button>
+            <div class="md-body" :data-bi="`${key(m, i)}:tail`" v-html="rendered[`${key(m, i)}:tail`]?.html"></div>
+          </template>
+          <div v-else class="md-body" :data-bi="key(m, i)" v-html="rendered[key(m, i)]?.html"></div>
         </div>
 
         <!-- 思考：一行收起（原版「∴ Thinking (ctrl+o to expand)」），展开后灰色斜体渲染全文 -->
@@ -112,6 +121,7 @@ import { isMac } from '@/utils/platform'
 import type { TranscriptBlock, TranscriptMessage } from '@/types'
 import type { RenderedMarkdown } from '@/utils/markdown-render'
 import { collapseGroupSummary, formatDuration, toolUseSummary } from '@/utils/transcriptSummary'
+import { splitFold } from '@/utils/fold-lines'
 import TranscriptToolCall from './TranscriptToolCall.vue'
 
 const props = defineProps<{
@@ -203,15 +213,19 @@ function toggleError(k: string) {
 
 // ===== 用户发言 =====
 
-/** 原版 UserPromptMessage 的截断阈值：超过 1 万字符时头尾各留 2500 */
-const USER_MAX = 10_000
-const USER_KEEP = 2_500
+/** 过长的发言 / 正文：中段折叠（收尾各 80 行），点击展开；按块记住展开状态 */
+const fold = (text: string) => splitFold(text)
+const unfolded = ref(new Set<string>())
 
-/** [头, 省略的行数, 尾]；不超长为 null */
-function userParts(text: string): [string, number, string] | null {
-  if (text.length <= USER_MAX) return null
-  const omitted = text.slice(USER_KEEP, text.length - USER_KEEP)
-  return [text.slice(0, USER_KEEP), Math.max(1, omitted.split('\n').length), text.slice(-USER_KEEP)]
+function isUnfolded(k: string): boolean {
+  return unfolded.value.has(k)
+}
+
+function toggleUnfold(k: string) {
+  const next = new Set(unfolded.value)
+  if (next.has(k)) next.delete(k)
+  else next.add(k)
+  unfolded.value = next
 }
 
 /** 用户发言的时间：当天只给时分，更早的带月日 */
@@ -252,6 +266,14 @@ watch(
       m.blocks.forEach((b: TranscriptBlock, i: number) => {
         if (b.kind === 'text' || b.kind === 'thinking') {
           if (!(key(m, i) in out)) out[key(m, i)] = renderMarkdown(b.text)
+          // 长正文的收尾两段
+          const f = b.kind === 'text' ? fold(b.text) : null
+          if (f) {
+            const hk = `${key(m, i)}:head`
+            const tk = `${key(m, i)}:tail`
+            if (!(hk in out)) out[hk] = renderMarkdown(f.head)
+            if (!(tk in out)) out[tk] = renderMarkdown(f.tail)
+          }
         } else if (b.kind === 'tools') {
           (b.children ?? []).forEach((c, ci) => {
             if ((c.kind === 'diff' || c.kind === 'code') && !(cKey(m, i, ci) in out)) {
@@ -292,7 +314,8 @@ function onClick(e: MouseEvent) {
 <style scoped>
 .tv {
   padding-bottom: 24px;
-  font-size: 14px;
+  /* 字号继承阅读器根（= 终端字号），内部一律用 em */
+  line-height: 1.5;
 }
 
 /* 块与块之间留白；同一条消息里相邻的正文块（流式拆行后再合并的除外）也一样 */
@@ -319,7 +342,7 @@ function onClick(e: MouseEvent) {
   background: transparent;
   color: var(--text-secondary);
   font: inherit;
-  font-size: 13px;
+  font-size: 0.93em;
   text-align: left;
   cursor: pointer;
   user-select: none;
@@ -348,14 +371,14 @@ function onClick(e: MouseEvent) {
 .tv-time {
   display: block;
   margin-bottom: 2px;
-  font-size: 11px;
+  font-size: 0.79em;
   color: var(--text-tertiary);
   user-select: none;
   -webkit-user-select: none;
 }
 
 .tv-user-text {
-  font-size: 15px;
+  font-size: 1em;
   line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -364,8 +387,24 @@ function onClick(e: MouseEvent) {
 
 .tv-omit {
   padding: 4px 0;
-  font-size: 12px;
+  font-size: 0.86em;
   color: var(--text-tertiary);
+}
+
+/* 中段折叠的展开按钮：一行居中的省略号 */
+.tv-more {
+  display: block;
+  margin: 4px auto;
+  padding: 2px 12px;
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  font: inherit;
+  font-size: 1em;
+  letter-spacing: 0.2em;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 /* ===== Claude 正文 ===== */
@@ -421,7 +460,7 @@ function onClick(e: MouseEvent) {
 
 .tv-think {
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: 0.93em;
 }
 
 .tv-think summary,
@@ -487,8 +526,8 @@ function onClick(e: MouseEvent) {
 
 .tv-fold summary {
   padding: 9px 10px;
-  font-family: 'Cascadia Code', 'Cascadia Mono', Consolas, monospace;
-  font-size: 12px;
+  font-family: var(--font-mono);
+  font-size: 0.86em;
   color: var(--text-secondary);
   overflow-wrap: anywhere;
 }
@@ -496,8 +535,8 @@ function onClick(e: MouseEvent) {
 .tv-plain {
   margin: 0;
   padding: 4px 10px 10px;
-  font-family: 'Cascadia Code', 'Cascadia Mono', Consolas, monospace;
-  font-size: 12px;
+  font-family: var(--font-mono);
+  font-size: 1em;
   line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -508,7 +547,7 @@ function onClick(e: MouseEvent) {
 
 .tv-notice {
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: 0.93em;
 }
 
 .tv-notice.is-error {
@@ -520,9 +559,18 @@ function onClick(e: MouseEvent) {
 
 /* ===== markdown 正文 ===== */
 .tv :deep(.md-body) {
-  font-size: 15px;
+  font-size: 1em;
   line-height: 1.65;
   overflow-wrap: anywhere;
+}
+
+/* 行内公式文字用蓝色（终端里的做法）；块级公式不变 */
+.tv :deep(.md-body .katex) {
+  color: var(--accent-secondary);
+}
+
+.tv :deep(.md-body .katex-display .katex) {
+  color: inherit;
 }
 
 .tv :deep(.md-body > :first-child) {
@@ -556,7 +604,7 @@ function onClick(e: MouseEvent) {
 .tv :deep(.md-body h3),
 .tv :deep(.md-body h4) {
   margin: 14px 0 8px;
-  font-size: 16px;
+  font-size: 1.15em;
   font-weight: 600;
   line-height: 1.4;
 }
@@ -571,12 +619,16 @@ function onClick(e: MouseEvent) {
   color: var(--accent-secondary);
 }
 
+/* 行内代码：等宽字体带中文回退（终端同一套字体栈）；小一号的字在基线上会显得
+   整体偏下，改为盒中线对齐 */
 .tv :deep(.md-body code:not(.hljs)) {
-  padding: 1px 5px;
+  padding: 0.08em 0.4em;
   border-radius: 4px;
   background: var(--bg-secondary);
-  font-family: 'Cascadia Code', 'Cascadia Mono', Consolas, monospace;
-  font-size: 0.88em;
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  line-height: 1.3;
+  vertical-align: middle;
 }
 
 .tv :deep(.md-body hr) {
@@ -592,7 +644,7 @@ function onClick(e: MouseEvent) {
   margin: 0 0 10px;
   overflow-x: auto;
   border-collapse: collapse;
-  font-size: 13.5px;
+  font-size: 0.93em;
 }
 
 .tv :deep(.md-body th),
@@ -626,7 +678,7 @@ function onClick(e: MouseEvent) {
 }
 
 .tv :deep(.md-code-lang) {
-  font-size: 11px;
+  font-size: 0.79em;
   color: var(--text-tertiary);
 }
 
@@ -688,8 +740,8 @@ function onClick(e: MouseEvent) {
   min-width: max-content;
   padding: 0;
   background: transparent;
-  font-family: 'Cascadia Code', 'Cascadia Mono', Consolas, monospace;
-  font-size: 12.5px;
+  font-family: var(--font-mono);
+  font-size: 0.9em;
   line-height: 1.5;
   white-space: pre;
   color: var(--text-primary);

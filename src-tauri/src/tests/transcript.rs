@@ -1,4 +1,4 @@
-use crate::transcript::{clamp_limit, line_diff, messages_before, page_before, parse_messages};
+use crate::transcript::{clamp_limit, line_diff, messages_before, page_before, parse_messages, parse_messages_limited};
 use serde_json::json;
 
 /// transcript 行构造助手：role + content 块数组
@@ -311,6 +311,23 @@ fn Transcript_ParseMessages_锚点id跨窗口一致_011() {
     assert_eq!(ids, vec!["a1"]);
 }
 
+/// 首次读取的 hasMore：窗口内消息多于一页时也算「还有更早的」。历史 bug：只看尾部
+/// 窗口有没有被截断，不足 4MB 的长会话滚到顶部加载不出更早的消息
+#[test]
+fn Transcript_ParseMessages_首次hasMore_019() {
+    let text: Vec<String> = (0..50).map(|i| line(&format!("m{i}"), "user", format!("消息{i}"))).collect();
+    let text = text.join("\n");
+    // 多于一页（40）→ 丢了 10 条
+    let (msgs, has_earlier) = parse_messages_limited(&text, 40);
+    assert_eq!(msgs.len(), 40);
+    assert!(has_earlier);
+    // 正好一页 / 不足一页 → 没有更早的
+    let (_, has_earlier) = parse_messages_limited(&text, 50);
+    assert!(!has_earlier);
+    let (_, has_earlier) = parse_messages_limited("只有一条", 40);
+    assert!(!has_earlier);
+}
+
 /// 单次条数上限：0 取默认，超大值封顶（远程端可传任意值）
 #[test]
 fn Transcript_ClampLimit_012() {
@@ -403,7 +420,7 @@ fn Transcript_ParseMessages_调用摘要数据_016() {
     let edit = &tools[0];
     assert_eq!(edit.name, "Edit");
     assert_eq!(edit.input, json!({ "file_path": "/p/a.rs", "old_string": "x", "new_string": "y" }));
-    assert_eq!(edit.tool_use_result, json!({ "filePath": "/p/a.rs", "additions": 2, "removals": 1 }));
+    assert_eq!(edit.tool_use_result, json!({ "filePath": "/p/a.rs", "additions": 2, "removals": 1, "oldStart": 1, "newStart": 1 }));
     let write = &tools[1];
     assert_eq!(write.input, json!({ "file_path": "/p/n.md" }));
     // 末尾换行算终止符：a、b 两行

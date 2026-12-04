@@ -507,6 +507,14 @@ pub async fn get_session_file_stamp(
     crate::transcript::session_file_stamp(&project_path, &session_id).map_err(|e| e.to_string())
 }
 
+/// 合并设置里的模型与 effort（阅读器欢迎卡片显示用，只读）
+#[tauri::command]
+pub async fn get_model_effort(
+    project_path: String,
+) -> Result<crate::store::ModelEffort, String> {
+    crate::store::get_model_effort(&project_path).map_err(|e| e.to_string())
+}
+
 /// 删除历史会话：transcript 移入 ~/.cc-box/trash/sessions（30 天后自动清理）。
 /// 写命令不广播 state-changed（历史列表按需加载，无需跨端推送）
 #[cc_command(write)]
