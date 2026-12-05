@@ -282,6 +282,8 @@ CI 自动构建并上传：
 
 **本地 `npm run tauri:build` 只产出 NSIS exe、不生成签名产物**（`tauri.conf.json` 默认 `targets: "nsis"` 且未启用 `createUpdaterArtifacts`，本地无私钥也不会报错）。签名产物（自动更新必需的 `*.sig`）由 Release CI 通过 `--config '{"bundle":{"createUpdaterArtifacts":true}}'` 启用，并用 secret `TAURI_SIGNING_PRIVATE_KEY` 签名；macOS/Linux 的打包目标由 `tauri.macos.conf.json` / `tauri.linux.conf.json` 平台专属配置提供。MSI 已移除（CI 从未上传过）。
 
+**Windows 安装包随带新版 ConPTY**：`src-tauri/conpty/` 下的 `conpty.dll`、`OpenConsole.exe` 由 `installer.nsh` 装到 `cc-box.exe` 同目录，卸载时删除；CI 和本地构建都从这个目录取，不需要额外步骤。背景与机制见 [docs/terminal-integration.md](terminal-integration.md)「安装包随带新版 ConPTY」。更新版本时：从 NuGet 取稳定版（不用 preview），替换两个文件，用 `Get-AuthenticodeSignature` 复核微软签名，更新 `src-tauri/conpty/README.md` 里的版本和 SHA256。
+
 ## CHANGELOG 格式
 
 `CHANGELOG.md` 用于记录版本变更：

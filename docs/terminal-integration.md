@@ -201,6 +201,15 @@ const term = new Terminal({
 
 若 `brightWhite` / `white` 贴近纯白，Claude Code `light` 主题的粗体文字与光标块会在浅色背景上消失；Win11 的 ConPTY 不重编码，所以该问题只在部分设备（Win10）复现。守卫测试：`tests/utils/terminal-theme.test.ts`。
 
+**安装包随带新版 ConPTY（`src-tauri/conpty/`）**。上面那条和「Win10 上全屏渲染（`/tui fullscreen`）鼠标滚轮、点击定位、拖选自动复制全部失效」是同一个来源：Windows 自带的 ConPTY 是先解析子进程输出、再重新生成 VT 序列的，不是透明转发；鼠标上报模式（DECSET 1000/1002/1003/1006）的转发是 Windows Terminal 1.9 才加的，备用屏幕切换（DECSET 1049）的透传是 1.14 才修的，Win10 自带的 conhost 拿不到这些更新。表现：CLI 申请了鼠标上报和备用屏幕，xterm 没收到，停在普通缓冲区的非鼠标模式（滚轮无反应、拖选是 xterm 自己的选区、点击到不了 CLI；`PgUp` / `PgDn` 仍可用，因为键盘通道不受影响）。另一条相关现象：切换渲染器后 xterm 对终端查询的应答（`CSI ? 1 ; 0 c`、`DCS > | xterm.js(…) ST`）泄漏进输入框，推断也是旧 ConPTY 转发输入时拆分序列所致，未单独验证。
+
+- **做法**：微软把新版 ConPTY 单独发成 NuGet 包 `Microsoft.Windows.Console.ConPTY`（MIT，注明支持 Win10 17763 及以上）。取 x64 的 `conpty.dll` 和 `OpenConsole.exe` 放进仓库，`installer.nsh` 把它们装到 `cc-box.exe` 同目录；`portable-pty` 的 `load_conpty` 优先加载程序目录下的 `conpty.dll`，没有才退回系统版本，所以不用改 PTY 代码。版本、来源、哈希见 `src-tauri/conpty/README.md`
+- **加载的是哪一套**：启动日志 `PTY manager initialized` 之前有一行 `conpty=bundled path=…` 或 `conpty=system (no conpty.dll alongside exe)`（`pty.rs` 的 `log_conpty_source`，只判断文件是否存在）
+- **排障日志**：终端上的滚轮落在终端区域时，状态（缓冲区类型 / 是否鼠标上报模式 / 滚动条元素数）变化后的第一次滚轮写一行 `wheel: buffer=… mouse=… scrollbar=…`（`XTermTerminal.vue` 的 `handleAltWheel`，只观察不拦截）。没有这行 = 滚轮事件没到 CC-Box 的监听
+- **终端滚动条随缓冲区显隐**（`XTermTerminal.vue` 的 `syncScrollbar`）：普通缓冲区（输出进 scrollback）显示，备用屏幕下隐藏。xterm 6 渲染滚动条时宽度取 `scrollbar.width ?? 0`，改选项时 `width` 必须一直带着（只设 `showScrollbar` 宽度是 0，滚动条不出现）。滚动条显示时容器加 `has-scrollbar` 贴到窗口右边缘（滚动条的 14px 代替平时的 12px 右留白，否则滚动条和窗口边缘之间有空隙），隐藏时恢复留白
+- **不在前端做接管**：曾试过「备用屏幕 + 非鼠标模式下把滚轮转成 `PgUp` / `PgDn`」，在出问题的机器上触发条件根本不成立（xterm 没进备用屏幕），已删除；同类兜底不要再加
+- **`tauri:dev` 不走这套**：调试目录里没有 `conpty.dll`，用的是系统版本
+
 ### 数据绑定
 
 ```typescript

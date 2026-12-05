@@ -100,4 +100,34 @@ describe('markdown 渲染：长按看到文字，复制键取源码', () => {
     expect(d.querySelector('a[href^="javascript:"]')).toBeNull()
     expect(r.html).not.toContain('onload="alert')
   })
+
+  it('Markdown_写在段中的独行公式_005：`$$…$$` 不独占一行也渲染成块级公式', () => {
+    // 真值：历史会话里最常见的写法——公式跟在引出文字后面，前后各空一格，不换行
+    const r = renderMarkdown('**数学形式**： $$L_{align} = \\|h_j\\|^2$$ **作用**：把每个 $h$ 拉向')
+    const d = el(r.html)
+    expect(d.querySelectorAll('.katex-display').length).toBe(1)
+    expect(d.querySelector('.katex-display annotation')!.textContent).toBe('L_{align} = \\|h_j\\|^2')
+    // 真值：公式外的文字原样保留，`$` 定界符不显示；后面的行内公式照常
+    expect(d.textContent).toContain('数学形式')
+    expect(d.textContent).toContain('作用')
+    expect(d.textContent).not.toContain('$$')
+    expect([...d.querySelectorAll('.katex annotation')].map(a => a.textContent)).toEqual(['L_{align} = \\|h_j\\|^2', 'h'])
+
+    // 真值：独行公式带一个复制 LaTeX 源码的键（键不进选区）
+    const btn = d.querySelector('.md-formula [data-copy-tex]') as HTMLElement
+    expect(btn.dataset.copyTex).toBe('L_{align} = \\|h_j\\|^2')
+    expect(btn.hasAttribute('data-nosel')).toBe(true)
+
+    // 真值：`$$` 没配成块级公式时原样显示，不再当成 `$` + 行内公式渲染成「$公式$」（历史 bug）
+    const raw = el(renderMarkdown('$$x = \\really{y}$$').html)
+    expect(raw.querySelector('.katex')).toBeNull()
+    expect(raw.textContent).toContain('$$x = \\really{y}$$')
+
+    // 真值：`$$` 独占一行的写法不受影响；没有闭合 `$$` 的当普通文字
+    const own = el(renderMarkdown('前\n\n$$\nx = y\n$$\n\n后').html)
+    expect(own.querySelectorAll('.katex-display').length).toBe(1)
+    const unclosed = renderMarkdown('价格是 $$ 5')
+    expect(el(unclosed.html).querySelector('.katex')).toBeNull()
+    expect(el(unclosed.html).textContent).toContain('$$')
+  })
 })

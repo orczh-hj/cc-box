@@ -16,6 +16,7 @@
 - **修不动时先撤回再加码**：「关注代码改了什么，不要改得更复杂，大不了改回去」；方案行不通直接回滚到修改前。
 - **根因判断以真机读数为准，复现页的预测先写在组名里再跑**：手机弹软键盘后输入框被遮这个问题，连着四轮「找到了」都被推翻（`vv` 阈值 / resizes-content、`offsetTop`、rAF 节流、xterm `_latestYDisp`），每一轮都是没有真机数据的推断；加了 `?vvdebug=1` 角标后一张截图就定了——raf、布局、fit 三组读数全正常，唯一异常是 `cursor row ∉ [vpY, vpY+rows)`。复现页把预测写进组名再跑，预测错的两组（公开 `scrollToBottom()` 到不了底、resize 前拉底无效）直接否决了当时的方案。真机取数工具优先于继续推理。
 - **区分「帧不来」和「主线程忙」**：同时测 rAF 间隔、`setTimeout(0)` 延迟、longtask——rAF 慢而 setTimeout 正常且无 longtask = 浏览器节流帧，不是慢。Playwright `setViewportSize` 会把窗口压成 27px 高、Chrome 把 rAF 节流到 1Hz，是环境假象（真机 raf=61/s），别拿它当根因。
+- **只在部分 Windows 设备上出现的终端问题，先怀疑系统自带的 ConPTY**：Win10 上全屏渲染鼠标全部失效、粗体 / 反色被重编码，根因都是 in-box ConPTY 太旧（不转发鼠标上报模式和备用屏幕切换）。对策是安装包随带微软单独发布的新版 ConPTY（`src-tauri/conpty/`），不在前端做接管——曾写的「滚轮转 PgUp/PgDn」兜底在出问题的机器上触发条件根本不成立。这类问题让 GPT 联网查官方 issue / PR 比自己翻快，但它给的版本号、PR 含义要自己复核（这次两处都有出入）。机制见 [docs/terminal-integration.md](terminal-integration.md)「安装包随带新版 ConPTY」。
 
 ### 常见根因类型（排查时先对照）
 

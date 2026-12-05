@@ -212,6 +212,26 @@ describe('TerminalCopyReader（阅读器模式）', () => {
     expect(think.find('summary').text()).toBe('∴ Thinking')
   })
 
+  it('CopyReader_独行公式复制键_020：每个独行公式一个复制键，点它复制 LaTeX 源码；代码块的复制键不受影响', async () => {
+    // 真值：独行公式两种来源（$$ 独占一行、写在段落里）都带复制键，复制的是公式本身（不带 $$）
+    const messages = [{
+      id: 'a1', role: 'assistant', blocks: [
+        { kind: 'text', title: '', text: '前\n\n$$\nx = y\n$$\n\n说明： $$a = b$$ 后\n\n```js\nlet c = 1\n```', lang: null },
+      ],
+    }]
+    const wrapper = mountReader({ messages })
+    await vi.dynamicImportSettled()
+    await flushPromises()
+    const btns = wrapper.findAll('.md-formula [data-copy-tex]')
+    expect(btns.length).toBe(2)
+    await btns[0].trigger('click')
+    expect(mockCopyText).toHaveBeenLastCalledWith('x = y')
+    await btns[1].trigger('click')
+    expect(mockCopyText).toHaveBeenLastCalledWith('a = b')
+    await wrapper.find('.md-code [data-copy]').trigger('click')
+    expect(mockCopyText).toHaveBeenLastCalledWith('let c = 1\n')
+  })
+
   it('CopyReader_工具调用行_018：调用行 = 圆点 + 工具名 + 括号里的参数；结果行 = 摘要；点击展开看全文', async () => {
     const messages = [{
       id: 'a1', role: 'assistant', blocks: [

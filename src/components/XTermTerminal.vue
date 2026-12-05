@@ -170,6 +170,9 @@ const releasingPtyIds = new Set<string>()
 // ResizeObserver
 let resizeObserver: ResizeObserver | null = null
 
+/** 终端滚动条宽度（px），见 syncScrollbar */
+const SCROLLBAR_WIDTH = 14
+
 // 窗口最小化状态（最小化期间跳过 fit，恢复后主动刷新）
 let isMinimized = false
 
@@ -179,6 +182,19 @@ const termBgStyle = computed(() => ({
   '--term-bg': appStore.theme === 'dark' ? darkTheme.background : lightTheme.background
 }))
 
+/** 滚动条随缓冲区显隐：普通缓冲区有 scrollback 可回看，显示；全屏渲染（备用屏幕）下滚动
+ *  由 Claude CLI 实现，隐藏。xterm 6 渲染滚动条时取 `scrollbar.width ?? 0`，width 必须一直带着。
+ *  滚动条占终端宽度，显示状态变了列数要重算；容器贴边跟着切换（见 .terminal-wrapper.has-scrollbar） */
+function syncScrollbar(term: Terminal) {
+  const el = term.element
+  if (!el) return
+  const show = term.buffer.active.type === 'normal'
+  el.parentElement?.classList.toggle('has-scrollbar', show)
+  if ((term.options.scrollbar?.showScrollbar ?? true) === show) return
+  term.options.scrollbar = { showScrollbar: show, width: SCROLLBAR_WIDTH }
+  fitCurrentTerminal()
+}
+
 // 设置 Terminal DOM 元素引用
 function setTerminalEl(tabId: string, el: HTMLElement | null) {
   if (el) {
@@ -187,6 +203,7 @@ function setTerminalEl(tabId: string, el: HTMLElement | null) {
     if (instance && !instance.term.element) {
       instance.term.open(el)
       loadRendererAddons(instance.term, tabId)
+      syncScrollbar(instance.term)
       // 只为当前显示的 Tab 争取焦点；后台实例不得抢占控制权
       if (tabId === currentDisplayTabId.value) ensureBrowserFocus(tabId)
       if (tabId === currentDisplayTabId.value) {
@@ -505,14 +522,18 @@ function createTerminal(tabId: string): Terminal {
     allowProposedApi: true,
     macOptionIsMeta: true,
     scrollback: 10000,
-    // 隐藏 xterm 6 自绘滚动条：cc-box 中滚动由 Claude CLI 内部实现，
-    // 鼠标滚轮滚动 scrollback 不受影响（滚动条仅视觉隐藏）
-    scrollbar: { showScrollbar: false },
+    // 滚动条按缓冲区切换（见下方 onBufferChange）：普通缓冲区有 scrollback 可回看，显示；
+    // 全屏渲染（备用屏幕）下滚动由 Claude CLI 实现，不显示。
+    // width 必须给：xterm 6 渲染滚动条时取 `scrollbar.width ?? 0`，只开 showScrollbar 宽度是 0
+    scrollbar: { showScrollbar: true, width: SCROLLBAR_WIDTH },
   })
   hideNativeCursor(term)
 
   const fitAddon = new FitAddon()
   term.loadAddon(fitAddon)
+
+  // 滚动条随缓冲区显隐（见 syncScrollbar）
+  term.buffer.onBufferChange(() => syncScrollbar(term))
 
   // 手机系统软键盘的回车键文案：IME 默认显示「换行」，但 xterm 的回车实际
   // 是提交消息（\r），设为 send 避免误导（换行改走工具条「换行」按钮 = Ctrl+J）
@@ -673,6 +694,8 @@ onMounted(async () => {
   gestureHostEl = containerRef.value
   gestureHostEl?.addEventListener(GESTURE_CHANGE, handleGestureChange, true)
   gestureHostEl?.addEventListener(GESTURE_TAP, handleGestureTap, true)
+  // 终端上的滚轮诊断日志（只观察，不拦截）
+  gestureHostEl?.addEventListener('wheel', handleAltWheel, true)
   // focusin/focusout 冒泡：容器级统一跟踪各 Tab textarea 的聚焦态
   gestureHostEl?.addEventListener('focusin', handleFocusIn)
   gestureHostEl?.addEventListener('focusout', handleFocusOut)
@@ -1470,6 +1493,24 @@ function forwardTapAsMouseEvents(term: Terminal, e: Event) {
   }
 }
 
+// ===== 终端上的滚轮：诊断日志 =====
+// 终端状态（缓冲区类型 / 是否鼠标上报模式 / 滚动条元素）变化后的第一次滚轮写一条日志，
+// 用来判断滚轮事件有没有到达这里、终端处在什么状态（排障用，见 docs/terminal-integration.md
+// 「ConPTY」）。系统自带 ConPTY 过旧的机器上鼠标上报、备用屏幕切换传不到 xterm；
+// 根治办法是安装包随带新版 ConPTY，不在这里做接管
+let wheelStateLogged = ''
+
+function handleAltWheel(e: WheelEvent) {
+  const term = currentInstance()?.term
+  // 只看落在终端上的滚轮（阅读器等其他覆盖层不算）
+  if (!term || e.deltaY === 0 || e.shiftKey || !term.element?.contains(e.target as Node)) return
+  const mouse = term.element?.classList.contains('enable-mouse-events') === true
+  const state = `buffer=${term.buffer.active.type} mouse=${mouse ? 'on' : 'off'} scrollbar=${document.querySelectorAll('.xterm .xterm-scrollbar').length}`
+  if (state === wheelStateLogged) return
+  wheelStateLogged = state
+  void logMessage('info', `wheel: ${state} deltaMode=${e.deltaMode} deltaY=${e.deltaY} platform=${navigator.platform}`)
+}
+
 // 兼容：重启当前活跃 Tab
 async function restartCurrentPty() {
   if (sessionStore.activeTabId) {
@@ -1486,6 +1527,7 @@ onUnmounted(() => {
   window.removeEventListener('copy', handleNativeCopy)
   gestureHostEl?.removeEventListener(GESTURE_CHANGE, handleGestureChange, true)
   gestureHostEl?.removeEventListener(GESTURE_TAP, handleGestureTap, true)
+  gestureHostEl?.removeEventListener('wheel', handleAltWheel, true)
   gestureHostEl?.removeEventListener('focusin', handleFocusIn)
   gestureHostEl?.removeEventListener('focusout', handleFocusOut)
   gestureHostEl = undefined
@@ -1627,7 +1669,11 @@ defineExpose({
   height: 100%;
 }
 
-/* xterm 6 自绘滚动条已通过 scrollbar: { showScrollbar: false } 隐藏（滚动由 Claude CLI 内部实现） */
+/* 滚动条显隐见 syncScrollbar。滚动条显示时容器贴到右边缘：右侧的 12px 留白由滚动条
+   （14px）充当，否则滚动条和窗口边缘之间有一条空隙；隐藏（全屏渲染）时恢复留白 */
+.terminal-wrapper.has-scrollbar {
+  right: 0;
+}
 
 /* 覆盖 xterm.css 的 .xterm:not(.allow-transparency) .xterm-viewport { background-color: #000 }：
    行高不整除的底部缝隙会露出该背景，改用主题终端背景色（--term-bg 由根元素注入） */

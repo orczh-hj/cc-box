@@ -884,10 +884,28 @@ pub fn build_claude_args(
 
 /// 初始化 PTY 管理器
 pub fn init_pty_manager(app_handle: AppHandle) {
+    log_conpty_source();
     let manager = Arc::new(PtyManager::new(app_handle));
     *PTY_MANAGER.lock() = Some(manager);
     log::debug!("PTY manager initialized");
 }
+
+/// 记录本次用的是随包分发的新版 ConPTY 还是系统自带的（见 `src-tauri/conpty/README.md`）。
+/// 只看程序目录下有没有 conpty.dll：portable-pty 的加载顺序是先它、没有才用 kernel32 的系统版本
+#[cfg(windows)]
+fn log_conpty_source() {
+    let sideloaded = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("conpty.dll")))
+        .filter(|p| p.exists());
+    match sideloaded {
+        Some(p) => log::info!("conpty=bundled path={}", p.display()),
+        None => log::info!("conpty=system (no conpty.dll alongside exe)"),
+    }
+}
+
+#[cfg(not(windows))]
+fn log_conpty_source() {}
 
 /// 获取 PTY 管理器
 pub fn get_pty_manager() -> Option<Arc<PtyManager>> {

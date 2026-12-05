@@ -87,6 +87,16 @@ function katexOk(tex: string, display: boolean): boolean {
   }
 }
 
+/** 独行公式：KaTeX 块级渲染，右上角带一个复制 LaTeX 源码的键（样式同代码块的复制键） */
+function renderDisplayMath(tex: string): string {
+  return (
+    `<span class="md-formula">`
+    + `<button class="md-copy" data-copy-tex="${escapeHtml(tex)}" aria-label="copy formula" data-nosel></button>`
+    + katex.renderToString(tex, { displayMode: true, throwOnError: false })
+    + `</span>`
+  )
+}
+
 type MarkdownInstance = InstanceType<typeof MarkdownIt>
 
 function makeRenderer(codes: string[]): MarkdownInstance {
@@ -123,15 +133,37 @@ function makeRenderer(codes: string[]): MarkdownInstance {
   md.renderer.rules.math_block = (tokens, idx) => {
     const tex = tokens[idx].content
     if (!katexOk(tex, true)) return `<p>${escapeHtml(`$$\n${tex}\n$$`)}</p>`
-    return katex.renderToString(tex, { displayMode: true, throwOnError: false })
+    return renderDisplayMath(tex)
   }
 
+  // 段落里的块级公式：$$…$$ 不独占一行（跟在引出文字后面，前后各空一格）。
+  // 独占一行的由上方 math_block 处理；没有闭合的 $$ 当普通文字
+  md.inline.ruler.after('escape', 'math_display', (state, silent) => {
+    const src = state.src
+    const start = state.pos
+    if (!src.startsWith('$$', start)) return false
+    const end = src.indexOf('$$', start + 2)
+    if (end === -1 || end + 2 > state.posMax) return false
+    const body = src.slice(start + 2, end).trim()
+    if (!body) return false
+    if (silent) return true
+    if (!katexOk(body, true)) return false
+    const token = state.push('math_display', 'span', 0)
+    token.content = body
+    state.pos = end + 2
+    return true
+  })
+  // 渲染规则按 idx 取当前 token（inline 子 token 不在 0 位）
+  md.renderer.rules.math_display = (tokens, idx) => renderDisplayMath(tokens[idx].content)
+
   // 行内公式：$…$。收紧匹配，避开 shell 变量与金额：内侧不留空格、
-  // 结尾 $ 后不接数字、内容非空
-  md.inline.ruler.after('escape', 'math_inline', (state, silent) => {
+  // 结尾 $ 后不接数字、内容非空。`$$` 开头不在此处理（没配成块级公式时原样显示，
+  // 历史问题：曾把它当成 `$` + 行内公式，渲染成「$公式$」）
+  md.inline.ruler.after('math_display', 'math_inline', (state, silent) => {
     const src = state.src
     const start = state.pos
     if (src.charCodeAt(start) !== 0x24 || start + 1 >= state.posMax) return false
+    if (src.charCodeAt(start + 1) === 0x24) return false
     const prev = start > 0 ? src[start - 1] : ''
     if (/\d\\$/.test(prev)) return false
     let end = src.indexOf('$', start + 1)
@@ -149,7 +181,6 @@ function makeRenderer(codes: string[]): MarkdownInstance {
     }
     return false
   })
-  // 渲染规则按 idx 取当前 token（inline 子 token 不在 0 位）
   md.renderer.rules.math_inline = (tokens, idx) =>
     katex.renderToString(tokens[idx].content, { displayMode: false, throwOnError: false })
 

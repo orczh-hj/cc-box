@@ -204,6 +204,12 @@ function limitLines(text: string): string {
 <style scoped>
 .tc {
   margin: 4px 0;
+  /* 工具调用圆点：终端的 success 色（浅色为终端实测值） */
+  --tc-dot: rgb(44, 122, 57);
+}
+
+:global([data-theme='dark']) .tc {
+  --tc-dot: rgb(78, 186, 101);
 }
 
 /* 调用行：整行按钮，外观像一行文字 */
@@ -231,16 +237,14 @@ function limitLines(text: string): string {
 .tc-dot {
   flex: none;
   width: 1.6em;
-  color: var(--text-primary);
+  color: var(--tc-dot);
   user-select: none;
   -webkit-user-select: none;
 }
 
+/* 调用行整行加粗（原版工具名与括号里的参数同一个字重） */
 .tc-call {
   min-width: 0;
-}
-
-.tc-call b {
   font-weight: 600;
 }
 
@@ -310,14 +314,17 @@ function limitLines(text: string): string {
 /* diff：每行 = 行号 + 行首标记 + 内容；增删行整行浅红 / 浅绿底。
    行号与标记只是标记，不进选区 */
 /* diff 配色对齐终端 diff（Claude Code 的 light 主题）：两层——行底色，以及词级
-   diff 标出的改动字符的底色；文字取主题正文色。浅色取终端实测值（源码快照的色值与
-   实际 CLI 版本不一致，以实测为准），深色取源码 dark 主题的值 */
+   diff 标出的改动字符的底色；文字与行首标记 `+` `-` 各有自己的颜色。浅色全部取终端
+   实测值（源码快照的色值与实际 CLI 版本不一致，以实测为准），深色取源码 dark
+   主题的值（标记色未实测，取词级 diff 的两个色） */
 .tc-diff {
   --diff-add: #dcffdc;
   --diff-add-word: #acf6ac;
   --diff-del: #ffdddd;
   --diff-del-word: #ffc7c7;
-  --diff-text: rgb(0, 0, 0);
+  --diff-text: #333333;
+  --diff-sign-add: #248a3d;
+  --diff-sign-del: #cf222e;
 }
 
 :global([data-theme='dark']) .tc-diff {
@@ -326,6 +333,8 @@ function limitLines(text: string): string {
   --diff-del: rgb(122, 41, 54);
   --diff-del-word: rgb(179, 89, 107);
   --diff-text: rgb(255, 255, 255);
+  --diff-sign-add: rgb(56, 166, 96);
+  --diff-sign-del: rgb(179, 89, 107);
 }
 
 .tc-diff {
@@ -387,5 +396,14 @@ function limitLines(text: string): string {
   color: var(--text-secondary);
   user-select: none;
   -webkit-user-select: none;
+}
+
+/* 行首标记跟着增删变色（原版 + 绿、- 红） */
+.tc-diff-line.add .tc-diff-sign {
+  color: var(--diff-sign-add);
+}
+
+.tc-diff-line.del .tc-diff-sign {
+  color: var(--diff-sign-del);
 }
 </style>

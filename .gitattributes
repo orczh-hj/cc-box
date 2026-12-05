@@ -1,0 +1,3 @@
+# 随包分发的二进制（见 src-tauri/conpty/README.md）：禁止换行符转换
+src-tauri/conpty/*.dll binary
+src-tauri/conpty/*.exe binary

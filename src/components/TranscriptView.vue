@@ -297,13 +297,14 @@ async function flashCopy(text: string, k: string) {
   copiedTimer = window.setTimeout(() => (copiedKey.value = ''), 1500)
 }
 
-/** 代码块复制键（v-html 内的按钮，事件委托到根）。按钮是 v-html 生成的不受响应式
- *  管辖，复制反馈直接改它的 data-copied 属性（样式换成打勾） */
+/** 代码块 / 独行公式的复制键（v-html 内的按钮，事件委托到根）。按钮是 v-html 生成的不受
+ *  响应式管辖，复制反馈直接改它的 data-copied 属性（样式换成打勾） */
 function onClick(e: MouseEvent) {
-  const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-copy]')
+  const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-copy], [data-copy-tex]')
   if (!btn) return
+  const tex = btn.dataset.copyTex
   const bi = btn.closest<HTMLElement>('[data-bi]')?.dataset.bi
-  const code = bi ? rendered.value[bi]?.codes[Number(btn.dataset.copy)] : undefined
+  const code = tex ?? (bi ? rendered.value[bi]?.codes[Number(btn.dataset.copy)] : undefined)
   if (code === undefined) return
   btn.setAttribute('data-copied', '1')
   window.setTimeout(() => btn.removeAttribute('data-copied'), 1500)
@@ -545,9 +546,18 @@ function onClick(e: MouseEvent) {
 
 /* ===== 提示行（中断 / 轮次耗时 / 压缩边界）===== */
 
+/* 终端的 inactive 色，字号与正文相同（原版 `✻ Cooked for 29s`；浅色为终端实测值） */
+.tv {
+  --tv-inactive: rgb(102, 102, 102);
+}
+
+:global([data-theme='dark']) .tv {
+  --tv-inactive: rgb(153, 153, 153);
+}
+
 .tv-notice {
-  color: var(--text-secondary);
-  font-size: 0.93em;
+  color: var(--tv-inactive);
+  font-size: 1em;
 }
 
 .tv-notice.is-error {
@@ -591,6 +601,30 @@ function onClick(e: MouseEvent) {
   padding-left: 22px;
 }
 
+/* 独行公式：正文字色、稍大、居中，右上角浮一个复制 LaTeX 的键。
+   不给容器开 overflow：复制键浮在上方一截会被算成溢出，Windows 上每个公式都会出滚动条；
+   长公式的横向滚动由 KaTeX 自带的 .katex-display（overflow-x: auto）负责 */
+.tv :deep(.md-body .md-formula) {
+  position: relative;
+  display: block;
+  margin: 0 0 10px;
+  color: var(--text-primary);
+  font-size: 1.12em;
+}
+
+.tv :deep(.md-body .md-formula .katex-display) {
+  margin: 0;
+}
+
+/* 复制键要盖在公式上面：KaTeX 的 .katex-html 是 position: relative 且在 DOM 里排在
+   按钮之后，不加 z-index 时按钮的图标看得到、点不到（点击落在 .katex-html 上） */
+.tv :deep(.md-body .md-formula > .md-copy) {
+  position: absolute;
+  top: -10px;
+  right: 0;
+  z-index: 1;
+}
+
 .tv :deep(.md-body li) {
   margin: 2px 0;
 }
@@ -619,12 +653,19 @@ function onClick(e: MouseEvent) {
   color: var(--accent-secondary);
 }
 
-/* 行内代码：等宽字体带中文回退（终端同一套字体栈）；小一号的字在基线上会显得
+/* 行内代码：同原版——只有字体色（theme.ts 的 permission 色），没有底色；
+   等宽字体带中文回退（终端同一套字体栈）；小一号的字在基线上会显得
    整体偏下，改为盒中线对齐 */
+.tv {
+  --code-text: rgb(87, 105, 247);
+}
+
+:global([data-theme='dark']) .tv {
+  --code-text: rgb(51, 102, 255);
+}
+
 .tv :deep(.md-body code:not(.hljs)) {
-  padding: 0.08em 0.4em;
-  border-radius: 4px;
-  background: var(--bg-secondary);
+  color: var(--code-text);
   font-family: var(--font-mono);
   font-size: 0.9em;
   line-height: 1.3;
