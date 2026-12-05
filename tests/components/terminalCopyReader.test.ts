@@ -50,7 +50,8 @@ describe('TerminalCopyReader（阅读器模式）', () => {
     expect(empty.text()).toContain('C:\\proj')
     expect(empty.find('.cr-welcome-crab').exists()).toBe(true)
     expect(wrapper.find('.tv').exists()).toBe(false)
-    await wrapper.setProps({ messages: [{ id: 'a1', role: 'assistant', blocks: [{ kind: 'text', title: '', text: 'hi', lang: null }] }] })
+    // 消息到达（更早的还有，没加载到开头）：换成正文，不显示欢迎卡片
+    await wrapper.setProps({ hasMore: true, messages: [{ id: 'a1', role: 'assistant', blocks: [{ kind: 'text', title: '', text: 'hi', lang: null }] }] })
     await vi.dynamicImportSettled()
     await flushPromises()
     expect(wrapper.find('.cr-empty').exists()).toBe(false)
@@ -97,11 +98,15 @@ describe('TerminalCopyReader（阅读器模式）', () => {
     await content.trigger('scroll')
     expect(wrapper.emitted('loadMore')!.length).toBe(1)
     expect(wrapper.find('.cr-loadmore').text()).toBe('copyReaderLoading')
-    // 已到开头：不请求；状态条提示
+    // 已到开头：不请求；没有「已到开头」的状态条，改为在第一条消息上方显示欢迎卡片
     await wrapper.setProps({ loading: false, hasMore: false })
     await content.trigger('scroll')
     expect(wrapper.emitted('loadMore')!.length).toBe(1)
-    expect(wrapper.find('.cr-loadmore').text()).toBe('copyReaderNoMore')
+    expect(wrapper.find('.cr-loadmore').exists()).toBe(false)
+    expect(wrapper.find('.cr-empty.at-top .cr-welcome').exists()).toBe(true)
+    // 还没加载到开头时不显示欢迎卡片
+    await wrapper.setProps({ hasMore: true })
+    expect(wrapper.find('.cr-empty').exists()).toBe(false)
   })
 
   it('CopyReader_消息形态_013：没有角色标签——用户发言是背景块、Claude 正文带圆点，按时间顺序逐条显示', async () => {
@@ -117,10 +122,11 @@ describe('TerminalCopyReader（阅读器模式）', () => {
     await vi.dynamicImportSettled()
     await flushPromises()
     expect(wrapper.findAll('.tv-role').length).toBe(0)
-    // 用户发言：背景块，纯文本，不带圆点、不走 markdown
+    // 用户发言：背景块，行首 ❯（不进选区）+ 纯文本，不带 Claude 的圆点、不走 markdown
     const users = wrapper.findAll('.tv-user')
     expect(users.length).toBe(1)
-    expect(users[0].text()).toBe('question')
+    expect(users[0].find('.tv-user-text').text()).toBe('question')
+    expect(users[0].find('.tv-user-ptr').attributes('data-nosel')).toBeDefined()
     expect(users[0].find('.md-body').exists()).toBe(false)
     // Claude 正文：每块一个圆点
     const bodies = wrapper.findAll('.tv-text .md-body').map(b => b.text())
@@ -395,17 +401,18 @@ describe('TerminalCopyReader（阅读器模式）', () => {
         ] },
       ],
     })
-    const wrapper = mountReader({ messages: [diff('-const a = 1;\n+const a = 2;\n-let x = foo(1);\n+let y = bar(2);')] })
+    // 一对只有小改动（标出改动的字符），一对整行都变（改动占比超过 0.4，不标）
+    const wrapper = mountReader({ messages: [diff('-const a = 1;\n+const a = 2;\n-first line here\n+completely different words')] })
     await vi.dynamicImportSettled()
     await flushPromises()
     const lines = wrapper.findAll('.tc-diff-line')
     expect(lines.map(l => l.classes())).toEqual([
       ['tc-diff-line', 'del'], ['tc-diff-line', 'add'], ['tc-diff-line', 'del'], ['tc-diff-line', 'add'],
     ])
-    // 配对的第 1、2 行：只有变动的字符带 word 底色
-    expect(lines[0].findAll('.word').map(w => w.text())).toEqual(['1;'])
-    expect(lines[1].findAll('.word').map(w => w.text())).toEqual(['2;'])
-    // 配对的第 3、4 行：改动占比超过 0.4，整行同色
+    // 配对的第 1、2 行：只有变动的字符带 word 底色（分号是单独的记号，没变，不带）
+    expect(lines[0].findAll('.word').map(w => w.text())).toEqual(['1'])
+    expect(lines[1].findAll('.word').map(w => w.text())).toEqual(['2'])
+    // 配对的第 3、4 行：整行同色
     expect(lines[2].findAll('.word').length).toBe(0)
     expect(lines[3].findAll('.word').length).toBe(0)
     // 文本仍是完整的一行

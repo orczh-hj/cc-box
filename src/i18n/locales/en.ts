@@ -234,7 +234,6 @@
   copyReaderCompact: 'Context summary',
   copyReaderOther: 'Other content',
   copyReaderLoading: 'Loading…',
-  copyReaderNoMore: 'Beginning of conversation',
 
   // Directory picker (add project from browser)
   dirPickerTitle: 'Choose a project folder on this computer',

@@ -206,7 +206,7 @@ const term = new Terminal({
 - **做法**：微软把新版 ConPTY 单独发成 NuGet 包 `Microsoft.Windows.Console.ConPTY`（MIT，注明支持 Win10 17763 及以上）。取 x64 的 `conpty.dll` 和 `OpenConsole.exe` 放进仓库，`installer.nsh` 把它们装到 `cc-box.exe` 同目录；`portable-pty` 的 `load_conpty` 优先加载程序目录下的 `conpty.dll`，没有才退回系统版本，所以不用改 PTY 代码。版本、来源、哈希见 `src-tauri/conpty/README.md`
 - **加载的是哪一套**：启动日志 `PTY manager initialized` 之前有一行 `conpty=bundled path=…` 或 `conpty=system (no conpty.dll alongside exe)`（`pty.rs` 的 `log_conpty_source`，只判断文件是否存在）
 - **排障日志**：终端上的滚轮落在终端区域时，状态（缓冲区类型 / 是否鼠标上报模式 / 滚动条元素数）变化后的第一次滚轮写一行 `wheel: buffer=… mouse=… scrollbar=…`（`XTermTerminal.vue` 的 `handleAltWheel`，只观察不拦截）。没有这行 = 滚轮事件没到 CC-Box 的监听
-- **终端滚动条随缓冲区显隐**（`XTermTerminal.vue` 的 `syncScrollbar`）：普通缓冲区（输出进 scrollback）显示，备用屏幕下隐藏。xterm 6 渲染滚动条时宽度取 `scrollbar.width ?? 0`，改选项时 `width` 必须一直带着（只设 `showScrollbar` 宽度是 0，滚动条不出现）。滚动条显示时容器加 `has-scrollbar` 贴到窗口右边缘（滚动条的 14px 代替平时的 12px 右留白，否则滚动条和窗口边缘之间有空隙），隐藏时恢复留白
+- **终端滚动条随缓冲区显隐**（`XTermTerminal.vue` 的 `syncScrollbar`）：普通缓冲区（输出进 scrollback）显示，备用屏幕下隐藏。xterm 6 渲染滚动条时宽度取 `scrollbar.width ?? 0`，改选项时 `width` 必须一直带着（只设 `showScrollbar` 宽度是 0，滚动条不出现）。滚动条显示时容器加 `has-scrollbar` 贴到窗口右边缘（滚动条的 14px 代替平时的 12px 右留白，否则滚动条和窗口边缘之间有空隙），隐藏时恢复留白。滑块颜色在 `terminal-theme.ts` 里显式给了（浅色黑 25% / 深色白 30%，悬停和拖动更实）——xterm 默认是前景色 20% 透明度，太淡。滚动条显示时终端容器比阅读器宽 12px，`TerminalView` 用 `.terminal-stage:has(.terminal-wrapper.active.has-scrollbar)` 让阅读器也盖到右边缘，否则终端滚动条会露在阅读器右侧
 - **不在前端做接管**：曾试过「备用屏幕 + 非鼠标模式下把滚轮转成 `PgUp` / `PgDn`」，在出问题的机器上触发条件根本不成立（xterm 没进备用屏幕），已删除；同类兜底不要再加
 - **`tauri:dev` 不走这套**：调试目录里没有 `conpty.dll`，用的是系统版本
 

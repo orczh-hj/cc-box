@@ -208,7 +208,7 @@ function limitLines(text: string): string {
   --tc-dot: rgb(44, 122, 57);
 }
 
-:global([data-theme='dark']) .tc {
+:global([data-theme='dark'] .tc) {
   --tc-dot: rgb(78, 186, 101);
 }
 
@@ -327,7 +327,7 @@ function limitLines(text: string): string {
   --diff-sign-del: #cf222e;
 }
 
-:global([data-theme='dark']) .tc-diff {
+:global([data-theme='dark'] .tc-diff) {
   --diff-add: rgb(34, 92, 43);
   --diff-add-word: rgb(56, 166, 96);
   --diff-del: rgb(122, 41, 54);

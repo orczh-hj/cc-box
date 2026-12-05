@@ -1,8 +1,10 @@
 /**
- * 词级 diff：两行文本按「词 / 空白」切开后做最长公共子序列，返回逐段结果。
- * 对应 Claude Code 原版 StructuredDiff 里的 `diffWordsWithSpace`（保留空白，
- * 所以 `> {` 这类符号之间的空格不会被吞掉）。阅读器的 Edit diff 用它标出
- * 一行里真正改动的字符。
+ * 词级 diff：两行文本切成记号做最长公共子序列，返回逐段结果。
+ * 对应 Claude Code 原版 color-diff 的 `tokenize` + `wordDiffStrings`（native-ts/color-diff）：
+ * 字母 / 数字 / 下划线连成词，空白连成空白串，其余字符每个单独一个记号。标点必须单独成
+ * 记号——否则「04:00。规则见」这种没有空格的中文串会整段算一个记号，改动占比被放大，
+ * 超过阈值后整行都不标（历史 bug：阅读器的 diff 没有字符级底色）。
+ * 阅读器的 Edit diff 用它标出一行里真正改动的字符。
  */
 
 export interface WordPart {
@@ -14,9 +16,9 @@ export interface WordPart {
 /** LCS 格子数上限：超长的行（压缩过的代码等）不做词级 diff */
 const CELL_LIMIT = 400_000
 
-/** 切成「词 / 空白」交替的记号；等长且逐项相等的输入直接一整段 same */
+/** 切成记号：词（字母 / 数字 / 下划线）、空白串、单个其他字符（按码点，emoji 不被拆开） */
 function tokenize(text: string): string[] {
-  return text.match(/\s+|[^\s]+/g) ?? []
+  return text.match(/[\p{L}\p{N}_]+|\s+|[\s\S]/gu) ?? []
 }
 
 export function wordDiff(oldText: string, newText: string): WordPart[] | null {

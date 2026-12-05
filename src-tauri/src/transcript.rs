@@ -165,16 +165,39 @@ pub fn read_session_messages(
     if text.trim().is_empty() {
         return Ok(None);
     }
-    // 翻页要整个文件，不受条数限制；首次读取只取尾部
-    let msgs = parse_messages_limited(text, if before.is_some() { usize::MAX } else { limit });
     match before {
         // 首次读取：更早处还有内容 = 尾部窗口被截断，或窗口内消息多于一页
-        None => Ok(Some(SessionMessages { messages: msgs.0, has_more: start > 0 || msgs.1 })),
+        None => {
+            // 首次读取只取尾部
+            let (msgs, more) = parse_messages_limited(text, limit);
+            Ok(Some(SessionMessages { messages: msgs, has_more: start > 0 || more }))
+        }
         Some(before) => {
-            let (page, has_more) = page_before(&msgs.0, limit, before);
+            let (page, has_more) = page_before_text(text, limit, before);
             Ok(Some(SessionMessages { messages: page, has_more }))
         }
     }
+}
+
+/// 整个文件里，锚点 `before` 之前的 `limit` 条，以及这页之前是否还有消息。
+/// 锚点按合并前的列表找：一页是从合并后的列表里切出来的，页首可能是一条工具输出
+/// （调用在上一页）——单独一页时它自成一项，放回整个文件里却被并进调用所在的那条
+/// 消息、不再单独存在；只在合并后的列表里找会找不到，被当成「已到开头」
+/// （历史 bug：翻到页首是工具输出时加载中断并显示占位） */
+pub(crate) fn page_before_text(text: &str, limit: usize, before: &str) -> (Vec<TranscriptMessage>, bool) {
+    let raw = parse_messages_raw(text);
+    let ids: Vec<String> = raw.iter().map(|m| m.id.clone()).collect();
+    let (all, map) = merge_tools_mapped(raw);
+    let end = ids
+        .iter()
+        .position(|id| id == before)
+        .map_or(0, |r| {
+            let at = map[r];
+            // 锚点的内容并进了别的消息（调用在上一条）：连那条一起给出，调用不落空
+            at + usize::from(at < all.len() && all[at].id != before)
+        });
+    let start = end.saturating_sub(limit);
+    (all[start..end].to_vec(), start > 0)
 }
 
 /// 单次返回条数上限：远程端可传任意值，不设上限时配合翻页可一次取走整个文件
@@ -217,6 +240,26 @@ pub(crate) fn parse_messages(text: &str, limit: usize) -> Vec<TranscriptMessage>
 /// （历史 bug：首次读取的 hasMore 只看尾部窗口有没有被截断，窗口内消息多于一页时
 /// 判成没有更多，滚到顶部加载不出更早的消息）
 pub(crate) fn parse_messages_limited(text: &str, limit: usize) -> (Vec<TranscriptMessage>, bool) {
+    let mut msgs = parse_messages_raw(text);
+    // 更早处还有消息：本次按条数丢掉的（窗口内消息多于 limit）。默认只留最近 limit 条；
+    // 但其中没有用户发言时往前扩到最近一条用户发言——阅读器初始加载至少要带上一条用户
+    // 发言（左侧灰点、上下文都靠它），一页里已经有了就还是一页
+    let skip = if msgs.len() <= limit {
+        0
+    } else {
+        let last_user = msgs
+            .iter()
+            .rposition(|m| m.role == "user" && m.blocks.iter().any(|b| b.kind == "text"));
+        match last_user {
+            Some(u) => u.min(msgs.len() - limit),
+            None => msgs.len() - limit,
+        }
+    };
+    (merge_tools(msgs.split_off(skip)), skip > 0)
+}
+
+/// 解析 transcript 文本，不合并工具、不限条数（翻页定位锚点要用合并前的列表）
+pub(crate) fn parse_messages_raw(text: &str) -> Vec<TranscriptMessage> {
     let mut msgs: Vec<TranscriptMessage> = Vec::new();
     // 续接链：最近一条「实质内容」消息的下标。同一 message.id 的后续行（流式拆行）
     // 并入它；纯工具输出行、CLI 系统内容行不打断续接；真实用户消息打断
@@ -314,9 +357,7 @@ pub(crate) fn parse_messages_limited(text: &str, limit: usize) -> (Vec<Transcrip
         }
     }
 
-    // 更早处还有消息：本次按条数丢掉的（窗口内消息多于 limit）
-    let skip = msgs.len().saturating_sub(limit);
-    (merge_tools(msgs.split_off(skip)), skip > 0)
+    msgs
 }
 
 /// CLI 写进 user 消息的内部内容，以这些标签开头的折叠为「系统」块，按需展开。
@@ -566,7 +607,15 @@ fn child_list<'a>(
 /// 合成一个 `tools` 块（原版折叠成一行汇总），其他工具各自成块、逐条显示；
 /// 中间隔着正文 / 思考即断开。被吸收掉输出的空消息丢弃
 fn merge_tools(msgs: Vec<TranscriptMessage>) -> Vec<TranscriptMessage> {
+    merge_tools_mapped(msgs).0
+}
+
+/// 同 `merge_tools`，另返回去向表 `map`：第 i 条输入消息的内容落在输出列表的第 `map[i]`
+/// 条（并进了前面的工具组就是那条组的下标；自己没留下内容的，指向它后面那条）。
+/// 翻页锚点在合并前的列表里找，再经这张表换算到合并后的位置 */
+fn merge_tools_mapped(msgs: Vec<TranscriptMessage>) -> (Vec<TranscriptMessage>, Vec<usize>) {
     let mut out: Vec<TranscriptMessage> = Vec::new();
+    let mut map: Vec<usize> = Vec::with_capacity(msgs.len());
     // 未闭合的工具组位置（消息下标, 块下标）；是否是读 / 搜索组（只有这类组
     // 能继续吸收后面的读 / 搜索调用）
     let mut open: Option<(usize, usize)> = None;
@@ -575,6 +624,8 @@ fn merge_tools(msgs: Vec<TranscriptMessage>) -> Vec<TranscriptMessage> {
 
     for msg in msgs {
         let mi = out.len();
+        // 这条消息的内容落到输出列表的哪条：默认是自己
+        let mut sink = mi;
         let mut blocks: Vec<TranscriptBlock> = Vec::new();
         for mut b in msg.blocks {
             match b.kind {
@@ -595,6 +646,10 @@ fn merge_tools(msgs: Vec<TranscriptMessage>) -> Vec<TranscriptMessage> {
                         open_search_read = search_read;
                     }
                     let (omi, obi) = open.unwrap_or((mi, 0));
+                    // 接到了前面未闭合的读 / 搜索组里
+                    if omi != mi {
+                        sink = sink.min(omi);
+                    }
                     let ci = child_list(&mut out, &mut blocks, omi, obi).len();
                     if let Some(id) = &b.tool_use_id {
                         calls.insert(id.clone(), (omi, obi, ci));
@@ -615,6 +670,10 @@ fn merge_tools(msgs: Vec<TranscriptMessage>) -> Vec<TranscriptMessage> {
                     let target = b.tool_use_id.as_ref().and_then(|id| calls.get(id)).copied();
                     match target {
                         Some((omi, obi, ci)) => {
+                            // 输出并进了调用所在的消息
+                            if omi != mi {
+                                sink = sink.min(omi);
+                            }
                             let child = &mut child_list(&mut out, &mut blocks, omi, obi)[ci];
                             child.result = Some(match &child.result {
                                 Some(prev) => format!("{prev}\n\n{}", b.text),
@@ -666,13 +725,14 @@ fn merge_tools(msgs: Vec<TranscriptMessage>) -> Vec<TranscriptMessage> {
         if !blocks.is_empty() {
             out.push(TranscriptMessage { id: msg.id, role: msg.role, blocks, timestamp: msg.timestamp });
         }
+        map.push(sink);
     }
     for b in out.iter_mut().flat_map(|m| m.blocks.iter_mut()) {
         if b.kind == "tools" {
             b.title = b.children.as_ref().map_or(0, Vec::len).to_string();
         }
     }
-    out
+    (out, map)
 }
 
 /// Write 新建文件的摘要数据补上行数（原版结果行「Wrote N lines to …」要用；

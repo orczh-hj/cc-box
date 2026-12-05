@@ -311,6 +311,36 @@ fn Transcript_ParseMessages_锚点id跨窗口一致_011() {
     assert_eq!(ids, vec!["a1"]);
 }
 
+/// 翻页锚点是页首的工具输出（调用在上一页）：单独一页里它自成一项，放回整个文件里
+/// 被并进调用所在的消息。历史 bug：整文件里找不到锚点 → 当成已到开头，返回空页且
+/// hasMore=false，阅读器加载中断并显示占位 */
+#[test]
+fn Transcript_PageBefore_页首是工具输出_021() {
+    let call = line("a1", "assistant", json!([{ "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "ls" } }]));
+    let result = line("u1", "user", json!([{ "type": "tool_result", "tool_use_id": "t1", "content": "ok" }]));
+    let text = [
+        line("u0", "user", "最早的问题"),
+        line("a0", "assistant", json!("最早的回复")),
+        call,
+        result,
+        line("u2", "user", "后来的问题"),
+    ]
+    .join("\n");
+    // 首次加载的页从工具输出开始（调用被页的起点切在外面）
+    let recent = parse_messages_limited(&text, 2);
+    assert_eq!(recent.0[0].id, "u1");
+    // 以它为锚点翻页 → 得到它之前的内容（调用并进了 a1 那条），不是空页
+    let (page, has_more) = crate::transcript::page_before_text(&text, 2, "u1");
+    let ids: Vec<&str> = page.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, vec!["a0", "a1"]);
+    assert!(has_more);
+    // 再往前翻到头
+    let (page, has_more) = crate::transcript::page_before_text(&text, 2, "a0");
+    let ids: Vec<&str> = page.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, vec!["u0"]);
+    assert!(!has_more);
+}
+
 /// 首次读取的 hasMore：窗口内消息多于一页时也算「还有更早的」。历史 bug：只看尾部
 /// 窗口有没有被截断，不足 4MB 的长会话滚到顶部加载不出更早的消息
 #[test]
@@ -326,6 +356,36 @@ fn Transcript_ParseMessages_首次hasMore_019() {
     assert!(!has_earlier);
     let (_, has_earlier) = parse_messages_limited("只有一条", 40);
     assert!(!has_earlier);
+}
+
+/// 初始加载至少带到一条用户发言：最近一页里有用户发言 → 还是 40 条；
+/// 最近 40 条全是助手消息 → 往前扩到最近一条用户发言（它之前的算作还有更早）
+#[test]
+fn Transcript_ParseMessages_首页带用户发言_020() {
+    let replies = |n: usize, from: usize| {
+        (0..n)
+            .map(|i| line(&format!("a{}", from + i), "assistant", format!("回复{}", i)))
+            .collect::<Vec<_>>()
+    };
+    // 一页里有用户发言：40 条
+    let mut text = replies(30, 0);
+    text.push(line("u1", "user", "问题"));
+    text.extend(replies(30, 30));
+    let (msgs, has_earlier) = parse_messages_limited(&text.join("\n"), 40);
+    assert_eq!(msgs.len(), 40);
+    assert!(has_earlier);
+    // 最近 40 条全是助手消息：从用户发言起全带出来
+    let mut text = replies(3, 0);
+    text.push(line("u1", "user", "问题"));
+    text.extend(replies(45, 3));
+    let (msgs, has_earlier) = parse_messages_limited(&text.join("\n"), 40);
+    assert_eq!(msgs.len(), 46);
+    assert_eq!(msgs[0].role, "user");
+    assert!(has_earlier);
+    // 整个窗口都没有用户发言：按 40 条
+    let (msgs, has_earlier) = parse_messages_limited(&replies(45, 0).join("\n"), 40);
+    assert_eq!(msgs.len(), 40);
+    assert!(has_earlier);
 }
 
 /// 单次条数上限：0 取默认，超大值封顶（远程端可传任意值）

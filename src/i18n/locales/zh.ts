@@ -234,7 +234,6 @@
   copyReaderCompact: '上下文压缩摘要',
   copyReaderOther: '其他内容',
   copyReaderLoading: '加载中…',
-  copyReaderNoMore: '已到开头',
 
   // 目录选择器（浏览器远程端添加项目）
   dirPickerTitle: '选择电脑上的项目文件夹',

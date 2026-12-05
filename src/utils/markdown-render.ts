@@ -87,11 +87,12 @@ function katexOk(tex: string, display: boolean): boolean {
   }
 }
 
-/** 独行公式：KaTeX 块级渲染，右上角带一个复制 LaTeX 源码的键（样式同代码块的复制键） */
+/** 独行公式：KaTeX 块级渲染，右上角带一个复制 LaTeX 源码的键（图标同代码块的复制键；
+ *  复制后的反馈不一样，见 TranscriptView 的 .md-formula-copy） */
 function renderDisplayMath(tex: string): string {
   return (
     `<span class="md-formula">`
-    + `<button class="md-copy" data-copy-tex="${escapeHtml(tex)}" aria-label="copy formula" data-nosel></button>`
+    + `<button class="md-copy md-formula-copy" data-copy-tex="${escapeHtml(tex)}" aria-label="copy formula" data-nosel></button>`
     + katex.renderToString(tex, { displayMode: true, throwOnError: false })
     + `</span>`
   )
@@ -102,8 +103,11 @@ type MarkdownInstance = InstanceType<typeof MarkdownIt>
 function makeRenderer(codes: string[]): MarkdownInstance {
   const md = new MarkdownIt({ html: false, linkify: false, breaks: false })
   // 不渲染图片：transcript 内容来自会话，不可信；外链图片会让浏览器自动请求
-  // 第三方地址（暴露 IP、可被用于追踪）。图片语法按普通文字显示
-  md.disable('image')
+  // 第三方地址（暴露 IP、可被用于追踪）。同原版：图片只显示地址——分词照常（才能拿到
+  // 地址），渲染规则换成输出地址文字，不产生 <img>
+  md.renderer.rules.image = (tokens, idx) => escapeHtml(tokens[idx].attrGet('src') ?? '')
+  // 不解析删除线：模型常用 ~ 表示「大约」（如 ~100），同原版 configureMarked
+  md.disable('strikethrough')
 
   md.renderer.rules.fence = (tokens, idx) => {
     const token = tokens[idx]

@@ -38,7 +38,11 @@ export const lightTheme = {
   brightMagenta: '#9b59b6',
   brightCyan: '#1abc9c',
   // SGR 97：Win10 ConPTY 会把「bold + 默认前景」重编码到这里
-  brightWhite: '#1a1a2e'
+  brightWhite: '#1a1a2e',
+  // 滚动条滑块（xterm 6 自绘）：默认是前景色 20% 透明度，太淡看不清，给足对比
+  scrollbarSliderBackground: '#00000040',
+  scrollbarSliderHoverBackground: '#00000066',
+  scrollbarSliderActiveBackground: '#00000080'
 }
 
 /** 暗色终端主题 */
@@ -64,5 +68,8 @@ export const darkTheme = {
   brightBlue: '#6a9acd',
   brightMagenta: '#d0a87e',
   brightCyan: '#7abd9e',
-  brightWhite: '#f8f6f3'
+  brightWhite: '#f8f6f3',
+  scrollbarSliderBackground: '#ffffff4d',
+  scrollbarSliderHoverBackground: '#ffffff73',
+  scrollbarSliderActiveBackground: '#ffffff99'
 }

@@ -2,8 +2,9 @@
   <!-- 阅读器：铺满终端区域（和终端同一个框），只读 transcript。长按 / 拖选走系统原生选择与复制 -->
   <div class="copy-reader" :style="{ fontSize: `${fontSize}px` }" @contextmenu.stop>
     <div class="cr-body">
-      <!-- 左侧灰点：每个用户发言一个。悬停预览这条消息，点击跳过去 -->
-      <div v-if="anchors.length" class="cr-rail" data-nosel>
+      <!-- 左侧一列：上下两个箭头（到顶部 / 底部）始终显示；中间的灰点每条用户发言一个，
+           悬停预览这条消息，点击跳过去 -->
+      <div class="cr-rail" data-nosel>
         <button class="cr-rail-btn cr-rail-edge" :aria-label="t('copyReaderToTop')" @click="scrollToEdge('top')">˄<span class="cr-rail-tip">{{ t('copyReaderToTop') }}</span></button>
         <div class="cr-rail-dots">
           <button
@@ -22,12 +23,13 @@
       <div
         ref="scrollRef"
         class="cr-content"
-        :class="{ 'has-rail': anchors.length > 0 }"
+        :class="{ 'has-rail': hasMessages || loading }"
         @scroll.passive="onScroll"
       >
-        <!-- 还没有可渲染的消息（会话刚开始 / transcript 不可用）：欢迎卡片，
-             内容同原版终端的欢迎框（标题、问候、小螃蟹、模型、当前目录） -->
-        <div v-if="!hasMessages && !loading" class="cr-empty" data-nosel>
+        <!-- 欢迎卡片，内容同原版终端的欢迎框（标题、问候、小螃蟹、模型、当前目录）。
+             两种情况显示：还没有可渲染的消息（会话刚开始 / transcript 不可用）时居中；
+             已经翻到开头（更早的都加载完了）时放在第一条消息上方，代替「已到开头」的提示 -->
+        <div v-if="showWelcome" class="cr-empty" :class="{ 'at-top': hasMessages }" data-nosel>
           <div class="cr-welcome">
             <span class="cr-welcome-title">Claude Code</span>
             <div class="cr-welcome-hi">Welcome back!</div>
@@ -45,11 +47,9 @@
             <div v-if="cwd" class="cr-welcome-line cr-welcome-cwd">{{ cwd }}</div>
           </div>
         </div>
-        <template v-else>
-          <!-- 翻页状态条：只在加载中 / 已到开头时出现 -->
-          <div v-if="loading || !hasMore" class="cr-loadmore" data-nosel>
-            {{ loading ? t('copyReaderLoading') : t('copyReaderNoMore') }}
-          </div>
+        <template v-if="hasMessages || loading">
+          <!-- 翻页状态条：只在加载中出现 -->
+          <div v-if="loading" class="cr-loadmore" data-nosel>{{ t('copyReaderLoading') }}</div>
           <!-- transcript 按消息渲染。内容异步渲染，高度要等 rendered 才定：首次滚到底
                （最新消息在底部），之后向上翻页插入旧消息时保持视口位置 -->
           <TranscriptView
@@ -112,6 +112,8 @@ let stick = false
 const historyHidden = ref(false)
 
 const hasMessages = computed(() => (shownMessages.value?.length ?? 0) > 0)
+/** 欢迎卡片：没有消息时（会话刚开始）显示；有消息时只在已经加载到开头后显示在顶部 */
+const showWelcome = computed(() => !props.loading && (!hasMessages.value || !props.hasMore))
 const scrollRef = ref<HTMLElement | null>(null)
 
 /** 滚到底：最新消息在底部（打开时一次；内容渲染完再一次） */
@@ -259,6 +261,9 @@ onBeforeUnmount(() => {
 <style scoped>
 /* 铺满终端区域（父级 .terminal-stage 和终端同一个框），盖在终端上 */
 .copy-reader {
+  /* Claude 橙：原版 theme.ts 的 claude 色，浅色 / 深色主题是同一个值（欢迎卡片的边框、
+     标题和小螃蟹用它） */
+  --cr-claude: #d97757;
   position: absolute;
   inset: 0;
   z-index: 5;
@@ -409,6 +414,24 @@ onBeforeUnmount(() => {
   padding-left: 28px;
 }
 
+/* 阅读器自己的滚动条：细轨道透明，滑块取主题的辅助文字色（浅 / 深色各自可辨），悬停加深 */
+.cr-content::-webkit-scrollbar {
+  width: 8px;
+}
+
+.cr-content::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.cr-content::-webkit-scrollbar-thumb {
+  background: var(--text-tertiary);
+  border-radius: 4px;
+}
+
+.cr-content::-webkit-scrollbar-thumb:hover {
+  background: var(--text-secondary);
+}
+
 /* 欢迎卡片：在阅读器里居中的圆角卡片，标题嵌在上边线上；小螃蟹取原版的橙色 */
 .cr-empty {
   flex: none;
@@ -419,6 +442,11 @@ onBeforeUnmount(() => {
   justify-content: center;
 }
 
+/* 放在第一条消息上方时（已加载到开头）贴顶，不参与上下居中 */
+.cr-empty.at-top {
+  margin: 0 auto;
+}
+
 .cr-welcome {
   position: relative;
   display: flex;
@@ -427,9 +455,12 @@ onBeforeUnmount(() => {
   gap: 14px;
   width: min(520px, 84%);
   padding: 36px 24px 32px;
-  border: 1px solid color-mix(in srgb, var(--accent-color) 60%, transparent);
+  /* 边框加粗，线用 Claude 橙（原版 claude 色，浅色 / 深色主题同一个值）；里面的文字
+     用主题的正文色 */
+  border: 2px solid var(--cr-claude);
   border-radius: 14px;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.06);
+  color: var(--text-primary);
   text-align: center;
 }
 
@@ -440,7 +471,7 @@ onBeforeUnmount(() => {
   transform: translateY(-55%);
   padding: 0 8px;
   background: var(--terminal-bg);
-  color: var(--accent-color);
+  color: var(--cr-claude);
   font-size: 0.93em;
   letter-spacing: 0.04em;
 }
@@ -452,7 +483,7 @@ onBeforeUnmount(() => {
 }
 
 .cr-welcome-crab {
-  color: #d97757;
+  color: var(--cr-claude);
 }
 
 .crab-eye {
@@ -460,12 +491,12 @@ onBeforeUnmount(() => {
 }
 
 .cr-welcome-line {
-  color: var(--text-secondary);
+  color: var(--text-primary);
   overflow-wrap: anywhere;
 }
 
 .cr-welcome-cwd {
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
 }
 
 /* 阅读器正文整体可选中；复制键 / 代码块标题栏 / 行号等纯标记以 data-nosel 排除

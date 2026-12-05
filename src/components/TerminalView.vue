@@ -213,7 +213,7 @@ const copyLoading = ref(false)
 let copyTarget: { projectPath: string; sessionId: string } | null = null
 
 /** 每页的消息条数 */
-const COPY_MESSAGE_LIMIT = 40
+const COPY_MESSAGE_LIMIT = 100
 
 /** 快捷键工具条：直发控制序列到当前显示终端（移动端不聚焦由 sendText
  *  内部 isMobile 守卫处理——点按键不召唤软键盘；桌面回焦让键盘输入立即可用） */
@@ -297,6 +297,7 @@ function loadReaderFor(tab: TerminalTab | undefined) {
   copyMessages.value = null
   copyHasMore.value = false
   copyLoading.value = false
+  copyPaged = false
   copyTarget = tab?.sessionId ? { projectPath: tab.projectPath, sessionId: tab.sessionId } : null
   copyCwd.value = tab?.projectPath ?? null
   copyTabId = sessionStore.activeTabId ?? null
@@ -339,6 +340,8 @@ function closeReader() {
 /** 自动跟随：阅读器打开期间定时比对会话文件的大小与修改时间（只 stat，不读内容），
  *  变了才重新取消息。hook 事件覆盖不了纯文本回复（中间没有工具调用），所以用轮询；
  *  桌面与手机端走同一条读命令，不需要新增事件 */
+/** 阅读器里已经翻出过更早的消息（跟随轮询据此只接末尾，不重取尾部窗口） */
+let copyPaged = false
 const COPY_POLL_MS = 500
 let copyPollTimer: number | null = null
 let copyStamp: SessionFileStamp | null = null
@@ -379,6 +382,7 @@ async function pollCopyFollow() {
     copyStamp = null
     copyMessages.value = null
     copyHasMore.value = false
+    copyPaged = false
   }
   const target = copyTarget
   if (!target || copyPolling || copyLoading.value) return
@@ -392,8 +396,23 @@ async function pollCopyFollow() {
     // 已加载的条数照旧（上限 200）；还没有可渲染的消息时取默认一页
     const loaded = copyMessages.value?.length ?? 0
     const limit = loaded ? Math.min(200, Math.max(COPY_MESSAGE_LIMIT, loaded)) : COPY_MESSAGE_LIMIT
+    const before = copyMessages.value
     const page = await withTimeout(getSessionMessages(target.projectPath, target.sessionId, limit), 15000)
+    // 请求期间列表变过（向上翻页插入了一页）：丢掉这次结果，下一轮再取，
+    // 否则尾部窗口会把翻出来的旧消息冲掉，hasMore 也会被误判成 false
     if (seq !== copySeq || !page) return
+    const current = copyMessages.value
+    if (current !== before) return
+    // 已经翻出过更早的消息：只把末尾新增的接上，已加载的历史和 hasMore 保持不动
+    // （按条数重取尾部会在压缩合并后对不上，把 hasMore 误判成 false）
+    if (copyPaged && current?.length) {
+      const idx = page.messages.findIndex(m => m.id === current[current.length - 1].id)
+      if (idx >= 0) {
+        copyMessages.value = [...current.slice(0, -1), ...page.messages.slice(idx)]
+        return
+      }
+      copyPaged = false
+    }
     copyHasMore.value = page.hasMore
     copyMessages.value = page.messages.length ? page.messages : null
   } catch {
@@ -423,7 +442,10 @@ async function loadMoreCopy() {
     if (!current) return
     const seen = new Set(current.map(m => m.id))
     const fresh = more.filter(m => !seen.has(m.id))
-    if (fresh.length) copyMessages.value = [...fresh, ...current]
+    if (fresh.length) {
+      copyMessages.value = [...fresh, ...current]
+      copyPaged = true
+    }
   } catch {
     // 留给下次滚动重试
   } finally {
@@ -870,6 +892,17 @@ function handlePtyStarted(tabId: string, _ptyId: string) {
   position: relative;
   width: 100%;
   height: 100%;
+}
+
+/* 终端滚动条显示时，终端容器贴到了窗口右边缘（比舞台宽 12px）；阅读器要盖到同一个
+   右边缘，否则终端滚动条会露在阅读器右侧（一条竖线） */
+.terminal-stage:has(.terminal-wrapper.active.has-scrollbar) :deep(.copy-reader) {
+  right: -12px;
+  /* 滚动条在滚动容器自己的右缘：多出来的 12px 只用来盖住终端滚动条，
+     留成阅读器底色，否则滚动条落到舞台外被裁掉 */
+  padding-right: 12px;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
 }
 
 /* 手机断点（≤768px 且触屏）：终端 + 快捷键工具条纵向排布（工具条占高，终端 fit 随之收缩） */

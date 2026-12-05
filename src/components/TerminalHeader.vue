@@ -123,11 +123,6 @@ const sessionName = computed(() => sessionStore.activeTab?.name || '')
   flex-shrink: 0;
 }
 
-/* 阅读器开着：只是图标实心、取正文色，不带强调色 */
-.header-btn.reader-btn.active {
-  color: var(--text-primary);
-}
-
 .conn-indicator {
   display: flex;
   align-items: center;
@@ -149,6 +144,8 @@ const sessionName = computed(() => sessionStore.activeTab?.name || '')
   to { transform: rotate(360deg); }
 }
 
+/* header 里的图标按钮：平时取正文色，悬停加底色。图标是 img 的按钮颜色不随 color 变，
+   用 currentColor 的（阅读器）必须跟它们同一个观感——不能用次级色，否则平时显得偏淡 */
 .header-btn {
   display: flex;
   align-items: center;
@@ -157,7 +154,7 @@ const sessionName = computed(() => sessionStore.activeTab?.name || '')
   height: 32px;
   border: none;
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--text-primary);
   cursor: pointer;
   border-radius: 6px;
   transition: all 0.15s ease;
@@ -175,5 +172,10 @@ const sessionName = computed(() => sessionStore.activeTab?.name || '')
 
 .header-btn.active {
   color: var(--accent-color);
+}
+
+/* 阅读器开着：图标实心，填充色是正文色（黑），不走上面的强调色 */
+.header-btn.reader-btn.active {
+  color: var(--text-primary);
 }
 </style>

@@ -8,7 +8,8 @@
 
     <template v-for="m in shown" :key="m.id">
       <template v-for="(b, i) in m.blocks" :key="i">
-        <!-- 用户发言：背景块区分，正文纯文本不渲染 markdown；超长时头尾各留一截（原版 UserPromptMessage） -->
+        <!-- 用户发言：浅灰底色块 + 行首 ❯，正文纯文本不渲染 markdown（原版 UserPromptMessage）；
+             超长时头尾各留一截 -->
         <div
           v-if="b.kind === 'text' && m.role === 'user'"
           :id="userAnchorId(m)"
@@ -16,12 +17,17 @@
           :class="{ 'is-flash': flashId === m.id }"
         >
           <span v-if="timeOf(m)" class="tv-time" data-nosel>{{ timeOf(m) }}</span>
-          <div class="tv-user-text">{{ isUnfolded(key(m, i)) ? b.text : (fold(b.text)?.head ?? b.text) }}</div>
-          <!-- 过长：中段折叠，只留收尾 80 行 -->
-          <template v-if="fold(b.text) && !isUnfolded(key(m, i))">
-            <button class="tv-more" data-nosel @click.stop="toggleUnfold(key(m, i))">··· {{ t('copyReaderExpandMiddle', { n: fold(b.text)!.hidden }) }} ···</button>
-            <div class="tv-user-text">{{ fold(b.text)!.tail }}</div>
-          </template>
+          <div class="tv-user-row">
+            <span class="tv-user-ptr" data-nosel>❯</span>
+            <div class="tv-user-main">
+              <div class="tv-user-text">{{ isUnfolded(key(m, i)) ? b.text : (fold(b.text)?.head ?? b.text) }}</div>
+              <!-- 过长：中段折叠，只留收尾 80 行 -->
+              <template v-if="fold(b.text) && !isUnfolded(key(m, i))">
+                <button class="tv-more" data-nosel @click.stop="toggleUnfold(key(m, i))">··· {{ t('copyReaderExpandMiddle', { n: fold(b.text)!.hidden }) }} ···</button>
+                <div class="tv-user-text">{{ fold(b.text)!.tail }}</div>
+              </template>
+            </div>
+          </div>
         </div>
 
         <!-- Claude 正文：圆点 + markdown（表格 / 公式 / 高亮）；右上角复制键复制这一块的 markdown 源码 -->
@@ -356,26 +362,57 @@ function onClick(e: MouseEvent) {
 
 /* ===== 用户发言 ===== */
 
+/* 底色和行首箭头的颜色同原版 UserPromptMessage：底色 userMessageBackground，
+   箭头（pointer）取 subtle 色 */
+.tv {
+  --tv-user-bg: rgb(240, 240, 240);
+  --tv-user-ptr: rgb(175, 175, 175);
+}
+
+:global([data-theme='dark'] .tv) {
+  --tv-user-bg: rgb(55, 55, 55);
+  --tv-user-ptr: rgb(80, 80, 80);
+}
+
 .tv-user {
-  padding: 8px 12px;
+  padding: 8px 12px 8px 10px;
   border-radius: 6px;
-  background: var(--bg-secondary);
+  background: var(--tv-user-bg);
   transition: background-color 0.4s ease;
 }
 
-/* 从左侧灰点跳转过来：短暂高亮 */
+/* 从左侧灰点跳转过来：短暂高亮，边框用主题的琥珀金 */
 .tv-user.is-flash {
-  background: var(--hover-bg);
-  box-shadow: 0 0 0 2px var(--accent-color);
+  box-shadow: 0 0 0 2px var(--accent-gold);
 }
 
+/* 时间在正文上方一行，左缘和正文对齐。em 是按元素自身字号算的：时间字号是 0.79em，
+   要和正文（1em）里的「箭头列宽 1.1em + 间隙 0.35em」对齐，就得除以 0.79 */
 .tv-time {
   display: block;
-  margin-bottom: 2px;
+  margin: 0 0 2px calc(1.45em / 0.79);
   font-size: 0.79em;
   color: var(--text-tertiary);
   user-select: none;
   -webkit-user-select: none;
+}
+
+.tv-user-row {
+  display: flex;
+  align-items: flex-start;
+}
+
+/* 箭头和正文同一行；列宽固定，时间靠它对齐 */
+.tv-user-ptr {
+  flex: none;
+  width: 1.1em;
+  margin-right: 0.35em;
+  color: var(--tv-user-ptr);
+}
+
+.tv-user-main {
+  flex: 1;
+  min-width: 0;
 }
 
 .tv-user-text {
@@ -551,7 +588,7 @@ function onClick(e: MouseEvent) {
   --tv-inactive: rgb(102, 102, 102);
 }
 
-:global([data-theme='dark']) .tv {
+:global([data-theme='dark'] .tv) {
   --tv-inactive: rgb(153, 153, 153);
 }
 
@@ -601,6 +638,20 @@ function onClick(e: MouseEvent) {
   padding-left: 22px;
 }
 
+/* 列表标记同原版：无序列表各级都是「-」，有序列表第 1、2 层用数字、第 3 层用字母、第 4 层用罗马数字 */
+.tv :deep(.md-body ul > li::marker) {
+  content: '-  ';
+  font: inherit;
+}
+
+.tv :deep(.md-body ol ol ol) {
+  list-style-type: lower-alpha;
+}
+
+.tv :deep(.md-body ol ol ol ol) {
+  list-style-type: lower-roman;
+}
+
 /* 独行公式：正文字色、稍大、居中，右上角浮一个复制 LaTeX 的键。
    不给容器开 overflow：复制键浮在上方一截会被算成溢出，Windows 上每个公式都会出滚动条；
    长公式的横向滚动由 KaTeX 自带的 .katex-display（overflow-x: auto）负责 */
@@ -633,24 +684,37 @@ function onClick(e: MouseEvent) {
   margin: 0;
 }
 
+/* 标题与正文同字号（原版 applyMarkdown）：h1 粗斜体加下划线，h2 及以下只加粗 */
 .tv :deep(.md-body h1),
 .tv :deep(.md-body h2),
 .tv :deep(.md-body h3),
 .tv :deep(.md-body h4) {
   margin: 14px 0 8px;
-  font-size: 1.15em;
-  font-weight: 600;
-  line-height: 1.4;
+  font-size: 1em;
+  font-weight: 700;
+  line-height: 1.5;
 }
 
+.tv :deep(.md-body h1) {
+  font-style: italic;
+  text-decoration: underline;
+}
+
+/* 引用块：左边线 + 斜体，文字保持正文色（原版是 dim 竖线 + 斜体，文字不加 dim） */
 .tv :deep(.md-body blockquote) {
   padding-left: 10px;
   border-left: 3px solid var(--border-color);
-  color: var(--text-secondary);
+  font-style: italic;
 }
 
+/* 链接：原版只加超链接不改颜色，这里同样保持正文色，悬停才出下划线 */
 .tv :deep(.md-body a) {
-  color: var(--accent-secondary);
+  color: inherit;
+  text-decoration: none;
+}
+
+.tv :deep(.md-body a:hover) {
+  text-decoration: underline;
 }
 
 /* 行内代码：同原版——只有字体色（theme.ts 的 permission 色），没有底色；
@@ -660,7 +724,7 @@ function onClick(e: MouseEvent) {
   --code-text: rgb(87, 105, 247);
 }
 
-:global([data-theme='dark']) .tv {
+:global([data-theme='dark'] .tv) {
   --code-text: rgb(51, 102, 255);
 }
 
@@ -737,6 +801,11 @@ function onClick(e: MouseEvent) {
   cursor: pointer;
 }
 
+/* 公式的复制键：复制后图标不变（不换成带颜色的勾），只是加深一下 */
+.tv :deep(.md-formula-copy[data-copied="1"]) {
+  color: var(--text-primary);
+}
+
 .tv :deep(.md-copy::before) {
   content: '';
   width: 14px;
@@ -746,12 +815,13 @@ function onClick(e: MouseEvent) {
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='black' stroke-width='1.4' d='M5.5 5.5V3.2c0-.7.5-1.2 1.2-1.2h6.1c.7 0 1.2.5 1.2 1.2v6.1c0 .7-.5 1.2-1.2 1.2h-2.3M3.2 5.5h6.1c.7 0 1.2.5 1.2 1.2v6.1c0 .7-.5 1.2-1.2 1.2H3.2c-.7 0-1.2-.5-1.2-1.2V6.7c0-.7.5-1.2 1.2-1.2z'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 
-/* 代码块复制成功：图标换成打勾（脚本在按钮上设 data-copied，1.5 秒后移除） */
-.tv :deep(.md-copy[data-copied="1"]) {
+/* 复制成功：图标换成打勾（脚本在按钮上设 data-copied，1.5 秒后移除）。
+   公式的复制键不在此列（见下方 .md-formula-copy） */
+.tv :deep(.md-copy:not(.md-formula-copy)[data-copied="1"]) {
   color: var(--status-success);
 }
 
-.tv :deep(.md-copy[data-copied="1"]::before) {
+.tv :deep(.md-copy:not(.md-formula-copy)[data-copied="1"]::before) {
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='M3 8.5l3.2 3.2L13 5'/%3E%3C/svg%3E") center / contain no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='M3 8.5l3.2 3.2L13 5'/%3E%3C/svg%3E") center / contain no-repeat;
 }

@@ -8,6 +8,7 @@
 
 - **先建可复现环境再修**：修不了的问题（终端乱码拖了一个月）是在 `../xterm-webgl-repro` 建对照组（纯 WebGL / 10s refresh / 1s refresh）后才定位到 glyph atlas。没有复现手段就先造复现手段。
 - **用户报障优先看日志或直接上测试机**：用户会发 `~/.cc-box/logs/*.log` 路径；有测试机就 ssh 过去看真实状态，不靠猜。
+- **「验证通过」要说得出现在哪一步的证据**：阅读器翻页中断那次，调试脚本只打印了「翻到 hasMore=false 就结束」，没核对是否真的到了开头，于是把后端误判成正常、去改前端。调试输出要带上「结束原因 + 结束位置」，排除一个环节前先确认它真的被排除了。
 - **Claude Code 行为不确定就读源码**（`D:\orczh\Documents\office\claude-code-cli-master`）或官网文档 `website/content/claude-code-docs`。会话名解析就是复现 CLI `listSessionsImpl` 同路径解决的。
 - **不逐个修，找共性**：用户明确要求「杜绝此类问题，而不是逐个修复」。Windows cmd 黑窗 → 统一 `platform::new_command` + 守卫测试；`claude_command` 找不到 `.cmd`、8747 端口占用、多实例远程失效，都是收敛成统一封装。
 - **修完追问「有没有类似问题」**：一次把同类入口一起处理。
@@ -16,6 +17,7 @@
 - **修不动时先撤回再加码**：「关注代码改了什么，不要改得更复杂，大不了改回去」；方案行不通直接回滚到修改前。
 - **根因判断以真机读数为准，复现页的预测先写在组名里再跑**：手机弹软键盘后输入框被遮这个问题，连着四轮「找到了」都被推翻（`vv` 阈值 / resizes-content、`offsetTop`、rAF 节流、xterm `_latestYDisp`），每一轮都是没有真机数据的推断；加了 `?vvdebug=1` 角标后一张截图就定了——raf、布局、fit 三组读数全正常，唯一异常是 `cursor row ∉ [vpY, vpY+rows)`。复现页把预测写进组名再跑，预测错的两组（公开 `scrollToBottom()` 到不了底、resize 前拉底无效）直接否决了当时的方案。真机取数工具优先于继续推理。
 - **区分「帧不来」和「主线程忙」**：同时测 rAF 间隔、`setTimeout(0)` 延迟、longtask——rAF 慢而 setTimeout 正常且无 longtask = 浏览器节流帧，不是慢。Playwright `setViewportSize` 会把窗口压成 27px 高、Chrome 把 rAF 节流到 1Hz，是环境假象（真机 raf=61/s），别拿它当根因。
+- **scoped 样式里的深色主题覆盖要把整条选择器放进 `:global()`**：写成 `:global([data-theme='dark']) .tv { … }` 会被编译成 `[data-theme=dark]{…}`，后面的 `.tv` 被丢掉，变量挂在根元素上、对组件不生效且不报错——阅读器的深色配色（diff、用户发言底色、行内代码等）因此一直是浅色值。正确写法 `:global([data-theme='dark'] .tv) { … }`。加深色变量后要在深色主题下真看一眼，或到构建产物的 CSS 里搜一下编译结果
 - **只在部分 Windows 设备上出现的终端问题，先怀疑系统自带的 ConPTY**：Win10 上全屏渲染鼠标全部失效、粗体 / 反色被重编码，根因都是 in-box ConPTY 太旧（不转发鼠标上报模式和备用屏幕切换）。对策是安装包随带微软单独发布的新版 ConPTY（`src-tauri/conpty/`），不在前端做接管——曾写的「滚轮转 PgUp/PgDn」兜底在出问题的机器上触发条件根本不成立。这类问题让 GPT 联网查官方 issue / PR 比自己翻快，但它给的版本号、PR 含义要自己复核（这次两处都有出入）。机制见 [docs/terminal-integration.md](terminal-integration.md)「安装包随带新版 ConPTY」。
 
 ### 常见根因类型（排查时先对照）

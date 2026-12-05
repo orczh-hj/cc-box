@@ -101,6 +101,17 @@ describe('markdown 渲染：长按看到文字，复制键取源码', () => {
     expect(r.html).not.toContain('onload="alert')
   })
 
+  it('Markdown_对齐原版渲染规则_006：不解析删除线，图片只显示地址，标题各级同级', () => {
+    // 真值：原版 configureMarked 关掉删除线（~ 常表示「大约」）；applyMarkdown 的 image 只返回地址
+    const r = renderMarkdown('约 ~100~ 个\n\n![图](https://example.com/a.png)\n\n# 一\n\n### 三')
+    const d = el(r.html)
+    expect(d.querySelector('del')).toBeNull()
+    expect(d.querySelector('img')).toBeNull()
+    expect(d.querySelector('p:nth-of-type(2)')!.textContent).toBe('https://example.com/a.png')
+    expect(d.textContent).toContain('约 ~100~ 个')
+    expect(d.querySelectorAll('h1, h3').length).toBe(2)
+  })
+
   it('Markdown_写在段中的独行公式_005：`$$…$$` 不独占一行也渲染成块级公式', () => {
     // 真值：历史会话里最常见的写法——公式跟在引出文字后面，前后各空一格，不换行
     const r = renderMarkdown('**数学形式**： $$L_{align} = \\|h_j\\|^2$$ **作用**：把每个 $h$ 拉向')

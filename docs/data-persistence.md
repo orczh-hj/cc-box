@@ -96,7 +96,7 @@
 | `get_all_recent_sessions` | 跨项目近期会话 |
 | `get_session_details` | 会话详情 |
 | `search_session_messages` | 搜索会话消息内容 |
-| `get_session_messages` | 会话最近的消息块（`transcript.rs`；首次只读 transcript 尾部 4MB，按 `message.id` 分组；块按**字段形态**识别（`tool_use_id`→输出、`name`→调用、`thinking`/`text`→正文），不依赖 type 名；调用与输出按 调用块 `id` ↔ 输出块 `tool_use_id` 配对，只有相邻的 Read / Grep / Glob 合成 `tools` 块，其他工具各自成块；Edit/Write 入参合成 diff/code；调用带 `name` / `input` / `toolUseResult`（裁剪过的摘要数据）；对话流上的 system 行（`compact_boundary` / `turn_duration` / `api_error`）与中断消息单独成条；`before`=首条消息 id → 整文件解析后取它之前的若干条（向上翻页）；文件不存在返回 null） |
+| `get_session_messages` | 会话最近的消息块（`transcript.rs`；首次只读 transcript 尾部 4MB，按 `message.id` 分组，首次返回最近 100 条、其中没有用户发言时往前扩到最近一条用户发言；块按**字段形态**识别（`tool_use_id`→输出、`name`→调用、`thinking`/`text`→正文），不依赖 type 名；调用与输出按 调用块 `id` ↔ 输出块 `tool_use_id` 配对，只有相邻的 Read / Grep / Glob 合成 `tools` 块，其他工具各自成块；Edit/Write 入参合成 diff/code；调用带 `name` / `input` / `toolUseResult`（裁剪过的摘要数据）；对话流上的 system 行（`compact_boundary` / `turn_duration` / `api_error`）与中断消息单独成条；`before`=首条消息 id → 整文件解析后取它之前的若干条（向上翻页）；文件不存在返回 null） |
 | `get_session_file_stamp` | 会话文件当前的大小与修改时间（只 stat；阅读器自动跟随时轮询比对；文件不存在返回 null） |
 | `get_model_effort` | 合并设置里的 `model` / `effortLevel`（只读；项目 `.claude/settings.local.json` > 项目 `.claude/settings.json` > 用户 settings.json；阅读器欢迎卡片用） |
 | `delete_history_session` | 删除历史会话（写命令不广播；transcript 移入 `~/.cc-box/trash/sessions/`，30 天后自动清理，见下方「历史会话回收站」） |
