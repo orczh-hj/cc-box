@@ -305,7 +305,8 @@ async fn RemoteState_SessionsList_缺显示名时按Transcript补名() {
     let claude_dir = tempfile::tempdir().unwrap();
     let proj = tempfile::tempdir().unwrap();
     let project_path = proj.path().to_str().unwrap().to_string();
-    let sid = "sess-repro-name";
+    // 会话文件名必须是 UUID（CLI 的会话文件形态，非 UUID 的 .jsonl 不是会话）
+    let sid = "11111111-2222-3333-4444-555555555555";
     let transcript_dir = claude_dir.path().join("projects").join("name-repro");
     std::fs::create_dir_all(&transcript_dir).unwrap();
     std::fs::write(
@@ -349,8 +350,14 @@ async fn RemoteState_SessionsList_补名不覆盖已有显示名_无名保持Non
     let project_path = proj.path().to_str().unwrap().to_string();
     let dir = claude_dir.path().join("projects").join("name-edge");
     std::fs::create_dir_all(&dir).unwrap();
+    // 会话文件名必须是 UUID（CLI 的会话文件形态）
+    let (sid_renamed, sid_empty, sid_missing) = (
+        "11111111-2222-3333-4444-555555555555",
+        "22222222-2222-3333-4444-555555555555",
+        "33333333-2222-3333-4444-555555555555",
+    );
     std::fs::write(
-        dir.join("sess-renamed.jsonl"),
+        dir.join(format!("{sid_renamed}.jsonl")),
         serde_json::json!({
             "type": "user",
             "cwd": project_path,
@@ -360,15 +367,15 @@ async fn RemoteState_SessionsList_补名不覆盖已有显示名_无名保持Non
         .to_string(),
     )
     .unwrap();
-    std::fs::write(dir.join("sess-empty.jsonl"), "").unwrap();
+    std::fs::write(dir.join(format!("{sid_empty}.jsonl")), "").unwrap();
     std::env::set_var("CLAUDE_CONFIG_DIR", claude_dir.path());
     crate::store::invalidate_project_path_mapping();
 
     let state = RemoteState::new();
     for (pty, sid) in [
-        ("p-renamed", "sess-renamed"),
-        ("p-empty", "sess-empty"),
-        ("p-missing", "sess-missing"),
+        ("p-renamed", sid_renamed),
+        ("p-empty", sid_empty),
+        ("p-missing", sid_missing),
     ] {
         state.register_pty(pty, "claude", &project_path);
         state.set_session_id(pty, sid);
@@ -400,7 +407,7 @@ async fn Store_ProjectPathMapping_未命中时自动重建() {
     let claude_dir = tempfile::tempdir().unwrap();
     let proj = tempfile::tempdir().unwrap();
     let project_path = proj.path().to_str().unwrap().to_string();
-    let sid = "sess-late-project";
+    let sid = "11111111-2222-3333-4444-555555555555";
     std::env::set_var("CLAUDE_CONFIG_DIR", claude_dir.path());
     crate::store::invalidate_project_path_mapping();
 
@@ -430,39 +437,112 @@ async fn Store_ProjectPathMapping_未命中时自动重建() {
     assert_eq!(resolved.as_deref(), Some("后出现的项目"));
 }
 
-/// 节流：节流窗口内的未命中不触发重建（全新项目尚无 transcript 时，首页/历史
-/// 每次调用都会未命中，不能每次全量扫描 ~/.claude/projects）
+/// 新出现的项目目录立即可见，且不全量重扫：只读新目录（提取 cwd 要读会话文件
+/// 内容，已有目录不重读）。旧契约是「节流窗口内的未命中沿用旧表」——那让新
+/// 项目 / 新 worktree 最长 2 秒不可见，命中路径则永不自愈；现在每次调用只花
+/// 一次 read_dir 对账，不再靠不可见换性能
 #[tokio::test]
-async fn Store_ProjectPathMapping_节流窗口内未命中不重建() {
+async fn Store_ProjectPathMapping_新目录立即可见_不全量重扫() {
+    use std::sync::atomic::Ordering;
     let _cfg_lock = super::CONFIG_DIR_TEST_LOCK.lock();
     let claude_dir = tempfile::tempdir().unwrap();
-    let proj = tempfile::tempdir().unwrap();
-    let project_path = proj.path().to_str().unwrap().to_string();
-    let sid = "sess-throttled";
+    let early = tempfile::tempdir().unwrap();
+    let late = tempfile::tempdir().unwrap();
+    let early_path = early.path().to_str().unwrap().to_string();
+    let late_path = late.path().to_str().unwrap().to_string();
+    let sid = "11111111-2222-3333-4444-555555555555";
     std::env::set_var("CLAUDE_CONFIG_DIR", claude_dir.path());
     crate::store::invalidate_project_path_mapping();
 
-    // 首次调用建表（记为一次重建），此刻项目不存在
-    assert_eq!(crate::store::resolve_session_name(&project_path, sid), None);
-    let transcript_dir = claude_dir.path().join("projects").join("throttled");
-    std::fs::create_dir_all(&transcript_dir).unwrap();
-    std::fs::write(
-        transcript_dir.join(format!("{}.jsonl", sid)),
-        serde_json::json!({
-            "type": "user",
-            "cwd": project_path,
-            "message": { "content": "节流窗口内" },
-            "isMeta": false,
-        })
-        .to_string(),
-    )
-    .unwrap();
+    let write_transcript = |dir: &str, cwd: &str, content: &str| {
+        let d = claude_dir.path().join("projects").join(dir);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(
+            d.join(format!("{sid}.jsonl")),
+            serde_json::json!({ "type": "user", "cwd": cwd, "message": { "content": content }, "isMeta": false })
+                .to_string(),
+        )
+        .unwrap();
+    };
 
-    // 紧接着的未命中落在节流窗口内：沿用旧表，仍查不到
-    let throttled = crate::store::resolve_session_name(&project_path, sid);
+    // 首次建表：只有 early 目录
+    write_transcript("early", &early_path, "已有项目");
+    assert_eq!(
+        crate::store::resolve_session_name(&early_path, sid).as_deref(),
+        Some("已有项目")
+    );
+    let count_before = crate::store::PROJECT_DIR_EXTRACT_COUNT.load(Ordering::Relaxed);
+
+    // 之后才出现的目录：不等节流窗口、不手动失效
+    write_transcript("late", &late_path, "后出现的项目");
+    let resolved = crate::store::resolve_session_name(&late_path, sid);
+    let extracted = crate::store::PROJECT_DIR_EXTRACT_COUNT.load(Ordering::Relaxed) - count_before;
     crate::store::invalidate_project_path_mapping();
     std::env::remove_var("CLAUDE_CONFIG_DIR");
-    assert_eq!(throttled, None);
+    assert_eq!(resolved.as_deref(), Some("后出现的项目"), "新目录应立即可见");
+    assert_eq!(extracted, 1, "只读新目录，已有目录不重扫");
+}
+
+/// worktree 目录的会话并入主仓库项目：历史列表（get_sessions）与首页（近期会话、
+/// 项目列表）同源。worktree 在映射缓存建好之后才出现（.git 文件后到）时，
+/// 节流窗口后自动并入，不依赖手动失效
+#[tokio::test]
+async fn Store_ProjectPathMapping_Worktree会话并入主仓库项目() {
+    let _cfg_lock = super::CONFIG_DIR_TEST_LOCK.lock();
+    let claude_dir = tempfile::tempdir().unwrap();
+    let main = tempfile::tempdir().unwrap();
+    let wt = tempfile::tempdir().unwrap();
+    let main_path = main.path().to_str().unwrap().to_string();
+    let wt_path = wt.path().to_str().unwrap().to_string();
+    // 主仓库：.git 是目录
+    std::fs::create_dir_all(main.path().join(".git")).unwrap();
+
+    let (main_sid, wt_sid) = (
+        "11111111-2222-3333-4444-555555555555",
+        "66666666-7777-8888-9999-000000000000",
+    );
+    for (dir, sid, cwd, content) in [
+        ("p-main", main_sid, &main_path, "主仓库会话"),
+        ("p-wt", wt_sid, &wt_path, "worktree 会话"),
+    ] {
+        let d = claude_dir.path().join("projects").join(dir);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(
+            d.join(format!("{sid}.jsonl")),
+            serde_json::json!({ "type": "user", "cwd": cwd, "message": { "content": content }, "isMeta": false })
+                .to_string(),
+        )
+        .unwrap();
+    }
+    std::env::set_var("CLAUDE_CONFIG_DIR", claude_dir.path());
+    crate::store::invalidate_project_path_mapping();
+
+    // .git 还没出现：worktree 路径是个普通项目，不并入
+    let home = crate::store::get_home_data(50, 50).unwrap();
+    assert!(home.projects.iter().any(|p| p.path == wt_path), "前置：此时 worktree 是独立项目");
+
+    // worktree 建好（.git 文件指向主仓库）
+    let main_git = main.path().to_string_lossy().replace('\\', "/");
+    std::fs::write(wt.path().join(".git"), format!("gitdir: {main_git}/.git/worktrees/wt\n")).unwrap();
+    std::thread::sleep(crate::store::PROJECT_MAPPING_REBUILD_GAP + std::time::Duration::from_millis(100));
+
+    // 不手动失效缓存
+    let sessions = crate::store::get_sessions(&main_path, 10, 0).unwrap();
+    let home = crate::store::get_home_data(50, 50).unwrap();
+    crate::store::invalidate_project_path_mapping();
+    std::env::remove_var("CLAUDE_CONFIG_DIR");
+
+    assert!(
+        sessions.iter().any(|s| s.session_id == wt_sid),
+        "主仓库的历史列表应含 worktree 会话，实际: {:?}",
+        sessions.iter().map(|s| s.session_id.as_str()).collect::<Vec<_>>()
+    );
+    assert!(!home.projects.iter().any(|p| p.path == wt_path), "worktree 不作为独立项目");
+    assert!(home.recent_sessions.iter().any(|s| s.session_id == wt_sid), "首页近期会话含 worktree 会话");
+    assert_eq!(
+        home.recent_sessions.iter().find(|s| s.session_id == wt_sid).unwrap().project_path,
+        main_path
+    );
 }
 
 #[tokio::test]

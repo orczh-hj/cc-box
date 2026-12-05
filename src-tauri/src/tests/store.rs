@@ -1690,6 +1690,212 @@ fn GetSessions_SkipSidechain_001() {
     assert_eq!(sessions[0].name, "主会话");
 }
 
+// 候选文件只认 UUID 文件名（CLI getSessionFilesWithMtime 同规则）：非 UUID 的
+// .jsonl、.meta.json、agent-* 不进 entries；.txt 仅旧版 transcript 兼容保留
+#[test]
+fn CollectSessionEntries_UuidJsonlOnly_002() {
+    use crate::store::collect_session_entries_in_dir;
+    let dir = tempfile::tempdir().unwrap();
+    let proj = dir.path().join("proj");
+    std::fs::create_dir_all(proj.join("11111111-2222-3333-4444-555555555555")).unwrap();
+    let body = r#"{"type":"user","message":{"content":"x"},"isMeta":false}"#;
+    for name in [
+        "11111111-2222-3333-4444-555555555555.jsonl",
+        "22222222-2222-3333-4444-555555555555.txt",
+        "notes.jsonl",
+        "agent-a1b2c3.jsonl",
+        "33333333-2222-3333-4444-555555555555.meta.json",
+        "44444444-2222-3333-4444-555555555555.json",
+        "55555555-2222-3333-4444-555555555555.jsonl.bak",
+    ] {
+        std::fs::write(proj.join(name), body).unwrap();
+    }
+    let mut ids: Vec<String> = collect_session_entries_in_dir(&proj)
+        .into_iter()
+        .map(|e| e.session_id)
+        .collect();
+    ids.sort();
+    assert_eq!(
+        ids,
+        vec![
+            "11111111-2222-3333-4444-555555555555",
+            "22222222-2222-3333-4444-555555555555",
+        ]
+    );
+}
+
+// 空壳会话（只跑过 slash 命令、无标题）不进列表：worktree 隔离的后台代理会留下
+// 只含 /clear 的会话文件，曾以同名 "clear" 出现在历史列表且无法打开
+#[test]
+fn EntriesIntoSessions_SkipSlashOnlyShell_003() {
+    use crate::store::{collect_session_entries_in_dir, entries_into_sessions};
+    let dir = tempfile::tempdir().unwrap();
+    let proj = dir.path().join("proj");
+    std::fs::create_dir_all(&proj).unwrap();
+    let clear_cmd = r#"{"parentUuid":"n","isSidechain":false,"type":"user","message":{"role":"user","content":"<command-name>/clear</command-name>\n<command-message>clear</command-message>"},"uuid":"u1"}"#;
+    let write = |id: &str, lines: &[&str]| {
+        std::fs::write(proj.join(format!("{id}.jsonl")), lines.join("\n")).unwrap();
+    };
+    // 1) 空壳：元数据行 + /clear（真机 worktree 目录里的实际形态）
+    write(
+        "11111111-2222-3333-4444-555555555555",
+        &[
+            r#"{"type":"mode","mode":"normal","sessionId":"11111111-2222-3333-4444-555555555555"}"#,
+            r#"{"type":"file-history-snapshot","messageId":"m1","snapshot":{}}"#,
+            r#"{"parentUuid":null,"isSidechain":false,"type":"user","message":{"role":"user","content":"<local-command-caveat>Caveat</local-command-caveat>"},"isMeta":true,"uuid":"u0"}"#,
+            clear_cmd,
+            r#"{"parentUuid":"u1","isSidechain":false,"type":"system","subtype":"local_command","content":"<local-command-stdout></local-command-stdout>","cwd":"D:\\proj\\.claude\\worktrees\\fix"}"#,
+            r#"{"type":"last-prompt","leafUuid":"u2","sessionId":"11111111-2222-3333-4444-555555555555"}"#,
+        ],
+    );
+    // 2) 有标题的 /clear 会话保留
+    write(
+        "22222222-2222-3333-4444-555555555555",
+        &[clear_cmd, r#"{"type":"ai-title","aiTitle":"有标题"}"#],
+    );
+    // 3) slash 命令之后有真实提问：保留
+    write(
+        "33333333-2222-3333-4444-555555555555",
+        &[clear_cmd, r#"{"parentUuid":"u1","type":"user","message":{"content":"真实提问"},"isMeta":false}"#],
+    );
+    let sessions = entries_into_sessions(collect_session_entries_in_dir(&proj), "/p/proj");
+    let mut ids: Vec<&str> = sessions.iter().map(|s| s.session_id.as_str()).collect();
+    ids.sort();
+    assert_eq!(
+        ids,
+        vec![
+            "22222222-2222-3333-4444-555555555555",
+            "33333333-2222-3333-4444-555555555555",
+        ],
+        "只跑过 slash 命令且无标题的空壳不应进列表"
+    );
+}
+
+// 分页在过滤之后：排在最前的 sidechain 被滤掉时，一页仍应返回满 limit 条
+#[test]
+fn PaginateSessions_FilterBeforePage_004() {
+    use crate::store::{paginate_sessions, SessionEntry};
+    let dir = tempfile::tempdir().unwrap();
+    let mk = |n: u8, first: &str| {
+        let p = dir.path().join(format!("{n}.jsonl"));
+        std::fs::write(&p, first).unwrap();
+        SessionEntry {
+            session_id: format!("s{n}"),
+            path: p,
+            last_active_at: 0,
+        }
+    };
+    let sidechain = r#"{"isSidechain":true,"type":"user","message":{"content":"子代理"}}"#;
+    let real = r#"{"type":"user","message":{"content":"主会话"},"isMeta":false}"#;
+    // 已按 mtime 降序：前两条是 sidechain
+    let entries = vec![
+        mk(0, sidechain),
+        mk(1, sidechain),
+        mk(2, real),
+        mk(3, real),
+        mk(4, real),
+    ];
+    assert_eq!(paginate_sessions(&entries, "/p/proj", 2, 0).len(), 2);
+    assert_eq!(paginate_sessions(&entries, "/p/proj", 2, 2).len(), 1);
+    assert_eq!(paginate_sessions(&entries, "/p/proj", 10, 0).len(), 3);
+}
+
+// ==================== worktree 项目目录并入主仓库 ====================
+
+/// linked worktree 的目录并入主仓库项目；worktree 路径自身仍是可查的键（在该
+/// 路径下开的 Tab 照常工作）；子模块（gitdir 在 .git/modules 下）不算 worktree。
+/// 真值来源：CLI getStatOnlyLogsForWorktrees——同仓库各 worktree 的会话合并展示
+#[test]
+fn BuildProjectMapping_WorktreeMergedIntoMain_001() {
+    use crate::store::{build_project_mapping_in, worktree_main_repo};
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().join("main");
+    let wt = root.path().join("main-wt");
+    let wt_rel = root.path().join("main-wt-rel");
+    let sub = root.path().join("main-sub");
+    let wt_dir = root.path().join("proj-dir-wt");
+    let sub_dir = root.path().join("proj-dir-sub");
+    for d in [&main, &wt, &wt_rel, &sub, &wt_dir, &sub_dir] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    // 主仓库：.git 是目录
+    std::fs::create_dir_all(main.join(".git")).unwrap();
+    let main_s = main.to_string_lossy().replace('\\', "/");
+    // 绝对 gitdir（git worktree add 的写法）
+    std::fs::write(
+        wt.join(".git"),
+        format!("gitdir: {main_s}/.git/worktrees/main-wt\n\n"),
+    )
+    .unwrap();
+    // 相对 gitdir
+    std::fs::write(wt_rel.join(".git"), "gitdir: ../main/.git/worktrees/main-wt-rel\n").unwrap();
+    // 子模块：gitdir 在 .git/modules 下，不是 worktree
+    std::fs::write(sub.join(".git"), format!("gitdir: {main_s}/.git/modules/main-sub\n")).unwrap();
+
+    let main_s = main.to_string_lossy().into_owned();
+    let wt_s = wt.to_string_lossy().into_owned();
+    let wt_rel_s = wt_rel.to_string_lossy().into_owned();
+    let sub_s = sub.to_string_lossy().into_owned();
+    let mapping = build_project_mapping_in(vec![
+        (wt_dir.clone(), wt_s.clone()),
+        (main.clone(), main_s.clone()),
+        (sub_dir.clone(), sub_s.clone()),
+        (root.path().join("proj-dir-wt-rel"), wt_rel_s.clone()),
+    ]);
+
+    let dirs = mapping.dirs.get(&main_s).expect("主仓库应在映射里");
+    assert_eq!(dirs.own, vec![main.clone()], "主仓库自己的目录在前");
+    assert_eq!(dirs.worktrees, vec![wt_dir.clone(), root.path().join("proj-dir-wt-rel")], "worktree 目录并入主仓库");
+    let wt_dirs = mapping.dirs.get(&wt_s).expect("worktree 路径自身仍是键");
+    assert_eq!(wt_dirs.own, vec![wt_dir.clone()]);
+    assert!(wt_dirs.worktrees.is_empty(), "worktree 键下不重复并入自己");
+    let sub_dirs = mapping.dirs.get(&sub_s).expect("子模块路径应是独立项目");
+    assert_eq!(sub_dirs.own, vec![sub_dir]);
+    assert!(sub_dirs.worktrees.is_empty(), "子模块不并入主仓库");
+
+    // 主仓库不在映射里时（从没在主目录跑过会话），worktree 不被并入、仍是独立项目
+    let orphan = build_project_mapping_in(vec![(wt_dir, wt_s.clone())]);
+    assert!(orphan.merged_worktrees.is_empty(), "没有主仓库可并时不并入");
+
+    // 判定依据：worktree 的 .git 文件指向主仓库的 .git/worktrees/；主仓库（.git 是
+    // 目录）与子模块（.git/modules/）都不算
+    let path = std::path::Path::new;
+    assert_eq!(
+        worktree_main_repo(path(&wt_s)).as_deref(),
+        Some(main.as_path()),
+        "绝对 gitdir 解析出主仓库"
+    );
+    assert_eq!(
+        worktree_main_repo(path(&wt_rel_s)).as_deref(),
+        Some(main.as_path()),
+        "相对 gitdir 解析出主仓库"
+    );
+    assert!(worktree_main_repo(path(&main_s)).is_none(), "主仓库不是 worktree");
+    assert!(worktree_main_repo(path(&sub_s)).is_none(), "子模块不按 worktree 处理");
+}
+
+// 同一会话文件在多个目录各有一份（主仓库与 worktree）时保留 mtime 最新的
+#[test]
+fn DedupSessions_KeepNewestPerSessionId_002() {
+    use crate::store::{dedup_sessions_newest, SessionEntry};
+    let dir = tempfile::tempdir().unwrap();
+    let mk = |name: &str, sid: &str, t: u64| {
+        let p = dir.path().join(name);
+        std::fs::write(&p, "x").unwrap();
+        SessionEntry { session_id: sid.into(), path: p, last_active_at: t }
+    };
+    let entries = vec![
+        mk("a", "s1", 100),
+        mk("b", "s2", 90),
+        mk("c", "s1", 300),
+        mk("d", "s3", 80),
+    ];
+    let out = dedup_sessions_newest(entries);
+    let got: Vec<(&str, u64)> = out.iter().map(|e| (e.session_id.as_str(), e.last_active_at)).collect();
+    assert_eq!(got, vec![("s1", 300), ("s2", 90), ("s3", 80)]);
+    assert!(out[0].path.ends_with("c"), "s1 保留的是最新的那份");
+}
+
 // ==================== 历史会话回收站 ====================
 
 // trash_move：transcript 移入回收站，原文件消失、目标名带毫秒前缀与扩展名

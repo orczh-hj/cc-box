@@ -284,16 +284,18 @@ pub struct ProjectConfig {
     pub hooks: Vec<HookItem>,
 }
 
-/// 真实项目路径 → Claude 项目目录列表的缓存
-/// 同一 real_path 可能对应多个 Claude 项目目录（如编码规则变更后新旧目录共存）
-static PROJECT_PATH_MAPPING: Mutex<Option<HashMap<String, Vec<PathBuf>>>> = Mutex::new(None);
+/// 项目目录 → 真实路径 → 映射的缓存（见 `MappingCache`、`current_project_mapping`）
+static PROJECT_PATH_MAPPING: Mutex<Option<MappingCache>> = Mutex::new(None);
 
-/// 项目路径映射未命中时触发重建的最小间隔：全新项目尚无 transcript 时，首页/
-/// 历史每次调用都会未命中，不能每次全量扫描 `~/.claude/projects`
+/// 映射刷新的最小间隔：重查上次没取到 cwd 的目录、重算 worktree 并入的节流窗口
+/// （新出现的目录不受它限制，立即纳入）。提取 cwd 要读会话文件内容，不能每次
+/// 调用都做
 pub(crate) const PROJECT_MAPPING_REBUILD_GAP: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// 映射最近一次建表的时间（未命中节流的基准）
-static PROJECT_PATH_MAPPING_BUILT_AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+/// 测试用：`extract_project_path_from_jsonl` 的调用次数（断言「没有全量重扫」）
+#[cfg(test)]
+pub(crate) static PROJECT_DIR_EXTRACT_COUNT: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
 
 // ==================== 辅助函数 ====================
 
@@ -383,114 +385,214 @@ fn get_gui_config_path() -> Result<PathBuf> {
     get_gui_config_dir().map(|d| d.join("config.json"))
 }
 
-/// 扫描 ~/.claude/projects/ 构建真实路径到项目目录的映射
-/// 每个目录通过读取 JSONL 中的 cwd 字段获取真实项目路径
-fn build_project_path_mapping() -> HashMap<String, Vec<PathBuf>> {
-    let claude_dir = match get_claude_dir() {
-        Ok(d) => d,
-        Err(_) => return HashMap::new(),
-    };
-    let projects_dir = claude_dir.join("projects");
+/// 真实项目路径下的 Claude 项目目录：`own` 是该路径自己的目录，`worktrees`
+/// 是并入进来的同仓库 worktree 目录（CLI /resume 同样把同仓库各 worktree 的
+/// 会话合并展示——getStatOnlyLogsForWorktrees）。查找时 own 在前
+#[derive(Default, Clone)]
+pub(crate) struct ProjectDirs {
+    pub(crate) own: Vec<PathBuf>,
+    pub(crate) worktrees: Vec<PathBuf>,
+}
 
-    if !projects_dir.exists() {
-        return HashMap::new();
+impl ProjectDirs {
+    /// own 在前、worktree 在后（`find_session_file` 等按顺序取第一个命中）
+    pub(crate) fn all(&self) -> Vec<PathBuf> {
+        self.own.iter().chain(self.worktrees.iter()).cloned().collect()
     }
+}
 
-    let mut mapping: HashMap<String, Vec<PathBuf>> = HashMap::new();
-
-    if let Ok(entries) = fs::read_dir(&projects_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_dir() {
-                continue;
-            }
-
-            if let Some(real_path) = extract_project_path_from_jsonl(&path) {
-                mapping.entry(real_path).or_default().push(path);
+/// 路径是不是 git 的 linked worktree；是则返回主仓库路径。
+///
+/// 读 worktree 根目录的 `.git` 文件（`gitdir: <主仓库>/.git/worktrees/<名>`），
+/// 不起 git 子进程——映射每次会话启动都会重建。子模块的 gitdir 在
+/// `.git/modules/` 下，不算 worktree。worktree 删除后 `.git` 文件随之消失，
+/// 其残留目录不再并入（CLI 的 `git worktree list` 同样不再列出）
+pub(crate) fn worktree_main_repo(real_path: &Path) -> Option<PathBuf> {
+    let git = real_path.join(".git");
+    if !git.is_file() {
+        return None;
+    }
+    let content = fs::read_to_string(git).ok()?;
+    let gitdir = content
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("gitdir:"))?
+        .trim()
+        .replace('\\', "/");
+    let is_absolute = gitdir.starts_with('/') || gitdir.as_bytes().get(1) == Some(&b':');
+    let mut full = if is_absolute {
+        gitdir
+    } else {
+        // 相对 gitdir：相对 worktree 根目录，逐段消解 `..`
+        let real = real_path.to_string_lossy().replace('\\', "/");
+        let mut parts: Vec<&str> = real.split('/').filter(|s| !s.is_empty()).collect();
+        for seg in gitdir.split('/') {
+            match seg {
+                "" | "." => {}
+                ".." => {
+                    parts.pop();
+                }
+                s => parts.push(s),
             }
         }
+        parts.join("/")
+    };
+    let marker = "/.git/worktrees/";
+    let idx = full.find(marker)?;
+    if idx == 0 {
+        return None;
     }
+    full.truncate(idx);
+    Some(PathBuf::from(full))
+}
 
+/// 整张映射：项目路径 → 目录列表，外加「已并入主仓库的 worktree 路径」
+/// （归一化键）。只有并入成功的 worktree 才不作为独立项目——主仓库自己在
+/// 映射里都没有键时（从没在主目录跑过会话），worktree 仍按独立项目展示，
+/// 否则它的会话无处可进
+#[derive(Default, Clone)]
+pub(crate) struct ProjectMapping {
+    pub(crate) dirs: HashMap<String, ProjectDirs>,
+    pub(crate) merged_worktrees: std::collections::HashSet<String>,
+}
+
+/// `build_project_path_mapping` 的主体：由「项目目录 → 真实路径」对建表，并把
+/// worktree 目录并入主仓库（独立出来供测试直接喂临时目录）
+pub(crate) fn build_project_mapping_in(pairs: Vec<(PathBuf, String)>) -> ProjectMapping {
+    let mut mapping = ProjectMapping::default();
+    for (dir, real) in &pairs {
+        mapping.dirs.entry(real.clone()).or_default().own.push(dir.clone());
+    }
+    let keys: Vec<String> = mapping.dirs.keys().cloned().collect();
+    for (dir, real) in pairs {
+        let Some(main) = worktree_main_repo(Path::new(&real)) else {
+            continue;
+        };
+        let main = main.to_string_lossy().into_owned();
+        // 归一到主仓库自己的键（cwd 里的盘符大小写、分隔符可能与 gitdir 不同）
+        let Some(main_key) = keys
+            .iter()
+            .find(|k| normalize_project_key(k) == normalize_project_key(&main))
+        else {
+            continue;
+        };
+        if *main_key != real {
+            mapping.dirs.get_mut(main_key).unwrap().worktrees.push(dir);
+            mapping.merged_worktrees.insert(normalize_project_key(&real));
+        }
+    }
     mapping
 }
 
-/// 根据真实项目路径查找对应的 Claude 项目目录列表
-/// 使用缓存避免重复扫描。
+/// 映射缓存：每个项目目录的真实路径（None = 查过但没取到 cwd），以及由它推出
+/// 的映射。首页、项目列表、历史会话、按 id 找文件都只读 `current_project_mapping`，
+/// 不各自扫描——同一条数据在所有入口同时可见
+struct MappingCache {
+    pairs: Vec<(PathBuf, Option<String>)>,
+    mapping: ProjectMapping,
+    refreshed_at: std::time::Instant,
+}
+
+/// 当前映射（所有读取入口的唯一来源）。每次调用只做一次 `read_dir` 对账：
+/// - 新出现的项目目录立即纳入，且只读新目录，不全量重扫；
+/// - 消失的目录移除；
+/// - 距上次刷新超过节流窗口时，重查上次没取到 cwd 的目录（新项目的首个会话
+///   稍后才落盘）、重算 worktree 并入（worktree 是缓存建好之后才建的）——
+///   这两步只读 `.git` 文件和少量小目录，不做全量扫描。
 ///
-/// 未命中时自动重建（节流窗口外）：映射的唯一来源是文件系统，缓存只是快照。
-/// hook SessionStart 的失效只发生在跑终端的窗口进程，手机的读请求却在 Broker
-/// 进程执行——不重建的话 Broker 看到的永远是它启动那一刻的项目集合
-/// （缓存建好之后才出现的项目：历史为空、会话名解析不到、首页不显示）
-fn get_project_dirs(project_path: &str) -> Vec<PathBuf> {
+/// 不依赖调用方手动失效：hook SessionStart 的失效只发生在跑终端的窗口进程，
+/// 手机的读请求却在 Broker 进程执行，靠失效的话 Broker 看到的永远是它启动
+/// 那一刻的项目集合
+fn current_project_mapping() -> ProjectMapping {
+    let projects_dir = get_claude_dir().ok().map(|d| d.join("projects"));
+    let names: Vec<PathBuf> = projects_dir
+        .and_then(|d| fs::read_dir(d).ok())
+        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect())
+        .unwrap_or_default();
+
     let mut cache = PROJECT_PATH_MAPPING
         .lock()
         .unwrap_or_else(|e| e.into_inner());
 
-    if cache.is_none() {
-        *cache = Some(build_project_path_mapping());
-        *PROJECT_PATH_MAPPING_BUILT_AT
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+    let now = std::time::Instant::now();
+    let fresh = cache.is_none();
+    let c = cache.get_or_insert_with(|| MappingCache {
+        pairs: names.iter().map(|d| (d.clone(), extract_project_path_from_jsonl(d))).collect(),
+        mapping: ProjectMapping::default(),
+        refreshed_at: now,
+    });
+
+    // 首次建表时映射还是空的，必须推导一次
+    let mut dirty = fresh;
+    for dir in &names {
+        if !c.pairs.iter().any(|(d, _)| d == dir) {
+            c.pairs.push((dir.clone(), extract_project_path_from_jsonl(dir)));
+            dirty = true;
+        }
+    }
+    dirty |= c.pairs.iter().any(|(d, _)| !names.iter().any(|n| n == d));
+    c.pairs.retain(|(d, _)| names.iter().any(|n| n == d));
+
+    if c.refreshed_at.elapsed() >= PROJECT_MAPPING_REBUILD_GAP {
+        c.refreshed_at = now;
+        dirty = true;
+        for (dir, real) in c.pairs.iter_mut() {
+            if real.is_none() {
+                *real = extract_project_path_from_jsonl(dir);
+            }
+        }
     }
 
-    if let Some(dirs) = cache.as_ref().and_then(|m| m.get(project_path)) {
-        return dirs.clone();
+    if dirty {
+        let pairs = c.pairs.iter().filter_map(|(d, r)| r.clone().map(|r| (d.clone(), r))).collect();
+        c.mapping = build_project_mapping_in(pairs);
     }
+    c.mapping.clone()
+}
 
-    // 未命中：距上次建表超过节流窗口才重建
-    let should_rebuild = PROJECT_PATH_MAPPING_BUILT_AT
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .is_none_or(|t| t.elapsed() >= PROJECT_MAPPING_REBUILD_GAP);
-    if should_rebuild {
-        *cache = Some(build_project_path_mapping());
-        *PROJECT_PATH_MAPPING_BUILT_AT
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
-    }
-
-    cache
-        .as_ref()
-        .and_then(|m| m.get(project_path))
-        .cloned()
+/// 根据真实项目路径查找对应的 Claude 项目目录列表（own 在前、并入的 worktree 在后）
+fn get_project_dirs(project_path: &str) -> Vec<PathBuf> {
+    current_project_mapping()
+        .dirs
+        .get(project_path)
+        .map(ProjectDirs::all)
         .unwrap_or_default()
 }
 
 /// 清除项目路径映射缓存（供外部调用以强制刷新）
 pub fn invalidate_project_path_mapping() {
-    let mut cache = PROJECT_PATH_MAPPING
+    *PROJECT_PATH_MAPPING
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    *cache = None;
+        .unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 /// 从 JSONL 文件提取真实项目路径
 ///
-/// 日志分级：目录里存在可读的会话文件却提取不出 cwd 才 warn（CLI 格式
-/// 变化信号）；空目录 / 仅 agent- 文件 / 文件读取失败是正常状态（会话
-/// 删除后的残留目录、权限、编码），debug 即可——否则 error.log 被无害
-/// 信息刷屏（Mac 实例曾每次首页刷新刷 3 条 warn）
+/// 日志分级：目录里存在带对话内容（user / assistant 行）的会话文件却提取不出
+/// cwd 才 warn（CLI 格式变化信号）；空目录、只有元数据伴生文件的目录（UUID
+/// 文件名但只有 agent-name 等行，worktree 目录常见）、文件读取失败是正常状态，
+/// debug 即可——否则 error.log 被无害信息刷屏（Mac 实例曾每次首页刷新刷 3 条 warn）
 fn extract_project_path_from_jsonl(project_dir: &Path) -> Option<String> {
+    #[cfg(test)]
+    PROJECT_DIR_EXTRACT_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     if !project_dir.exists() {
         return None;
     }
 
     // 从 JSONL/TXT 内容提取 cwd（单个目录项读取失败跳过该项，不放弃整个目录）
-    let mut saw_readable_session_file = false;
+    let mut saw_conversation_file = false;
     for entry in fs::read_dir(project_dir).ok()?.flatten() {
         let path = entry.path();
 
-        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-        // 只读取非 agent 开头的 jsonl 或 txt 文件
-        if (ext == "jsonl" || ext == "txt")
-            && !path
-                .file_name()
-                .map(|n| n.to_str().unwrap_or("").starts_with("agent-"))
-                .unwrap_or(false)
-        {
+        // 只读会话文件（`is_session_file_name`）
+        let is_session_file = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(is_session_file_name);
+        if is_session_file {
             match fs::read_to_string(&path) {
                 Ok(content) => {
-                    saw_readable_session_file = true;
+                    saw_conversation_file |=
+                        content.contains(r#""type":"user""#) || content.contains(r#""type":"assistant""#);
                     // 读取所有行直到找到 cwd（通常在前几行，但不确定具体位置）
                     for line in content.lines() {
                         if let Ok(json) = serde_json::from_str::<serde_json::Value>(line) {
@@ -507,14 +609,14 @@ fn extract_project_path_from_jsonl(project_dir: &Path) -> Option<String> {
         }
     }
 
-    if saw_readable_session_file {
+    if saw_conversation_file {
         log::warn!(
             "Session files exist but no cwd found in {:?}",
             project_dir
         );
     } else {
         log::debug!(
-            "No readable session files in {:?} (empty or agent-only)",
+            "No readable session files in {:?} (empty or non-session files only)",
             project_dir
         );
     }
@@ -533,13 +635,11 @@ fn get_project_last_modified(project_dir: &Path) -> u64 {
     if let Ok(entries) = fs::read_dir(project_dir) {
         for entry in entries.flatten() {
             let path = entry.path();
-            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-            if (ext == "jsonl" || ext == "txt")
-                && !path
-                    .file_name()
-                    .map(|n| n.to_str().unwrap_or("").starts_with("agent-"))
-                    .unwrap_or(false)
-            {
+            let is_session_file = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(is_session_file_name);
+            if is_session_file {
                 if let Ok(meta) = fs::metadata(&path) {
                     if let Ok(modified) = meta.modified() {
                         let millis = modified
@@ -578,77 +678,74 @@ pub struct HomeData {
     pub has_more: bool,
 }
 
-/// 一次遍历获取首页所需全部数据，避免重复 IO
-pub fn get_home_data(project_limit: usize, session_limit: usize) -> Result<HomeData> {
-    let claude_dir = get_claude_dir()?;
-    let projects_dir = claude_dir.join("projects");
+/// 项目列表 + 各项目的目录（含并入的 worktree 目录），按最后修改时间降序。
+/// 数据来源与历史会话、按 id 找文件相同（`current_project_mapping`）
+fn list_projects() -> Result<Vec<(Project, ProjectDirs)>> {
+    let mapping = current_project_mapping();
 
-    if !projects_dir.exists() {
-        return Ok(HomeData {
-            projects: Vec::new(),
-            recent_sessions: Vec::new(),
-            has_more: false,
-        });
-    }
-
-    let mut projects = Vec::new();
-    let mut all_sessions = Vec::new();
-
-    // 隐藏项目不展示（其历史会话也一并在近期会话中过滤）
+    // 隐藏项目不展示（get_all_recent_sessions 等也经此过滤）
     let hidden = hidden_project_keys();
 
-    for entry in fs::read_dir(&projects_dir)? {
-        let entry = entry?;
-        let path = entry.path();
+    let mut projects = Vec::new();
 
-        if !path.is_dir() {
+    for (real_path, dirs) in &mapping.dirs {
+        // 跳过原始路径已不存在的项目
+        if !Path::new(real_path).exists() {
             continue;
         }
 
-        let real_path = match extract_project_path_from_jsonl(&path) {
-            Some(p) => p,
-            None => continue,
-        };
-
-        // 跳过原始路径已不存在的项目
-        if !Path::new(&real_path).exists() {
+        // worktree 不作为独立项目：其会话已并入主仓库
+        if mapping.merged_worktrees.contains(&normalize_project_key(real_path)) {
             continue;
         }
 
         // 隐藏项目跳过（会话收集在同一循环内，连带跳过）
-        if is_hidden_project(&hidden, &real_path) {
+        if is_hidden_project(&hidden, real_path) {
             continue;
         }
 
-        let last_modified = get_project_last_modified(&path);
+        // 主仓库自己的目录与并入的 worktree 目录里最新的一份
+        let last_modified = dirs.all().iter().map(|d| get_project_last_modified(d)).max().unwrap_or(0);
 
-        projects.push(Project {
-            path: real_path.clone(),
-            name: Path::new(&real_path)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or(&real_path)
-                .to_string(),
-            last_session_id: None,
-            last_cost: None,
-            last_duration: Some(last_modified),
-        });
-
-        // 同一次遍历中收集每个项目的前 3 条会话
-        if let Ok(sessions) = get_sessions(&real_path, 3, 0) {
-            all_sessions.extend(sessions);
-        }
+        projects.push((
+            Project {
+                path: real_path.clone(),
+                name: Path::new(real_path)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(real_path)
+                    .to_string(),
+                last_session_id: None,
+                last_cost: None,
+                last_duration: Some(last_modified),
+            },
+            dirs.clone(),
+        ));
     }
 
     // 按最后修改时间排序
     projects.sort_by(|a, b| {
-        b.last_duration
+        b.0.last_duration
             .unwrap_or(0)
-            .cmp(&a.last_duration.unwrap_or(0))
+            .cmp(&a.0.last_duration.unwrap_or(0))
     });
 
-    let has_more = projects.len() > project_limit;
-    let paginated_projects: Vec<Project> = projects.into_iter().take(project_limit).collect();
+    Ok(projects)
+}
+
+/// 一次遍历获取首页所需全部数据，避免重复 IO
+pub fn get_home_data(project_limit: usize, session_limit: usize) -> Result<HomeData> {
+    let mut all_sessions = Vec::new();
+
+    let mut listed = list_projects()?;
+
+    // 同一次遍历中收集每个项目的前 3 条会话（并入的 worktree 会话在内）
+    for (project, dirs) in &listed {
+        all_sessions.extend(sessions_in_dirs(&dirs.all(), &project.path, 3, 0));
+    }
+
+    let has_more = listed.len() > project_limit;
+    let paginated_projects: Vec<Project> = listed.into_iter().map(|(p, _)| p).take(project_limit).collect();
 
     all_sessions.sort_by(|a, b| b.last_active_at.cmp(&a.last_active_at));
     all_sessions.truncate(session_limit);
@@ -662,65 +759,7 @@ pub fn get_home_data(project_limit: usize, session_limit: usize) -> Result<HomeD
 
 /// 获取项目列表（支持分页）
 pub fn get_projects(limit: Option<usize>, offset: Option<usize>) -> Result<Vec<Project>> {
-    let claude_dir = get_claude_dir()?;
-    let projects_dir = claude_dir.join("projects");
-
-    if !projects_dir.exists() {
-        return Ok(Vec::new());
-    }
-
-    let mut projects = Vec::new();
-
-    // 隐藏项目不展示（get_all_recent_sessions 等也经此过滤）
-    let hidden = hidden_project_keys();
-
-    for entry in fs::read_dir(&projects_dir)? {
-        let entry = entry?;
-        let path = entry.path();
-
-        if !path.is_dir() {
-            continue;
-        }
-
-        // 提取失败（空残留目录/无 cwd）直接跳过，日志已在函数内分级记录
-        let real_path = match extract_project_path_from_jsonl(&path) {
-            Some(p) => p,
-            None => continue,
-        };
-
-        // 跳过原始路径已不存在的项目
-        if !Path::new(&real_path).exists() {
-            continue;
-        }
-
-        // 隐藏项目跳过
-        if is_hidden_project(&hidden, &real_path) {
-            continue;
-        }
-
-        let last_modified = get_project_last_modified(&path);
-
-        let project = Project {
-            path: real_path.clone(),
-            name: Path::new(&real_path)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or(&real_path)
-                .to_string(),
-            last_session_id: None,
-            last_cost: None,
-            last_duration: Some(last_modified),
-        };
-
-        projects.push(project);
-    }
-
-    // 按最后修改时间排序
-    projects.sort_by(|a, b| {
-        b.last_duration
-            .unwrap_or(0)
-            .cmp(&a.last_duration.unwrap_or(0))
-    });
+    let mut projects: Vec<Project> = list_projects()?.into_iter().map(|(p, _)| p).collect();
 
     // 分页
     let offset = offset.unwrap_or(0);
@@ -728,7 +767,7 @@ pub fn get_projects(limit: Option<usize>, offset: Option<usize>) -> Result<Vec<P
     let start = offset.min(projects.len());
     let end = (offset + limit).min(projects.len());
 
-    Ok(projects[start..end].to_vec())
+    Ok(projects.drain(start..end).collect())
 }
 
 /// 获取项目信息
@@ -981,6 +1020,18 @@ fn find_delimited(s: &str, tag: &str) -> Option<String> {
 /// fallback；`<bash-input>` 格式化为 `! <输入>`；系统注入类标签跳过；
 /// 截断 200 字符 + '…'（CLI 为 200，非 CC-Box 旧值 50）
 fn extract_first_prompt_from_head(head: &str) -> String {
+    let (first, fallback) = first_prompt_and_fallback(head);
+    // CLI 同值：没取到有效 prompt 时名字取 slash 命令兜底
+    if first.is_empty() {
+        fallback
+    } else {
+        first
+    }
+}
+
+/// extract_first_prompt_from_head 的主体：返回 (首条有效 prompt, slash 命令兜底)。
+/// 空壳判定（`is_slash_only_shell`）需要区分「没取到」和「只取到命令兜底」
+fn first_prompt_and_fallback(head: &str) -> (String, String) {
     let mut command_fallback = String::new();
     for line in head.lines() {
         if !line.contains(r#""type":"user""#) && !line.contains(r#""type": "user""#) {
@@ -1032,7 +1083,7 @@ fn extract_first_prompt_from_head(head: &str) -> String {
             }
             // bash 输入格式化优先于通用 XML 跳过
             if let Some(bash) = find_delimited(&result, "bash-input") {
-                return format!("! {}", bash.trim());
+                return (format!("! {}", bash.trim()), command_fallback);
             }
             if skip_first_prompt_pattern(&result) {
                 continue;
@@ -1041,18 +1092,42 @@ fn extract_first_prompt_from_head(head: &str) -> String {
             if chars.len() > 200 {
                 result = chars[..200].iter().collect::<String>().trim().to_string() + "\u{2026}";
             }
-            return result;
+            return (result, command_fallback);
         }
     }
-    command_fallback
+    (String::new(), command_fallback)
+}
+
+/// 会话文件名判定（CLI getSessionFilesWithMtime 同规则：文件名 = `<UUID>.jsonl`）。
+/// 非 UUID 的 .jsonl 是 CLI 的元数据伴生文件（mode / worktree-state /
+/// agent-name 等，worktree 隔离的后台代理会留下），不是会话；`agent-*` 子代理
+/// transcript 同理。`.txt` 仅旧版 transcript 兼容保留
+pub(crate) fn is_session_file_name(name: &str) -> bool {
+    let Some((stem, ext)) = name.rsplit_once('.') else {
+        return false;
+    };
+    if ext == "txt" {
+        return true;
+    }
+    ext == "jsonl" && is_uuid(stem)
+}
+
+/// 8-4-4-4-12 十六进制（CLI validateUuid 的文件名形态）
+fn is_uuid(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 36
+        && b.iter().enumerate().all(|(i, &c)| match i {
+            8 | 13 | 18 | 23 => c == b'-',
+            _ => c.is_ascii_hexdigit(),
+        })
 }
 
 /// 轻量会话条目（仅文件元数据，不读内容）
 #[derive(Clone)]
 pub(crate) struct SessionEntry {
-    session_id: String,
-    path: PathBuf,
-    last_active_at: u64,
+    pub(crate) session_id: String,
+    pub(crate) path: PathBuf,
+    pub(crate) last_active_at: u64,
 }
 
 /// 获取会话列表
@@ -1068,34 +1143,53 @@ pub(crate) fn collect_session_entries_in_dir(project_dir: &Path) -> Vec<SessionE
     };
     for entry in read_dir.flatten() {
         let path = entry.path();
-        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-        if (ext == "jsonl" || ext == "txt")
-            && !path
-                .file_name()
-                .map(|n| n.to_str().unwrap_or("").starts_with("agent-"))
-                .unwrap_or(false)
-        {
-            let session_id = path
-                .file_stem()
-                .and_then(|n| n.to_str())
-                .unwrap_or("")
-                .to_string();
-            let last_active_at = fs::metadata(&path)
-                .and_then(|m| m.modified())
-                .map(|t| {
-                    t.duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_millis() as u64)
-                        .unwrap_or(0)
-                })
-                .unwrap_or(0);
-            entries.push(SessionEntry {
-                session_id,
-                path,
-                last_active_at,
-            });
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !is_session_file_name(name) {
+            continue;
         }
+        let session_id = path
+            .file_stem()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_string();
+        let last_active_at = fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .map(|t| {
+                t.duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0)
+            })
+            .unwrap_or(0);
+        entries.push(SessionEntry {
+            session_id,
+            path,
+            last_active_at,
+        });
     }
     entries
+}
+
+/// 空壳会话：没有任何标题、lastPrompt、summary，名字只能取到 slash 命令兜底
+/// （如只跑过 `/clear`）。worktree 隔离的后台代理每个留下一个这样的文件，
+/// 曾以同名 "clear" 进列表且无对话可恢复。CLI 的 /resume 仍列出它们（名字同
+/// 为命令名）；这里是 CC-Box 有意的偏离
+fn is_slash_only_shell(head: &str, tail: &str) -> bool {
+    let title = extract_last_json_string_field(tail, "customTitle")
+        .or_else(|| extract_last_json_string_field(head, "customTitle"))
+        .or_else(|| extract_last_json_string_field(tail, "aiTitle"))
+        .or_else(|| extract_last_json_string_field(head, "aiTitle"));
+    if title.is_some() {
+        return false;
+    }
+    if extract_last_json_string_field(tail, "lastPrompt").is_some()
+        || extract_last_json_string_field(tail, "summary").is_some()
+    {
+        return false;
+    }
+    let (first_prompt, command_fallback) = first_prompt_and_fallback(head);
+    first_prompt.is_empty() && !command_fallback.is_empty()
 }
 
 /// 名称提取（CLI 同路径：sidechain 会话——首行 isSidechain——不出现在列表；
@@ -1106,6 +1200,9 @@ pub(crate) fn entries_into_sessions(entries: Vec<SessionEntry>, project_path: &s
         .filter_map(|e| {
             let (head, tail) = read_head_tail(&e.path);
             if head_first_line_is_sidechain(&head) {
+                return None;
+            }
+            if is_slash_only_shell(&head, &tail) {
                 return None;
             }
             Some(SessionInfo {
@@ -1125,21 +1222,55 @@ pub fn get_sessions(project_path: &str, limit: usize, offset: usize) -> Result<V
         return Ok(Vec::new());
     }
 
-    // 第一遍：只扫文件名和元数据（不读内容），合并排序后分页，第二遍只读
-    // 分页后的少量文件提取名称（sidechain 过滤在提取时）
-    let mut entries: Vec<SessionEntry> = project_dirs
+    Ok(sessions_in_dirs(&project_dirs, project_path, limit, offset))
+}
+
+/// 项目目录列表 → 一页会话（历史列表与首页近期会话共用的唯一路径）：
+/// 第一遍只扫文件名和元数据（不读内容），去重排序后分页，第二遍只读分页后的
+/// 少量文件提取名称（sidechain / 空壳过滤在提取时）
+pub(crate) fn sessions_in_dirs(dirs: &[PathBuf], project_path: &str, limit: usize, offset: usize) -> Vec<SessionInfo> {
+    let mut entries: Vec<SessionEntry> = dirs
         .iter()
         .flat_map(|dir| collect_session_entries_in_dir(dir))
         .collect();
+    entries = dedup_sessions_newest(entries);
+
+    paginate_sessions(&entries, project_path, limit, offset)
+}
+
+/// 按 mtime 降序后同一会话 id 只留最新的一份（主仓库与 worktree 目录各有一份
+/// 时；CLI deduplicateLogsBySessionId 同规则）
+pub(crate) fn dedup_sessions_newest(mut entries: Vec<SessionEntry>) -> Vec<SessionEntry> {
     entries.sort_by(|a, b| b.last_active_at.cmp(&a.last_active_at));
+    entries.dedup_by(|a, b| a.session_id == b.session_id);
+    entries
+}
 
-    // 分页
-    let start = offset.min(entries.len());
-    let end = (offset + limit).min(entries.len());
-    let sessions: Vec<SessionInfo> =
-        entries_into_sessions(entries[start..end].to_vec(), project_path);
-
-    Ok(sessions)
+/// 分页（过滤之后）：sidechain / 空壳在名称提取时才被滤掉，所以按批读内容、
+/// 滤完后数 offset 与 limit——排在前面的被滤掉时一页仍返回满 limit 条。
+/// 每批只多读 `limit` 个文件的首尾，正常情况一轮即够
+pub(crate) fn paginate_sessions(
+    entries: &[SessionEntry],
+    project_path: &str,
+    limit: usize,
+    offset: usize,
+) -> Vec<SessionInfo> {
+    let mut sessions: Vec<SessionInfo> = Vec::new();
+    let mut skipped = 0usize;
+    let batch = limit.max(1);
+    let mut i = 0usize;
+    while i < entries.len() && sessions.len() < limit {
+        let end = (i + batch).min(entries.len());
+        for s in entries_into_sessions(entries[i..end].to_vec(), project_path) {
+            if skipped < offset {
+                skipped += 1;
+            } else {
+                sessions.push(s);
+            }
+        }
+        i = end;
+    }
+    sessions
 }
 
 /// 获取所有项目的近期会话（跨项目，按 lastActiveAt 降序排列）
@@ -1205,12 +1336,9 @@ pub fn get_session_count(project_path: &str) -> Result<usize> {
                     .ok()
                     .map(|entry| {
                         let path = entry.path();
-                        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-                        (ext == "jsonl" || ext == "txt")
-                            && !path
-                                .file_name()
-                                .map(|n| n.to_str().unwrap_or("").starts_with("agent-"))
-                                .unwrap_or(false)
+                        path.file_name()
+                            .and_then(|n| n.to_str())
+                            .is_some_and(is_session_file_name)
                     })
                     .unwrap_or(false)
             })
