@@ -207,7 +207,7 @@ any ──[StopFailure]──→ error
 
 **pending 的"打开过即已读"语义**：`pending` 表示"等待用户关注"，一旦任一端**打开**（attach）该会话即视为已读——`remote_state.handle_attach` 在锁窗口内把 `SessionEntry.pending` 清 false 并双端广播 `session-viewed`（`{id, data:""}`，发起端排除），各端 `useStatusMonitor` 收到后清 Tab 金黄。服务端同步清除是关键：浏览器端会话面板打开时 `sessions.list` 会用服务端 `working/pending` 覆盖本地 Tab，若服务端不清除，"手机看过又切走"会被列表刷新冲回金黄。`working`（任务实时状态）不代表"待查看"，attach 不清。
 
-**桌面查看同样清 Rust 侧**：聚焦 + 终端可见 + Tab 激活时，前端 `useStatusMonitor.markViewed` 清本地 `tab.pending` 并调 `mark_session_viewed` → `REMOTE_STATE.mark_viewed` 清 Rust 侧 pending，广播 `session-viewed` 与 `SessionStatus`。历史 bug（2026-12）：只有浏览器 attach 清 Rust 侧，桌面查看只清前端本地；`hook-status` 对每个 hook 事件都下发（状态没变也发），recap 的 `SubagentStop`、Stop 后 60 秒的 `idle_prompt` 等被状态机忽略的事件会把 Rust 侧的旧 `pending: true` 再推一次，已读的金黄（失焦时还有任务栏跳动）被冲回。两份 pending 必须同时清。
+**桌面查看同样清 Rust 侧**：前端所有"本地清 pending"的入口统一走 `sessionStore.markTabViewed`——清本地 `tab.pending` 并调 `mark_session_viewed` → `REMOTE_STATE.mark_viewed` 清 Rust 侧 pending，广播 `session-viewed` 与 `SessionStatus`。入口共三处：`setActiveTab`（点击/切换到该 Tab）、`useStatusMonitor` 收到完成事件时用户正在看、`useStatusMonitor` 的聚焦/可见/激活监听。历史 bug（2026-12，修了两轮）：只有浏览器 attach 清 Rust 侧，桌面查看只清前端本地；`hook-status` 对每个 hook 事件都下发（状态没变也发），recap 的 `SubagentStop`、Stop 后 60 秒的 `idle_prompt` 等被状态机忽略的事件会把 Rust 侧的旧 `pending: true` 再推一次，已读的金黄（失焦时还有任务栏跳动）被冲回。第一轮只改了 `useStatusMonitor` 两处，漏了 `setActiveTab`（点击 Tab 查看走的就是它，且它先清本地，随后的监听器看到 pending 已 false 就不再同步）。两份 pending 必须同时清，新增清理入口必须走 `markTabViewed`。
 
 ### 首页 Recent Sessions 状态展示
 
@@ -315,7 +315,7 @@ onHookStatus((status) => {
 
 ```
 watch([isFocused, isTerminalVisible, activeTabId])
-  ├─ 三条件全满足 → 清除当前 activeTab 的 pending（本地 + mark_session_viewed 同步 Rust 侧）
+  ├─ 三条件全满足 → 清除当前 activeTab 的 pending（markTabViewed：本地 + 同步 Rust 侧）
   └─ 其他情况 → 不清除（保留其他 tab 的 pending）
 ```
 

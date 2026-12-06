@@ -2,7 +2,7 @@ import { watch, onMounted, onUnmounted, type Ref } from 'vue'
 import { getCurrentWindow, UserAttentionType } from '@tauri-apps/api/window'
 import { useSessionStore } from '@/stores/session'
 import { isTauriEnv } from '@/api/platform'
-import { onHookStatus, onSessionViewed, markSessionViewed } from '@/api/tauri'
+import { onHookStatus, onSessionViewed } from '@/api/tauri'
 import type { HookStatusPayload } from '@/types/hook'
 import { SESSION_NAME_PLACEHOLDER, isPlaceholderSessionName, truncateDisplayName } from '@/utils/session-name'
 
@@ -21,17 +21,6 @@ export function useStatusMonitor(options: { isFocused: Ref<boolean>; isTerminalV
   let unlisten: (() => void) | null = null
   let unlistenViewed: (() => void) | null = null
 
-  // 用户正在看 → pending 已读：前端本地清，同时让 Rust 侧一起清。只清本地时
-  // Rust 侧仍为 true，之后任意 hook 事件（recap 的 SubagentStop、idle_prompt）
-  // 都会随 hook-status 把旧值再推一次，已读的金黄被冲回
-  const markViewed = (tab: { ptyId?: string | null; pending: boolean } | undefined) => {
-    if (!tab?.pending) return
-    tab.pending = false
-    if (tab.ptyId) {
-      markSessionViewed(tab.ptyId).catch(() => {})
-    }
-  }
-
   const handler = (status: HookStatusPayload) => {
     const tab = sessionStore.getTabByPtyId(status.ptyId)
     if (!tab || tab.status !== 'running') return
@@ -48,7 +37,7 @@ export function useStatusMonitor(options: { isFocused: Ref<boolean>; isTerminalV
         options.isTerminalVisible.value &&
         tab.tabId === sessionStore.activeTabId
       ) {
-        markViewed(tab)
+        sessionStore.markTabViewed(tab)
         return
       }
       if (!options.isFocused.value) {
@@ -112,7 +101,7 @@ export function useStatusMonitor(options: { isFocused: Ref<boolean>; isTerminalV
     [() => options.isFocused.value, () => options.isTerminalVisible.value, () => sessionStore.activeTabId],
     ([focused, visible, activeTabId]) => {
       if (focused && visible && activeTabId) {
-        markViewed(sessionStore.tabs.get(activeTabId))
+        sessionStore.markTabViewed(sessionStore.tabs.get(activeTabId))
       }
     },
     { immediate: true },

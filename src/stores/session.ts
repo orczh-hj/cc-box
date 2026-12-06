@@ -8,7 +8,8 @@ import {
   getSessionDetails,
   deleteHistorySession,
   ptyKill,
-  searchSessionMessages
+  searchSessionMessages,
+  markSessionViewed
 } from '@/api/tauri'
 import { useAppStore } from './app'
 import { buildSearchRegex } from '@/utils/highlight'
@@ -509,11 +510,22 @@ export const useSessionStore = defineStore('session', () => {
 
   // ---- 活跃 Tab 管理 ----
 
-  function setActiveTab(tabId: string | null) {
-    if (tabId) {
-      const tab = tabs.get(tabId)
-      if (tab) tab.pending = false
+  /**
+   * 用户查看该 Tab：pending（等待关注）视为已读。pending 在 Rust 侧与前端
+   * 各存一份，必须一起清——只清本地时 Rust 侧仍为 true，之后任意 hook 事件
+   * （recap 的 SubagentStop、idle_prompt）都会随 hook-status 把旧值推回来。
+   * 所有"本地清 pending"的入口统一走这里，不各自清
+   */
+  function markTabViewed(tab: TerminalTab | undefined) {
+    if (!tab?.pending) return
+    tab.pending = false
+    if (tab.ptyId) {
+      markSessionViewed(tab.ptyId).catch(() => {})
     }
+  }
+
+  function setActiveTab(tabId: string | null) {
+    markTabViewed(tabs.get(tabId ?? ''))
     activeTabId.value = tabId
   }
 
@@ -762,6 +774,7 @@ export const useSessionStore = defineStore('session', () => {
 
     // Active tab
     setActiveTab,
+    markTabViewed,
     getRunningTabForProject,
     getTabByPtyId,
     getTabBySessionId,

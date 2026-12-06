@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { useSessionStore } from '@/stores/session'
 import { useAppStore } from '@/stores/app'
-import { getSessions, ptyKill, searchSessionMessages, getSessionDetails } from '@/api/tauri'
+import { getSessions, ptyKill, searchSessionMessages, getSessionDetails, markSessionViewed } from '@/api/tauri'
 import { randomUUID } from 'crypto'
 
 // crypto.randomUUID polyfill for jsdom
@@ -27,6 +27,7 @@ vi.mock('@/api/tauri', () => ({
   deleteHistorySession: vi.fn().mockResolvedValue(undefined),
   searchSessionMessages: vi.fn().mockResolvedValue([]),
   getSessionDetails: vi.fn().mockResolvedValue(null),
+  markSessionViewed: vi.fn().mockResolvedValue(undefined),
   // app.ts 使用（经 useAppStore 间接引入）
   getAppConfig: vi.fn().mockResolvedValue({}),
   updateAppConfig: vi.fn().mockResolvedValue(undefined),
@@ -55,6 +56,40 @@ describe('session store', () => {
       const tab = store.tabs.get(tabId)!
       expect(tab.projectPath).toBe('/home/user/project-a')
       expect(tab.name).toBe('abc12345')
+    })
+  })
+
+  // ==================== markTabViewed / setActiveTab ====================
+
+  describe('markTabViewed', () => {
+    beforeEach(() => {
+      vi.mocked(markSessionViewed).mockClear()
+    })
+    // 历史 bug：点击 Tab 查看只清前端本地 pending，Rust 侧仍为 true，recap 的
+    // SubagentStop 等后续 hook 事件把旧值随 hook-status 推回，已读的金黄被冲回
+    it('SetActiveTab_PendingTab_MarksViewedInRust_001', () => {
+      const store = useSessionStore()
+      const tabId = store.createTab('/project-viewed')
+      store.setTabPty(tabId, 'pty-viewed')
+      store.tabs.get(tabId)!.pending = true
+
+      store.setActiveTab(tabId)
+
+      expect(store.tabs.get(tabId)!.pending).toBe(false)
+      expect(markSessionViewed).toHaveBeenCalledTimes(1)
+      expect(markSessionViewed).toHaveBeenCalledWith('pty-viewed')
+    })
+
+    // 非 pending / 无 PTY 的 Tab：切换不触发已读通知
+    it('SetActiveTab_NotPending_NoMarkViewed_001', () => {
+      const store = useSessionStore()
+      const tabId = store.createTab('/project-idle')
+      store.setTabPty(tabId, 'pty-idle')
+
+      store.setActiveTab(tabId)
+      store.setActiveTab(null)
+
+      expect(markSessionViewed).not.toHaveBeenCalled()
     })
   })
 
