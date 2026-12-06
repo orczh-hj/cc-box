@@ -18,7 +18,8 @@ vi.mock('@xterm/xterm', () => ({
     cols = 80
     rows = 24
     options: Record<string, unknown> = {}
-    buffer = { active: { length: 1 } }
+    // onBufferChange：滚动条随缓冲区显隐用到（xterm 5.6+ 的 buffer API）
+    buffer = { active: { length: 1 }, onBufferChange() { return { dispose() {} } } }
     unicode = { activeVersion: '6' }
     loadAddon() {}
     open(el: HTMLElement) { this.element = el }

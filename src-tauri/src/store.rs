@@ -2025,11 +2025,12 @@ pub struct ModelEffort {
 /// 从按优先级从低到高排列的设置层里取 `model` / `effortLevel`（后面的层覆盖前面的；空串忽略）
 pub(crate) fn merge_model_effort(layers: &[serde_json::Value]) -> ModelEffort {
     let pick = |key: &str| {
+        // 空串不当成值：后面的层写空串时继续往前找（find_map 之后才过滤的话，
+        // 空串会先被选中、再被滤成 None，把上一层的值清掉）
         layers
             .iter()
             .rev()
-            .find_map(|v| v.get(key).and_then(|x| x.as_str()))
-            .filter(|s| !s.is_empty())
+            .find_map(|v| v.get(key).and_then(|x| x.as_str()).filter(|s| !s.is_empty()))
             .map(str::to_owned)
     };
     ModelEffort {

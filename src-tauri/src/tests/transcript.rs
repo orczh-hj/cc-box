@@ -427,7 +427,16 @@ fn Transcript_ParseMessages_审核修正_013() {
 /// 其他工具前后都断组、各自成块
 #[test]
 fn Transcript_ParseMessages_读搜索成组_015() {
-    let call = |id: &str, name: &str| json!({ "type": "tool_use", "id": id, "name": name, "input": { "file_path": "/p/a" } });
+    // Edit 用真实形态（有新旧串）：合不出 diff 的 Edit 按「剥离与空块_003」的约定不产出块，
+    // 也就谈不上断组
+    let call = |id: &str, name: &str| {
+        let mut input = json!({ "file_path": "/p/a" });
+        if name == "Edit" {
+            input["old_string"] = json!("old");
+            input["new_string"] = json!("new");
+        }
+        json!({ "type": "tool_use", "id": id, "name": name, "input": input })
+    };
     let text = line(
         "a1",
         "assistant",

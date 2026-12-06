@@ -18,7 +18,7 @@ vi.mock('@xterm/xterm', () => ({
     cols = 80
     rows = 24
     options: Record<string, unknown> = {}
-    buffer = { active: { length: 1 } }
+    buffer = { active: { length: 1 }, onBufferChange() { return { dispose() {} } } }
     unicode = { activeVersion: '6' }
     loadAddon() {}
     open(el: HTMLElement) { this.element = el }

@@ -64,11 +64,13 @@ describe('TerminalHeader（统一只显示会话名 + 窗口按钮仅桌面渲�
     expect(wrapper.find('.header-title').text()).toBe('会话A')
   })
 
-  // 浏览器模式（任意宽度）：窗口管理按钮不渲染，仅保留返回
+  // 浏览器模式（任意宽度）：窗口管理按钮不渲染，只留阅读器开关和返回（两者全端可见）
   it('Header_BrowserHidesWindowButtons_003', () => {
     mockEnv.isTauri = false
     const wrapper = mountHeader()
     expect(wrapper.find('.window-btn').exists()).toBe(false)
-    expect(wrapper.findAll('.header-btn')).toHaveLength(1)
+    expect(wrapper.findAll('.header-btn')).toHaveLength(2)
+    expect(wrapper.find('.reader-btn').exists()).toBe(true)
+    expect(wrapper.find('.home-btn').exists()).toBe(true)
   })
 })

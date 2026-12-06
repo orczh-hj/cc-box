@@ -17,7 +17,7 @@ vi.mock('@xterm/xterm', () => ({
     cols = 80
     rows = 24
     options: Record<string, unknown> = {}
-    buffer = { active: { length: 1, type: 'normal' } }
+    buffer = { active: { length: 1, type: 'normal' }, onBufferChange() { return { dispose() {} } } }
     unicode = { activeVersion: '6' }
     constructor() {
       this.textarea = document.createElement('textarea')

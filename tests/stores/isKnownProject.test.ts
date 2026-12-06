@@ -10,6 +10,7 @@ vi.mock('@/api/tauri', () => ({
   saveLastProject: vi.fn().mockResolvedValue(undefined),
   saveDefaultClaudeOptions: vi.fn().mockResolvedValue(undefined),
   getHomeData: vi.fn().mockResolvedValue({ projects: [], recentSessions: [], hasMore: false }),
+  getAllRecentSessions: vi.fn().mockResolvedValue([]),
   getProjects: vi.fn().mockResolvedValue([]),
   getCheckResults: vi.fn().mockResolvedValue([]),
   runChecks: vi.fn().mockResolvedValue([]),

@@ -428,7 +428,8 @@ describe('TerminalCopyReader（阅读器模式）', () => {
     // 模拟「内容渲染后高度还在变、尚未贴底」：此时没有用户的滚动事件
     Object.defineProperty(content.element, 'scrollHeight', { value: 2000, configurable: true })
     Object.defineProperty(content.element, 'clientHeight', { value: 600, configurable: true })
-    Object.defineProperty(content.element, 'scrollTop', { value: 0, configurable: true })
+    // scrollTop 在真实 DOM 上可写：组件渲染完会直接赋值滚到底，这里也必须可写
+    Object.defineProperty(content.element, 'scrollTop', { value: 0, configurable: true, writable: true })
     await wrapper.setProps({ messages: [text('a1', 'one'), text('a2', 'two')] })
     await vi.dynamicImportSettled()
     await flushPromises()
@@ -445,7 +446,7 @@ describe('TerminalCopyReader（阅读器模式）', () => {
     // 离底部还远（正在往上翻阅）
     Object.defineProperty(content.element, 'scrollHeight', { value: 2000, configurable: true })
     Object.defineProperty(content.element, 'clientHeight', { value: 600, configurable: true })
-    Object.defineProperty(content.element, 'scrollTop', { value: 100, configurable: true })
+    Object.defineProperty(content.element, 'scrollTop', { value: 100, configurable: true, writable: true })
     // 用户往上翻：滚动事件表明离开了底部
     await content.trigger('scroll')
     await wrapper.setProps({ messages: [text('a1', 'one'), text('a2', 'two')] })
