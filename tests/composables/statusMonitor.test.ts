@@ -46,6 +46,7 @@ vi.mock('@/api/tauri', () => ({
     return Promise.resolve(() => {})
   }),
   onSessionViewed: vi.fn(() => Promise.resolve(() => {})),
+  markSessionViewed: vi.fn().mockResolvedValue(undefined),
 }))
 
 // Mock Tauri window API
@@ -57,6 +58,7 @@ vi.mock('@tauri-apps/api/window', () => ({
 }))
 
 import { useSessionStore } from '@/stores/session'
+import { markSessionViewed } from '@/api/tauri'
 import type { HookStatusPayload, HookEventDetail } from '@/types/hook'
 import { useStatusMonitor } from '@/composables/useStatusMonitor'
 
@@ -126,6 +128,7 @@ describe('useStatusMonitor（消费 Rust hook-status）', () => {
     mountedCbs = []
     unmountedCbs = []
     requestUserAttention.mockClear()
+    vi.mocked(markSessionViewed).mockClear()
   })
 
   // ==================== 状态应用 ====================
@@ -238,6 +241,56 @@ describe('useStatusMonitor（消费 Rust hook-status）', () => {
       await nextTick()
 
       expect(store.getTabByPtyId('pty1')!.pending).toBe(false)
+    })
+  })
+
+  // ==================== 已读同步到 Rust 侧 ====================
+
+  describe('已读同步到 Rust 侧', () => {
+    // 历史 bug：前端只清本地 pending，Rust 侧仍为 true，recap 等后续 hook 事件
+    // 随 hook-status 把旧值再推一次，已读的金黄被冲回
+    it('StatusMonitor_WhileWatching_MarksViewedInRust_001', () => {
+      createRunningTab('pty1')
+      mountMonitor()
+      const store = useSessionStore()
+      store.activeTabId = store.getTabByPtyId('pty1')!.tabId
+
+      emit(makeStatus('stop', 'pty1', { working: false, pending: true }))
+
+      expect(markSessionViewed).toHaveBeenCalledTimes(1)
+      expect(markSessionViewed).toHaveBeenCalledWith('pty1')
+    })
+
+    it('StatusMonitor_FocusWatch_MarksViewedInRust_001', async () => {
+      createRunningTab('pty1')
+      const { isFocused, isTerminalVisible } = mountMonitor()
+      const store = useSessionStore()
+      store.activeTabId = store.getTabByPtyId('pty1')!.tabId
+      isFocused.value = false
+      isTerminalVisible.value = false
+      emit(makeStatus('stop', 'pty1', { working: false, pending: true }))
+      expect(markSessionViewed).not.toHaveBeenCalled()
+
+      isFocused.value = true
+      isTerminalVisible.value = true
+      await nextTick()
+
+      expect(markSessionViewed).toHaveBeenCalledWith('pty1')
+    })
+
+    // 非 pending 时聚焦/切 Tab 不发无意义的已读
+    it('StatusMonitor_NotPending_NoMarkViewed_001', async () => {
+      createRunningTab('pty1')
+      const { isFocused } = mountMonitor()
+      const store = useSessionStore()
+      store.activeTabId = store.getTabByPtyId('pty1')!.tabId
+
+      isFocused.value = false
+      await nextTick()
+      isFocused.value = true
+      await nextTick()
+
+      expect(markSessionViewed).not.toHaveBeenCalled()
     })
   })
 

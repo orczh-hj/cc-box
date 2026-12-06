@@ -797,6 +797,36 @@ impl RemoteState {
         resize_pty(id, self.desktop_size_of(id));
     }
 
+    /// 用户已查看该会话：清 Rust 侧 pending（"等待关注"已读），各端同步。
+    /// 与 attach 的已读语义同源：此前只有浏览器 attach 会清，桌面查看只清
+    /// 前端本地 Tab，Rust 侧持续为 true——之后任意 hook 事件（recap 的
+    /// SubagentStop、60 秒后的 idle_prompt）都会把旧值随 hook-status 再推一次，
+    /// 已读的金黄被冲回。非 pending 时无操作。
+    pub fn mark_viewed(&self, id: &str) {
+        let working = {
+            let mut inner = self.inner.lock();
+            let Some(entry) = inner.sessions.get_mut(id) else { return };
+            if !entry.pending {
+                return;
+            }
+            entry.pending = false;
+            entry.working
+        };
+        emit_via_hook(crate::events::names::SESSION_VIEWED, id, "");
+        self.broadcast_event(
+            crate::events::names::SESSION_VIEWED,
+            serde_json::json!({ "id": id, "data": "" }),
+        );
+        self.broadcast_to_all(ServerMessage::SessionStatus {
+            id: id.to_string(),
+            working,
+            pending: false,
+        });
+        uplink_send(crate::gateway_proto::GwUp::SessionUpsert {
+            session: self.session_snapshot(id),
+        });
+    }
+
     /// 应用层消息分发（认证后的消息，局域网/中继同一条路径）
     /// 连接级消息门闩：除 Hello（认证本身）外，未知/未认证连接一律拒绝；
     /// 票据受限连接只放行该文件的下载分块与心跳。handler 与 Gateway 转发

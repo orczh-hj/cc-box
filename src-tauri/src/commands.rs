@@ -126,6 +126,15 @@ pub async fn rename_session(pty_id: String, name: String) -> Result<(), String> 
     Ok(())
 }
 
+/// 用户已查看该会话（桌面聚焦 + 终端可见 + Tab 激活）：清 Rust 侧 pending，
+/// 与前端本地清除保持同一份状态。走 session-viewed 专用事件，registry! 登记 write(None)
+#[cc_command(write)]
+#[tauri::command]
+pub async fn mark_session_viewed(pty_id: String) -> Result<(), String> {
+    crate::remote_state::REMOTE_STATE.mark_viewed(&pty_id);
+    Ok(())
+}
+
 /// 杀掉 PTY（用户显式关闭：桌面 closeTab/closeAllTabs 唯一后端路径）；
 /// quiet=true 为重启场景的内部清理（restartTab 清旧 PTY）——不广播
 /// remote-session-closed，pty-exit 照常到达只置 stopped 保留 Tab 等 respawn

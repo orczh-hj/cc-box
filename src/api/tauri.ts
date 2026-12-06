@@ -148,6 +148,11 @@ export const onRemoteSessionClosed = (callback: (payload: { id: string }) => voi
 export const renameSession = (ptyId: string, name: string): Promise<void> =>
   invoke<void>('rename_session', { ptyId, name });
 
+/** 用户已查看会话：清 Rust 侧 pending（与前端本地清除同一份状态）。非 pending 时无操作；
+ * 旧桌面端无此命令时报错，调用方静默忽略 */
+export const markSessionViewed = (ptyId: string): Promise<void> =>
+  invoke<void>('mark_session_viewed', { ptyId });
+
 /** 会话重命名同步事件（payload 为 { id: ptyId, data: 新名字 }），按 ptyId 应用 updateTabName */
 export const onSessionRenamed = (callback: (payload: { id: string; data: string }) => void): Promise<Unlisten> =>
   listen<{ id: string; data: string }>('session-renamed', callback);

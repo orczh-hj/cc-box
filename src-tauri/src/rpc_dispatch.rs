@@ -203,6 +203,8 @@ registry! {
     "save_last_project" => read() => |path: String| crate::commands::save_last_project,
     // 会话重命名双端同步（广播中转，session-renamed 事件回环应用）
     "rename_session" => write(None) => |pty_id: String, name: String| crate::commands::rename_session,
+    // 用户已查看会话：清 Rust 侧 pending（session-viewed 事件同步各端）
+    "mark_session_viewed" => write(None) => |pty_id: String| crate::commands::mark_session_viewed,
 
     // ==== 配置 ====
     // get_app_config 经 rpc 脱敏：remote 凭证（token/deviceId/deviceKey）不下发

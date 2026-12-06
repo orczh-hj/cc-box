@@ -94,6 +94,31 @@ fn RemoteState_HookStateMachine_UserPrompt开启working_Stop后pending() {
     assert!(list[0].pending);
 }
 
+/// 桌面查看（mark_viewed）清 Rust 侧 pending：历史 bug——只有浏览器 attach 会清，
+/// 桌面查看只清前端本地 Tab，Rust 侧持续为 true，之后 recap 的 SubagentStop 等
+/// 事件随 hook-status 把旧值再推一次，已读的金黄被冲回
+#[test]
+fn RemoteState_MarkViewed_清除pending且不被后续hook事件冲回() {
+    let state = RemoteState::new();
+    state.register_pty("p1", "claude", "/tmp");
+    state.on_hook_payload(&hook("p1", user_prompt()));
+    state.on_hook_payload(&hook("p1", stop()));
+    assert!(state.session_list()[0].pending, "前置：Stop 后 pending 应为 true");
+
+    state.mark_viewed("p1");
+    let list = state.session_list();
+    assert!(!list[0].pending, "查看后 Rust 侧 pending 应清 false");
+    assert!(!list[0].working, "查看只清待关注，不动 working");
+
+    // 查看之后到达的 recap 事件：下发的状态不得把 pending 带回
+    let status = state.on_hook_payload(&hook("p1", post_tool_use())).expect("有 pty 必有状态");
+    assert!(!status.pending, "已读后 recap 事件的 hook-status 不得再带 pending");
+
+    // 非 pending 时重复查看：无操作，不会误开 pending
+    state.mark_viewed("p1");
+    assert!(!state.session_list()[0].pending);
+}
+
 #[test]
 fn RemoteState_HookStateMachine_回合结束后activity不恢复working() {
     let state = RemoteState::new();

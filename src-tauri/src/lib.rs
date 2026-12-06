@@ -423,6 +423,7 @@ pub fn run(initial_dir: Option<String>, new_window: bool) {
             commands::pty_kill_all,
             commands::pty_claim,
             commands::rename_session,
+            commands::mark_session_viewed,
             commands::get_projects,
             commands::hide_project,
             commands::unhide_project,
