@@ -462,17 +462,20 @@ pub(crate) fn build_project_mapping_in(pairs: Vec<(PathBuf, String)>) -> Project
     for (dir, real) in &pairs {
         mapping.dirs.entry(real.clone()).or_default().own.push(dir.clone());
     }
-    let keys: Vec<String> = mapping.dirs.keys().cloned().collect();
+    // 归一化键只算一次：缓存每个节流窗口都会重推一遍映射
+    let keys: Vec<(String, String)> = mapping
+        .dirs
+        .keys()
+        .map(|k| (normalize_project_key(k), k.clone()))
+        .collect();
     for (dir, real) in pairs {
         let Some(main) = worktree_main_repo(Path::new(&real)) else {
             continue;
         };
         let main = main.to_string_lossy().into_owned();
         // 归一到主仓库自己的键（cwd 里的盘符大小写、分隔符可能与 gitdir 不同）
-        let Some(main_key) = keys
-            .iter()
-            .find(|k| normalize_project_key(k) == normalize_project_key(&main))
-        else {
+        let main_key = normalize_project_key(&main);
+        let Some((_, main_key)) = keys.iter().find(|(norm, _)| *norm == main_key) else {
             continue;
         };
         if *main_key != real {
@@ -483,11 +486,18 @@ pub(crate) fn build_project_mapping_in(pairs: Vec<(PathBuf, String)>) -> Project
     mapping
 }
 
+/// 一个项目目录的提取结果。`real` 为 None（没取到 cwd）时记下当时的目录修改
+/// 时间：之后只在目录内容变了（有新会话文件落盘）时才重读，不按节流窗口反复读
+struct DirEntry {
+    real: Option<String>,
+    none_mtime: Option<std::time::SystemTime>,
+}
+
 /// 映射缓存：每个项目目录的真实路径（None = 查过但没取到 cwd），以及由它推出
 /// 的映射。首页、项目列表、历史会话、按 id 找文件都只读 `current_project_mapping`，
 /// 不各自扫描——同一条数据在所有入口同时可见
 struct MappingCache {
-    pairs: Vec<(PathBuf, Option<String>)>,
+    pairs: Vec<(PathBuf, DirEntry)>,
     mapping: ProjectMapping,
     refreshed_at: std::time::Instant,
 }
@@ -502,12 +512,20 @@ struct MappingCache {
 /// 不依赖调用方手动失效：hook SessionStart 的失效只发生在跑终端的窗口进程，
 /// 手机的读请求却在 Broker 进程执行，靠失效的话 Broker 看到的永远是它启动
 /// 那一刻的项目集合
+/// 提取一个项目目录的真实路径，没取到时记下目录修改时间（供之后判断要不要重读）
+fn extract_dir_entry(dir: &Path) -> DirEntry {
+    let real = extract_project_path_from_jsonl(dir);
+    let none_mtime = real.is_none().then(|| fs::metadata(dir).and_then(|m| m.modified()).ok()).flatten();
+    DirEntry { real, none_mtime }
+}
+
 fn current_project_mapping() -> ProjectMapping {
     let projects_dir = get_claude_dir().ok().map(|d| d.join("projects"));
     let names: Vec<PathBuf> = projects_dir
         .and_then(|d| fs::read_dir(d).ok())
         .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect())
         .unwrap_or_default();
+    let name_set: std::collections::HashSet<&Path> = names.iter().map(PathBuf::as_path).collect();
 
     let mut cache = PROJECT_PATH_MAPPING
         .lock()
@@ -516,7 +534,7 @@ fn current_project_mapping() -> ProjectMapping {
     let now = std::time::Instant::now();
     let fresh = cache.is_none();
     let c = cache.get_or_insert_with(|| MappingCache {
-        pairs: names.iter().map(|d| (d.clone(), extract_project_path_from_jsonl(d))).collect(),
+        pairs: names.iter().map(|d| (d.clone(), extract_dir_entry(d))).collect(),
         mapping: ProjectMapping::default(),
         refreshed_at: now,
     });
@@ -525,25 +543,32 @@ fn current_project_mapping() -> ProjectMapping {
     let mut dirty = fresh;
     for dir in &names {
         if !c.pairs.iter().any(|(d, _)| d == dir) {
-            c.pairs.push((dir.clone(), extract_project_path_from_jsonl(dir)));
+            c.pairs.push((dir.clone(), extract_dir_entry(dir)));
             dirty = true;
         }
     }
-    dirty |= c.pairs.iter().any(|(d, _)| !names.iter().any(|n| n == d));
-    c.pairs.retain(|(d, _)| names.iter().any(|n| n == d));
+    let before = c.pairs.len();
+    c.pairs.retain(|(d, _)| name_set.contains(d.as_path()));
+    dirty |= c.pairs.len() != before;
 
     if c.refreshed_at.elapsed() >= PROJECT_MAPPING_REBUILD_GAP {
         c.refreshed_at = now;
+        // worktree 并入重算（.git 文件可能是缓存建好之后才出现的）
         dirty = true;
-        for (dir, real) in c.pairs.iter_mut() {
-            if real.is_none() {
-                *real = extract_project_path_from_jsonl(dir);
+        for (dir, entry) in c.pairs.iter_mut() {
+            if entry.real.is_some() {
+                continue;
+            }
+            // 上次没取到 cwd：目录内容变了才重读（新项目的首个会话稍后才落盘）
+            let mtime = fs::metadata(&*dir).and_then(|m| m.modified()).ok();
+            if mtime != entry.none_mtime {
+                *entry = extract_dir_entry(dir);
             }
         }
     }
 
     if dirty {
-        let pairs = c.pairs.iter().filter_map(|(d, r)| r.clone().map(|r| (d.clone(), r))).collect();
+        let pairs = c.pairs.iter().filter_map(|(d, e)| e.real.clone().map(|r| (d.clone(), r))).collect();
         c.mapping = build_project_mapping_in(pairs);
     }
     c.mapping.clone()
@@ -1189,7 +1214,11 @@ fn is_slash_only_shell(head: &str, tail: &str) -> bool {
         return false;
     }
     let (first_prompt, command_fallback) = first_prompt_and_fallback(head);
-    first_prompt.is_empty() && !command_fallback.is_empty()
+    // 有任何回复就不是空壳：命令之后还有对话（哪怕提问和回复都被挤出了 head 窗口）
+    // 的会话不能隐藏——CLI 的 /resume 也列出它们
+    let has_reply =
+        head.contains(r#""type":"assistant""#) || tail.contains(r#""type":"assistant""#);
+    first_prompt.is_empty() && !command_fallback.is_empty() && !has_reply
 }
 
 /// 名称提取（CLI 同路径：sidechain 会话——首行 isSidechain——不出现在列表；
@@ -1275,16 +1304,13 @@ pub(crate) fn paginate_sessions(
 
 /// 获取所有项目的近期会话（跨项目，按 lastActiveAt 降序排列）
 pub fn get_all_recent_sessions(limit: usize) -> Result<Vec<SessionInfo>> {
-    let projects = get_projects(None, None)?;
     let mut all_sessions = Vec::new();
 
-    // 每个项目只取前 3 条，减少 IO 开销
+    // 每个项目只取前 3 条，减少 IO 开销。列表里已带各项目的目录：不再逐个项目
+    // 重取映射（每次重取都要对账一遍）
     let per_project = 3.min(limit);
-
-    for project in &projects {
-        if let Ok(sessions) = get_sessions(&project.path, per_project, 0) {
-            all_sessions.extend(sessions);
-        }
+    for (project, dirs) in list_projects()? {
+        all_sessions.extend(sessions_in_dirs(&dirs.all(), &project.path, per_project, 0));
     }
 
     // 按 lastActiveAt 降序排列

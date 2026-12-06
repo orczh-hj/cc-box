@@ -1758,6 +1758,23 @@ fn EntriesIntoSessions_SkipSlashOnlyShell_003() {
         "33333333-2222-3333-4444-555555555555",
         &[clear_cmd, r#"{"parentUuid":"u1","type":"user","message":{"content":"真实提问"},"isMeta":false}"#],
     );
+    // 4) slash 命令之后有真实对话，但提问和回复被一大块系统内容挤出了 head（64KB）
+    //    窗口：head 里只看得到命令，tail 里有回复——不是空壳，不能隐藏
+    let filler = format!(
+        r#"{{"type":"system","subtype":"local_command","content":"<local-command-stdout>{}</local-command-stdout>"}}"#,
+        "x".repeat(70 * 1024)
+    );
+    std::fs::write(
+        proj.join("44444444-2222-3333-4444-555555555555.jsonl"),
+        [
+            clear_cmd.to_string(),
+            filler,
+            r#"{"type":"user","message":{"content":"窗口外的提问"},"isMeta":false}"#.to_string(),
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"窗口外的回复"}]}}"#.to_string(),
+        ]
+        .join("\n"),
+    )
+    .unwrap();
     let sessions = entries_into_sessions(collect_session_entries_in_dir(&proj), "/p/proj");
     let mut ids: Vec<&str> = sessions.iter().map(|s| s.session_id.as_str()).collect();
     ids.sort();
@@ -1766,8 +1783,9 @@ fn EntriesIntoSessions_SkipSlashOnlyShell_003() {
         vec![
             "22222222-2222-3333-4444-555555555555",
             "33333333-2222-3333-4444-555555555555",
+            "44444444-2222-3333-4444-555555555555",
         ],
-        "只跑过 slash 命令且无标题的空壳不应进列表"
+        "只跑过 slash 命令且无标题、没有任何回复的空壳不应进列表"
     );
 }
 
