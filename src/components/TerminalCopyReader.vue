@@ -56,6 +56,7 @@
             :messages="shownMessages ?? []"
             :cwd="cwd"
             :flash-id="flashId"
+            :working="working"
             @rendered="onRendered"
             @history-hidden="historyHidden = $event"
             @anchors="anchorIds = $event"
@@ -95,6 +96,8 @@ const props = defineProps<{
   model?: string
   /** effort 级别（读自设置；会话里 /effort 的临时切换读不到） */
   effort?: string
+  /** 会话正在工作（hook 状态）：消息流末尾显示进行中提示 */
+  working?: boolean
 }>()
 
 const emit = defineEmits<{ loadMore: [] }>()
@@ -174,6 +177,14 @@ function atBottom(el: HTMLElement): boolean {
 /** 用户是不是停在底部。初始为 true：刚打开（内容还在陆续到达、自动贴底）期间不弹
  *  「新消息」提示；只有滚动事件表明离开了底部（用户往上翻）才变 false，回到底部再变 true */
 const pinned = ref(true)
+
+/** 进行中提示出现 / 消失：内容高度变了。用户停在底部时贴底（同跟随新消息） */
+watch(
+  () => props.working,
+  () => {
+    if (pinned.value) stick = true
+  }
+)
 
 /** 把一批消息上到视图：向上翻页（前面插入了旧消息）记视口锚点；
  *  跟随新消息（末尾变了）渲染完贴底 */

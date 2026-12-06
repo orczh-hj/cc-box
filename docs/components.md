@@ -86,7 +86,7 @@ Events：
 铺满终端区域（`.terminal-stage` 内 absolute inset:0，z-index 5），终端在下层照常接收输出；手机端 QuickKeyBar 仍在它下方。没有顶栏和按钮，切换靠 header 的按钮，复制走系统原生选择。
 
 - `TerminalCopyReader`：顶部一行提示、滚动与翻页（向上翻页保持视口）、自动跟随的贴底规则（停在底部贴底；向上翻阅时攒住新消息，浮标 `cr-new` 报条数）、左侧灰点列表
-- `TranscriptView`：消息序列。用户发言背景块、Claude 正文圆点 + markdown、思考折叠、读/搜索折叠组、工具调用、压缩边界（`showHistory`）、中断 / 轮次耗时 / 错误行；渲染结果缓存在 `rendered`（按 `消息id:块下标`，只渲染新出现的块）
+- `TranscriptView`：消息序列。用户发言背景块、Claude 正文圆点 + markdown、思考折叠、读/搜索折叠组、工具调用、压缩边界（`showHistory`）、中断 / 轮次耗时 / 错误行、进行中提示行（`working` prop，working 时末尾一行 `✻ Brewing… 40s`）；渲染结果缓存在 `rendered`（按 `消息id:块下标`，只渲染新出现的块）
 - `TranscriptToolCall`：一次工具调用。调用行（`toolDisplayName` + `toolUseSummary`）、结果行（`toolResultSummary`，没有摘要时给输出预览）、展开后的完整内容；`open` 是组件内状态，按 key 保持
 
 呈现规则正本 → [docs/interaction.md](interaction.md)「原文模式规则」。

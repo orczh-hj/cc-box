@@ -107,6 +107,10 @@
         </div>
       </template>
     </template>
+
+    <!-- 进行中（原版 spinner 行的对应物）：状态来自 hook，时长从本回合用户发言的落盘时间算起。
+         末尾已经有本轮的耗时 / 中断行时让位 -->
+    <div v-if="showWorking" class="tv-notice tv-working" data-nosel><span class="tv-working-star">✻</span> {{ turnVerb }}… {{ workingElapsed }}</div>
   </div>
 </template>
 
@@ -118,9 +122,10 @@
  * - 相邻的读 / 搜索类工具调用合成一行汇总；其他工具逐条显示
  * - 压缩（compact）之前的历史默认收起，从边界处展开
  * - 正文按 markdown 渲染（表格 / 公式 / 高亮），长按选择复制的是看到的文字
- * JSONL 里没有的（进行中、权限确认、spinner）不显示。
+ * JSONL 里没有的（权限确认、排队）不显示；进行中只显示末尾一行提示（`✻ Brewing… 40s`，
+ * 状态来自 hook）。
  */
-import { ref, shallowRef, computed, watch, nextTick } from 'vue'
+import { ref, shallowRef, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { copyText as copyToClipboard } from '@/api/platform'
 import { isMac } from '@/utils/platform'
@@ -128,6 +133,7 @@ import type { TranscriptBlock, TranscriptMessage } from '@/types'
 import type { RenderedMarkdown } from '@/utils/markdown-render'
 import { collapseGroupSummary, formatDuration, toolUseSummary } from '@/utils/transcriptSummary'
 import { splitFold } from '@/utils/fold-lines'
+import { isUserSpeech, lastUserSpeech, turnStartMs } from '@/utils/turnProgress'
 import TranscriptToolCall from './TranscriptToolCall.vue'
 
 const props = defineProps<{
@@ -136,6 +142,8 @@ const props = defineProps<{
   cwd?: string
   /** 刚从左侧灰点跳转过来的用户发言 id：短暂高亮 */
   flashId?: string
+  /** 会话正在工作（hook 状态）：消息流末尾显示进行中提示 */
+  working?: boolean
 }>()
 /** 内容渲染完（高度已定）——阅读器据此滚动 */
 const emit = defineEmits<{ rendered: []; historyHidden: [hidden: boolean]; anchors: [ids: string[]] }>()
@@ -180,7 +188,7 @@ const hiddenCount = computed(() => (showHistory.value || cut.value < 0 ? 0 : cut
 
 /** 当前显示着的用户发言（左侧灰点列表的数据）；锚点 id 与消息 id 的对应见 userAnchorId */
 watch(
-  () => shown.value.filter(m => m.role === 'user' && m.blocks.some(b => b.kind === 'text')).map(m => m.id),
+  () => shown.value.filter(isUserSpeech).map(m => m.id),
   ids => emit('anchors', ids),
   { immediate: true },
 )
@@ -249,11 +257,72 @@ function timeOf(m: TranscriptMessage): string {
 /** 原版 TURN_COMPLETION_VERBS */
 const TURN_VERBS = ['Baked', 'Brewed', 'Churned', 'Cogitated', 'Cooked', 'Crunched', 'Sautéed', 'Worked']
 
-function verb(id: string): string {
+/** id → 非负整数：动词按它取定（刷新不变） */
+function hashId(id: string): number {
   let h = 0
   for (let k = 0; k < id.length; k++) h = (h * 31 + id.charCodeAt(k)) >>> 0
-  return TURN_VERBS[h % TURN_VERBS.length]
+  return h
 }
+
+function verb(id: string): string {
+  return TURN_VERBS[hashId(id) % TURN_VERBS.length]
+}
+
+// ===== 进行中 =====
+
+/** 原版 spinner 词表很长（近 200 个词），这里只取与完成动词同根的几个；和完成动词
+ *  一样按本回合用户发言的 id 取定。两张表相互独立（原版也是） */
+const TURN_ING_VERBS = ['Baking', 'Brewing', 'Churning', 'Cogitating', 'Cooking', 'Crunching', 'Sautéing', 'Working']
+
+/** 消息流末尾已经是本轮的收尾行（轮次耗时 / 用户中断落了盘）：进行中提示让位，
+    不和 `✻ Brewed for 40s` 叠在一起（hook 事件和文件轮询谁先到不保证） */
+const turnClosed = computed(() => {
+  const blocks = shown.value[shown.value.length - 1]?.blocks
+  const kind = blocks?.[blocks.length - 1]?.kind
+  return kind === 'duration' || kind === 'interrupt'
+})
+
+const showWorking = computed(() => !!props.working && !turnClosed.value)
+
+/** 回合起点与进行时动词：进行中提示出现时取一次。起点 = 本回合用户发言的落盘时间，
+    发言还没落盘（或时钟对不上）时从当前时刻起算；之后不随消息更新——回合中途追加的
+    发言不重置计时。动词取不到发言时按当时的时刻选（等于随机） */
+const startedAt = ref(0)
+const turnVerb = ref('')
+const now = ref(0)
+let tickTimer: number | null = null
+
+watch(
+  showWorking,
+  on => {
+    if (!on) {
+      if (tickTimer !== null) window.clearInterval(tickTimer)
+      tickTimer = null
+      return
+    }
+    const t = Date.now()
+    now.value = t
+    startedAt.value = turnStartMs(props.messages, t) ?? t
+    turnVerb.value = TURN_ING_VERBS[hashId(lastUserSpeech(props.messages)?.id ?? String(t)) % TURN_ING_VERBS.length]
+    tickTimer = window.setInterval(() => (now.value = Date.now()), 1000)
+  },
+  { immediate: true }
+)
+
+// 进行中提示出现 / 消失：高度变了，通知阅读器（停在底部时贴底）
+watch(showWorking, async () => {
+  await nextTick()
+  emit('rendered')
+})
+
+/** 已用时长：整秒（首秒不出现小数） */
+const workingElapsed = computed(() =>
+  formatDuration(Math.max(0, Math.floor((now.value - startedAt.value) / 1000) * 1000)),
+)
+
+onBeforeUnmount(() => {
+  if (tickTimer !== null) window.clearInterval(tickTimer)
+})
 
 /** 折叠块标题：系统内容 / 压缩摘要 / 其他内容（带原始类型名） */
 function foldTitle(b: TranscriptBlock): string {
@@ -602,6 +671,39 @@ function onClick(e: MouseEvent) {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   cursor: pointer;
+}
+
+/* ===== 进行中提示 ===== */
+
+/* 原版 spinner 行的对应物：文字同提示行的 inactive 色，秒数等宽（每秒更新时不抖） */
+.tv {
+  --tv-claude: #d97757;
+}
+
+.tv-working {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 符号取 Claude 橙（同 TerminalCopyReader 的 `--cr-claude`），绕自身中心缓慢旋转。
+   行高收到 1：盒子的中心才是字形的中心，转起来不画圈。系统开了「减少动画」则静止 */
+.tv-working-star {
+  display: inline-block;
+  line-height: 1;
+  color: var(--tv-claude);
+  transform-origin: center;
+  animation: tv-spin 3s linear infinite;
+}
+
+@keyframes tv-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tv-working-star {
+    animation: none;
+  }
 }
 
 /* ===== markdown 正文 ===== */

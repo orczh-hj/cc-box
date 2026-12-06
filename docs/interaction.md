@@ -176,7 +176,8 @@ if (isUndoShortcut(event)) {
 - **折叠组**：相邻的 Read / Grep / Glob 合成一行汇总（`Read 2 files, Searched for 3 patterns`），由后端 `transcript.rs::merge_tools` 决定成组范围；其他工具（Bash、Edit…）逐条显示
 - **压缩前历史默认收起**：最近一次压缩边界之前不显示，边界处一行 `✻ Conversation compacted` 点击展开；收起期间不向上翻页（`historyHidden`）
 - **对话流上的系统行**：用户中断（`[Request interrupted by user…]` 的 user 消息）→ `Interrupted · What should Claude do instead?`；轮次耗时（`system`/`turn_duration` 的 `durationMs`）→ `✻ Worked for 1m 2s`（动词按消息 id 取定，刷新不变）；API 错误（`system`/`api_error`、以 `API Error` 开头的 assistant 正文）→ 红色，超 1000 字符截断、点击展开
-- **JSONL 里没有的不显示**：进行中、排队、权限确认、spinner、Context low
+- **JSONL 里没有的不显示**：排队、权限确认、Context low；进行中是例外，见下一条
+- **进行中提示行**（`TranscriptView` 的 `working` prop）：`TerminalView` 把阅读器所在 Tab 的 `working`（hook 状态；Tab 存在 `readerTab` 里——`copyTabId` 不是响应式的，按它取的值不随切 Tab 重算）传给 `TerminalCopyReader`，再传给 `TranscriptView`。working 时消息流末尾多一行 `✻ Brewing… 40s`（橙色 `✻` 缓慢旋转，文字 inactive 色，秒数等宽、每秒更新），完成 / 等权限时消失。起点取 transcript 里本回合用户发言的落盘时间（`src/utils/turnProgress.ts` 的 `turnStartMs`），不另存状态，工作到一半才打开阅读器也算得准；发言还没落盘、旧文件没有时间、时间落在「未来」（手机与电脑时钟不同步）时从当前时刻起算。动词取原版 spinner 词表里与完成动词同根的几个，按本回合用户发言的 id 取定，与完成后的动词相互独立（原版是两张表）。末尾已有本轮的耗时 / 中断行时让位（`turnClosed`），不和 `✻ Brewed for 40s` 叠在一起。行出现 / 消失后发 `rendered`，阅读器停在底部时贴底
 - **长内容中段折叠**（`src/utils/fold-lines.ts`）：用户发言、Claude 正文、展开后的工具输出、diff 超过 180 行时只留收尾各 80 行，中间是一行居中的 `···`（悬停显示折掉的行数），点击展开后不再折。正文按 markdown 源码切，切点避开代码围栏，收尾两段各自渲染
 - **字号与高亮对齐终端**：阅读器根字号 = 终端字号，正文、用户发言、工具调用行都是 1em，结果行 0.93em、代码 / 输出 0.86–0.9em；行内公式文字用蓝色（`--accent-secondary`，终端里的做法），块级公式不变
 - **行内代码只有字体色、没有底色**：同原版 `applyMarkdown` 的 codespan（`color('permission')`），色值取 theme.ts 的 `permission`——浅色 `rgb(87,105,247)`、深色 `rgb(51,102,255)`（`TranscriptView` 的 `--code-text`，`[data-theme='dark']` 覆盖）；等宽字体与小一号字号是 Web 端自己的选择

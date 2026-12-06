@@ -74,6 +74,7 @@
             :font-size="appStore.fontSize"
             :model="readerModel || undefined"
             :effort="readerEffort || undefined"
+            :working="readerWorking"
             @load-more="loadMoreCopy"
           />
         </div>
@@ -301,6 +302,7 @@ function loadReaderFor(tab: TerminalTab | undefined) {
   copyTarget = tab?.sessionId ? { projectPath: tab.projectPath, sessionId: tab.sessionId } : null
   copyCwd.value = tab?.projectPath ?? null
   copyTabId = sessionStore.activeTabId ?? null
+  readerTab.value = tab
   readerSettings.value = null
   // 设置里的模型 / effort（欢迎卡片用）；旧桌面端没有这个命令，拿不到就不显示
   if (tab?.projectPath) {
@@ -355,8 +357,12 @@ const copyCwd = ref<string | null>(null)
 /** 阅读器所在 Tab 的模型：会话启动后 hook 上报的实际模型优先，读不到用设置里的；
  *  effort 只能读设置（会话里 /model、/effort 的临时切换不落盘） */
 const readerSettings = ref<ModelEffort | null>(null)
-const readerModel = computed(() => sessionStore.tabs.get(copyTabId ?? '')?.model || readerSettings.value?.model || '')
+const readerModel = computed(() => readerTab.value?.model || readerSettings.value?.model || '')
 const readerEffort = computed(() => readerSettings.value?.effort || '')
+/** 阅读器所在的 Tab（切 Tab 时换；`copyTabId` 不是响应式的，按它取的状态不会跟着重算） */
+const readerTab = ref<TerminalTab>()
+/** 阅读器所在 Tab 是否正在工作（hook 状态）：消息流末尾显示进行中提示 */
+const readerWorking = computed(() => readerTab.value?.working ?? false)
 
 function startCopyFollow() {
   stopCopyFollow()

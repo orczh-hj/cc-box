@@ -335,6 +335,31 @@ describe('TerminalCopyReader（阅读器模式）', () => {
     expect(wrapper.findAll('.tv-notice')[2].text()).toBe(long)
   })
 
+  it('CopyReader_进行中提示_027：working 时消息流末尾一行提示；本轮耗时行落盘后让位，不叠在一起', async () => {
+    const speech = { id: 'u1', role: 'user', blocks: [{ kind: 'text', title: '', text: 'hi', lang: null }], timestamp: new Date().toISOString() }
+    const messages = [speech, { id: 'a1', role: 'assistant', blocks: [{ kind: 'text', title: '', text: 'working on it', lang: null }] }]
+    const wrapper = mountReader({ messages })
+    await vi.dynamicImportSettled()
+    await flushPromises()
+    // 没在工作：没有这一行
+    expect(wrapper.find('.tv-working').exists()).toBe(false)
+    // 工作中：末尾出现「✻ 动词… 秒数」，排在消息流的最后
+    await wrapper.setProps({ working: true })
+    await flushPromises()
+    const row = wrapper.find('.tv-working')
+    expect(row.text()).toMatch(/^✻ .+… \d+s$/)
+    expect(wrapper.find('.tv').element.lastElementChild).toBe(row.element)
+    // 本轮耗时行已经落盘、完成事件还没到：让位，不和「✻ Brewed for 40s」叠在一起
+    await wrapper.setProps({
+      messages: [...messages, { id: 'd1', role: 'system', blocks: [{ kind: 'duration', title: '', text: '40000', lang: null }] }],
+    })
+    await vi.dynamicImportSettled()
+    await flushPromises()
+    expect(wrapper.find('.tv-working').exists()).toBe(false)
+    expect(wrapper.text()).toContain(' for 40s')
+    wrapper.unmount()
+  })
+
   it('CopyReader_选区标记_015：Read 输出的行号、diff 的行号和 + - 标记是纯标记（data-nosel），内容原样', async () => {
     // transcript 里 Read 输出的行号是「数字 + 制表符」（终端上的 `→` 是 CLI 现场渲染的）
     const readOut = '     1\talpha\n     2\t\n     3\tbeta'
