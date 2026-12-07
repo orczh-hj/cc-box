@@ -324,6 +324,34 @@ describe('TerminalCopyReader（阅读器模式）', () => {
     wrapper.unmount()
   })
 
+  it('CopyReader_完整命令块按需出现_030：单字段与摘要相同不重复显示；多字段入参（Task 的 prompt）完整可见', async () => {
+    const messages = [{
+      id: 'a1', role: 'assistant', blocks: [
+        { kind: 'tools', title: '1', text: '', lang: null, children: [
+          { title: 'Read a.ts', name: 'Read', kind: 'tool', text: '{"file_path":"/p/src/a.ts"}', lang: null, input: { file_path: '/p/src/a.ts' }, result: 'x', toolUseResult: { type: 'text', file: { numLines: 1 } } },
+        ] },
+        { kind: 'tools', title: '1', text: '', lang: null, children: [
+          { title: 'Task', name: 'Task', kind: 'tool', text: '{"description":"找入口","prompt":"搜索一下"}', lang: null, input: { description: '找入口', prompt: '搜索一下' } },
+        ] },
+      ],
+    }]
+    const wrapper = mountReader({ messages })
+    await vi.dynamicImportSettled()
+    await flushPromises()
+    // Read：路径本就不截断，展开不重复显示一块一样的命令
+    const tcs = wrapper.findAll('.tc')
+    await tcs[0].find('.tc-head').trigger('click')
+    expect(tcs[0].find('.tc-cmd').exists()).toBe(false)
+    // Task（还没有结果）：完整命令块带上 prompt；不是只剩 description 的 JSON
+    await tcs[1].find('.tc-head').trigger('click')
+    const cmd = tcs[1].find('.tc-cmd')
+    expect(cmd.exists()).toBe(true)
+    expect(cmd.text()).toContain('找入口')
+    expect(cmd.text()).toContain('搜索一下')
+    expect(tcs[1].find('.tc-full .tc-quote').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('CopyReader_读搜索折叠组_019：相邻的 Read / Grep / Glob 合成一行汇总，展开后逐条显示', async () => {
     const call = (name: string, extra: Record<string, unknown>) => ({
       title: '', name, kind: 'tool', text: '{}', lang: null, input: extra.file_path ? { file_path: extra.file_path } : { pattern: 'foo' },

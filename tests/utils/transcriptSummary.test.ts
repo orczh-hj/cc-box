@@ -84,6 +84,14 @@ describe('toolUseSummary', () => {
     expect(toolUseDetail('mcp__srv__run', { command: 'line1\nline2' })).toBe('line1\nline2')
     expect(toolUseDetail('mcp__srv__noop', {})).toBe('')
   })
+
+  it('ToolUseDetail_多字段全带_005', () => {
+    // Task 等多字段入参：完整版带全部有值字段（prompt 不只剩在 JSON 里），仍按优先级排序
+    expect(toolUseDetail('Task', { prompt: '搜索一下', description: '找入口' })).toBe('找入口\n搜索一下')
+    // 单字段与摘要一致（视图据此不重复显示）
+    expect(toolUseDetail('Task', { description: '找入口' })).toBe('找入口')
+    expect(toolUseDetail('Task', {})).toBe('')
+  })
 })
 
 // 期望值抄自原版 renderToolResultMessage（非 verbose 分支）

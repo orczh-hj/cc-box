@@ -123,17 +123,24 @@ function toolUse(name: string, input: Input | undefined, cwd: string | undefined
     case 'WebSearch':
       return `"${str(input, 'query')}"`
     case 'WebFetch':
-      return str(input, 'url')
+      // WebFetch 的 prompt（改写指令）摘要不显示；完整版带上
+      return full ? [str(input, 'url'), str(input, 'prompt')].filter(Boolean).join('\n') : str(input, 'url')
     case 'Task':
     case 'Agent':
-      return str(input, 'description')
+      return full
+        ? [str(input, 'description'), str(input, 'prompt')].filter(Boolean).join('\n')
+        : str(input, 'description')
     default: {
-      // 其他工具（MCP 等）：取第一个有值的说明性字段；摘要只留首行，完整版不砍
+      // 其他工具（MCP 等）：取有值的说明性字段。摘要只取第一个且留首行；
+      // 完整版带全部有值字段（Task 的 prompt、WebFetch 的 prompt 等）且不砍首行
+      const parts: string[] = []
       for (const k of ['description', 'file_path', 'pattern', 'command', 'query', 'url', 'skill', 'prompt']) {
         const v = str(input, k)
-        if (v) return k === 'file_path' ? displayPath(v, cwd) : (full ? v : (v.split('\n')[0] ?? ''))
+        if (!v) continue
+        if (!full) return k === 'file_path' ? displayPath(v, cwd) : (v.split('\n')[0] ?? '')
+        parts.push(k === 'file_path' ? displayPath(v, cwd) : v)
       }
-      return ''
+      return parts.join('\n')
     }
   }
 }

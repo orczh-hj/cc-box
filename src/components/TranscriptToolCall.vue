@@ -88,8 +88,13 @@ const display = computed(() => toolDisplayName(name.value, props.call.input))
 const use = computed(() => toolUseSummary(name.value, props.call.input, props.cwd))
 
 /** 展开视图顶部的完整命令 / 入参：调用行摘要会截断（Bash 2 行 160 字符、其他只留首行），
- *  这里给完整版。没有可格式化的入参时为空，退回显示原始 JSON */
-const fullUse = computed(() => (props.call.kind === 'tool' ? toolUseDetail(name.value, props.call.input, props.cwd) : ''))
+ *  这里给完整版。与摘要相同（本就不截断的工具）时不重复显示；没有可格式化的入参时为空，
+ *  退回显示原始 JSON */
+const fullUse = computed(() => {
+  if (props.call.kind !== 'tool') return ''
+  const detail = toolUseDetail(name.value, props.call.input, props.cwd)
+  return detail && detail !== use.value ? detail : ''
+})
 
 /** 结果摘要（原版 renderToolResultMessage）；出错的输出没有摘要，直接标红显示 */
 const summary = computed(() => (props.call.isError ? null : toolResultSummary({ ...props.call, name: name.value }, props.cwd)))
