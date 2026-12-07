@@ -294,6 +294,36 @@ describe('TerminalCopyReader（阅读器模式）', () => {
     wrapper.unmount()
   })
 
+  it('CopyReader_展开完整命令_029：Bash 展开后显示完整命令（摘要被截断的部分也在），可读的入参文本而不是 JSON', async () => {
+    // 超过 160 字符 / 2 行的多行命令：调用行摘要会截断
+    const command = ['python3 -c "', ...Array.from({ length: 6 }, (_, i) => `line-${i + 1} of a very long script that keeps going`), '"'].join('\n')
+    const messages = [{
+      id: 'a1', role: 'assistant', blocks: [
+        { kind: 'tools', title: '1', text: '', lang: null, children: [
+          { title: 'Bash', name: 'Bash', kind: 'tool', text: '{"command":"..."}', lang: null, input: { command }, result: 'done' },
+        ] },
+      ],
+    }]
+    const wrapper = mountReader({ messages })
+    await vi.dynamicImportSettled()
+    await flushPromises()
+    // 收起：只有调用行（摘要截断），没有命令块
+    expect(wrapper.find('.tc-cmd').exists()).toBe(false)
+    expect(wrapper.find('.tc-call').text()).toContain('…')
+    // 展开：完整命令块在输出之前，末尾的行也在（没被截断）；不是原始 JSON
+    await wrapper.find('.tc-head').trigger('click')
+    const cmd = wrapper.find('.tc-cmd')
+    expect(cmd.exists()).toBe(true)
+    expect(cmd.text()).toContain(command)
+    expect(cmd.text()).not.toContain('{')
+    // 命令块后面跟着完整输出
+    expect(wrapper.find('.tc-cmd + .tc-quote').exists()).toBe(true)
+    // 收起：命令块消失
+    await wrapper.find('.tc-head').trigger('click')
+    expect(wrapper.find('.tc-cmd').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('CopyReader_读搜索折叠组_019：相邻的 Read / Grep / Glob 合成一行汇总，展开后逐条显示', async () => {
     const call = (name: string, extra: Record<string, unknown>) => ({
       title: '', name, kind: 'tool', text: '{}', lang: null, input: extra.file_path ? { file_path: extra.file_path } : { pattern: 'foo' },

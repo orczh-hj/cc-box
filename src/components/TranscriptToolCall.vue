@@ -36,13 +36,15 @@
       </div>
     </div>
     <div v-else-if="open" class="tc-full">
+      <!-- 完整命令 / 入参：调用行摘要的完整版（不截断），可选可复制 -->
+      <pre v-if="fullUse" class="tc-cmd">{{ fullUse }}</pre>
       <div v-if="html" class="md-body" :data-bi="bi" v-html="html"></div>
       <template v-else-if="call.result !== undefined">
         <pre class="tc-quote tc-out" :class="{ 'is-error': call.isError }" v-html="outHead"></pre>
         <button v-if="outHidden > 0" class="tc-more" data-nosel @click="unfold = true">··· {{ t('copyReaderExpandMiddle', { n: outHidden }) }} ···</button>
         <pre v-if="outHidden > 0" class="tc-quote tc-out" :class="{ 'is-error': call.isError }" v-html="outTail"></pre>
       </template>
-      <pre v-else-if="call.kind === 'tool'" class="tc-quote tc-out">{{ call.text }}</pre>
+      <pre v-else-if="!fullUse && call.kind === 'tool'" class="tc-quote tc-out">{{ call.text }}</pre>
     </div>
   </div>
 </template>
@@ -59,7 +61,7 @@ import { isMac } from '@/utils/platform'
 import { FOLD_KEEP, FOLD_MIN, splitFold } from '@/utils/fold-lines'
 import type { TranscriptTool } from '@/types'
 import { CHANGE_THRESHOLD, changeRatio, wordDiff } from '@/utils/diff-words'
-import { toolDisplayName, toolResultSummary, toolUseSummary } from '@/utils/transcriptSummary'
+import { toolDisplayName, toolResultSummary, toolUseDetail, toolUseSummary } from '@/utils/transcriptSummary'
 
 const props = defineProps<{
   call: TranscriptTool
@@ -84,6 +86,10 @@ const open = ref(props.call.kind === 'diff')
 const name = computed(() => props.call.name ?? '')
 const display = computed(() => toolDisplayName(name.value, props.call.input))
 const use = computed(() => toolUseSummary(name.value, props.call.input, props.cwd))
+
+/** 展开视图顶部的完整命令 / 入参：调用行摘要会截断（Bash 2 行 160 字符、其他只留首行），
+ *  这里给完整版。没有可格式化的入参时为空，退回显示原始 JSON */
+const fullUse = computed(() => (props.call.kind === 'tool' ? toolUseDetail(name.value, props.call.input, props.cwd) : ''))
 
 /** 结果摘要（原版 renderToolResultMessage）；出错的输出没有摘要，直接标红显示 */
 const summary = computed(() => (props.call.isError ? null : toolResultSummary({ ...props.call, name: name.value }, props.cwd)))
@@ -299,6 +305,23 @@ function limitLines(text: string): string {
 
 .tc-full .tc-quote {
   margin-left: 0;
+}
+
+/* 完整命令 / 入参块（展开视图）：摘要被截断时的完整版。可选可复制（同输出的选中规则）；
+   字色比输出醒目一档——亮的是输入、暗的是输出 */
+.tc-cmd {
+  margin: 4px 0;
+  padding: 2px 10px;
+  border-left: 2px solid var(--border-color);
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+  user-select: text;
+  -webkit-user-select: text;
+  -webkit-touch-callout: default;
 }
 
 /* 中段折叠的展开按钮：一行居中的省略号 */

@@ -7,6 +7,7 @@ import {
   plural,
   toolDisplayName,
   toolResultSummary,
+  toolUseDetail,
   toolUseSummary,
 } from '@/utils/transcriptSummary'
 import type { TranscriptTool } from '@/types'
@@ -73,6 +74,15 @@ describe('toolUseSummary', () => {
     // MCP 等工具：取第一个有值的说明性字段，多行只留首行
     expect(toolUseSummary('mcp__srv__run', { command: 'line1\nline2' })).toBe('line1')
     expect(toolUseSummary('mcp__srv__noop', {})).toBe('')
+  })
+
+  it('ToolUseDetail_完整版不截断_004', () => {
+    // Bash：全命令，行数与长度都不截（独立真值：6 行命令逐行拼出）
+    const command = ['python3 -c "', 'a', 'b', 'c', 'd', '"'].join('\n')
+    expect(toolUseDetail('Bash', { command })).toBe(command)
+    // MCP 等工具：完整值，不砍首行；没有可格式化的字段时为空（视图退回 JSON）
+    expect(toolUseDetail('mcp__srv__run', { command: 'line1\nline2' })).toBe('line1\nline2')
+    expect(toolUseDetail('mcp__srv__noop', {})).toBe('')
   })
 })
 

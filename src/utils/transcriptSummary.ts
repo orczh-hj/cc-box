@@ -88,8 +88,9 @@ export function toolDisplayName(name: string, input?: Input): string {
   }
 }
 
-/** 调用行括号里的参数（原版 renderToolUseMessage 的非 verbose 分支）；空串 = 不带括号 */
-export function toolUseSummary(name: string, input?: Input, cwd?: string): string {
+/** 调用行括号里的参数（原版 renderToolUseMessage 的非 verbose 分支）；空串 = 不带括号。
+ *  `full` = 展开视图用的完整版：不截断（Bash 全命令、其他工具不砍首行），格式同一套 */
+function toolUse(name: string, input: Input | undefined, cwd: string | undefined, full: boolean): string {
   const path = (k = 'file_path') => displayPath(str(input, k), cwd)
   switch (name) {
     case 'Read': {
@@ -102,6 +103,7 @@ export function toolUseSummary(name: string, input?: Input, cwd?: string): strin
       return path()
     case 'Bash': {
       const command = str(input, 'command')
+      if (full) return command.trim()
       const lines = command.split('\n')
       let out = lines.length > BASH_MAX_LINES ? lines.slice(0, BASH_MAX_LINES).join('\n') : command
       let cut = lines.length > BASH_MAX_LINES
@@ -126,14 +128,23 @@ export function toolUseSummary(name: string, input?: Input, cwd?: string): strin
     case 'Agent':
       return str(input, 'description')
     default: {
-      // 其他工具（MCP 等）：取第一个有值的说明性字段，只留首行
+      // 其他工具（MCP 等）：取第一个有值的说明性字段；摘要只留首行，完整版不砍
       for (const k of ['description', 'file_path', 'pattern', 'command', 'query', 'url', 'skill', 'prompt']) {
         const v = str(input, k)
-        if (v) return k === 'file_path' ? displayPath(v, cwd) : (v.split('\n')[0] ?? '')
+        if (v) return k === 'file_path' ? displayPath(v, cwd) : (full ? v : (v.split('\n')[0] ?? ''))
       }
       return ''
     }
   }
+}
+
+export function toolUseSummary(name: string, input?: Input, cwd?: string): string {
+  return toolUse(name, input, cwd, false)
+}
+
+/** 展开视图的完整入参文本：与 toolUseSummary 同一套格式，只是不截断 */
+export function toolUseDetail(name: string, input?: Input, cwd?: string): string {
+  return toolUse(name, input, cwd, true)
 }
 
 type Tur = Record<string, unknown>
