@@ -267,6 +267,33 @@ describe('TerminalCopyReader（阅读器模式）', () => {
     expect(wrapper.find('.tc-quote').text()).toBe('Read 2 lines')
   })
 
+  it('CopyReader_展开不重复输出_028：Bash 这类没有摘要的调用，展开后收起态的输出预览让位，收起时恢复', async () => {
+    const result = Array.from({ length: 30 }, (_, i) => `line-${i + 1}`).join('\n')
+    const messages = [{
+      id: 'a1', role: 'assistant', blocks: [
+        { kind: 'tools', title: '1', text: '', lang: null, children: [
+          { title: 'Bash ls', name: 'Bash', kind: 'tool', text: '{}', lang: null, input: { command: 'ls' }, result },
+        ] },
+      ],
+    }]
+    const wrapper = mountReader({ messages })
+    await vi.dynamicImportSettled()
+    await flushPromises()
+    // 收起：结果行是前 8 行预览 + 折行提示
+    const quote = wrapper.find('.tc > .tc-out')
+    expect(quote.text()).toContain('line-8')
+    expect(quote.text()).toContain('+22 lines')
+    // 展开：预览让位，完整输出只在 .tc-full 里出现一次
+    await wrapper.find('.tc-head').trigger('click')
+    expect(wrapper.find('.tc > .tc-out').exists()).toBe(false)
+    expect(wrapper.findAll('.tc-out').length).toBe(1)
+    expect(wrapper.find('.tc-full .tc-out').text()).toContain('line-30')
+    // 收起：预览恢复
+    await wrapper.find('.tc-head').trigger('click')
+    expect(wrapper.find('.tc > .tc-out').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
   it('CopyReader_读搜索折叠组_019：相邻的 Read / Grep / Glob 合成一行汇总，展开后逐条显示', async () => {
     const call = (name: string, extra: Record<string, unknown>) => ({
       title: '', name, kind: 'tool', text: '{}', lang: null, input: extra.file_path ? { file_path: extra.file_path } : { pattern: 'foo' },

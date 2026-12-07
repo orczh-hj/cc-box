@@ -18,9 +18,10 @@
       </svg>
     </button>
 
-    <!-- 结果行（原版 `⎿ …`，这里用缩进的引用块）：有摘要只给摘要；没有摘要给输出预览 -->
+    <!-- 结果行（原版 `⎿ …`，这里用缩进的引用块）：有摘要只给摘要；没有摘要给输出预览。
+         展开后完整输出会出现，预览让位（同一份内容不显示两遍）；摘要行不是重复，保留 -->
     <div v-if="summary !== null" class="tc-quote">{{ summary }}</div>
-    <pre v-else-if="preview !== null" class="tc-quote tc-out" :class="{ 'is-error': call.isError }" v-html="previewHtml"></pre>
+    <pre v-else-if="preview !== null && !open" class="tc-quote tc-out" :class="{ 'is-error': call.isError }" v-html="previewHtml"></pre>
 
     <!-- 展开 = 原版 ctrl+o 的完整视图：diff / 整文件 / 完整输出 / 入参。
          代码块复制键的点击冒泡到 TranscriptView 根，由它按 data-bi 查已渲染的代码 -->
@@ -291,8 +292,13 @@ function limitLines(text: string): string {
   opacity: 0.6;
 }
 
+/* 展开后的完整视图与结果行同列（1.6em）；里面的输出块不再自带一层缩进 */
 .tc-full {
   margin: 4px 0 4px 1.6em;
+}
+
+.tc-full .tc-quote {
+  margin-left: 0;
 }
 
 /* 中段折叠的展开按钮：一行居中的省略号 */
