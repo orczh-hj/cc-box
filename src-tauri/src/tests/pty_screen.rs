@@ -1,5 +1,7 @@
 //! PTY 屏幕缓冲解析（Ink TUI 转义序列）与 shell 引号包裹测试。
 
+use std::path::Path;
+
 use crate::pty::{run_claude_pty_command, PtyOut, PtyScreen, shell_quote};
 
 /// bash / PowerShell 单引号包裹：内部单引号以 '' 转义（POSIX 与 PowerShell
@@ -60,6 +62,32 @@ fn PtyScreen_CrossChunkSeq_006() {
     s.feed("A\u{1b}[1");
     s.feed("CB");
     assert_eq!(s.dump_lines(), vec!["A B"]);
+}
+
+/// 调用方未给 cwd 时，一次性 PTY 命令不能落到主目录：Claude CLI 解析 git 时
+/// 拒绝位于当前目录内的可执行文件（unsafe location），而便携版 Git 装在
+/// `%LOCALAPPDATA%\PortableGit`——主目录是它的祖先，cwd = 主目录时插件市场
+/// 的 git clone 必失败（真实事故：`marketplace add` 报 Command 'git' not
+/// found or is in an unsafe location）。回退目录必须是主目录之外的地方。
+#[test]
+fn PtyOnce_CwdFallback_NotHome_008() {
+    let home = dirs::home_dir().expect("home dir");
+    let git = home.join("AppData").join("Local").join("PortableGit").join("git.exe");
+    let fallback = crate::pty::pty_once_cwd(None, &home.join(".claude"));
+    assert_ne!(fallback, home);
+    assert!(
+        !git.starts_with(&fallback),
+        "回退目录 {:?} 不得是 git 所在目录的祖先",
+        fallback
+    );
+}
+
+/// 调用方给了 cwd 就原样使用（项目级安装的 cwd 是项目目录，不能被回退值顶掉）
+#[test]
+fn PtyOnce_CwdExplicit_Kept_009() {
+    let home = dirs::home_dir().expect("home dir");
+    let project = Path::new("/tmp/some-project");
+    assert_eq!(crate::pty::pty_once_cwd(Some(project), &home.join(".claude")), project);
 }
 
 /// 手动诊断探针：真实跑一次 claude CLI 并打印解析结果（需本机 claude CLI，默认忽略）

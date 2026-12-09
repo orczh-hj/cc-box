@@ -21,6 +21,7 @@
 - **只在部分 Windows 设备上出现的终端问题，先怀疑系统自带的 ConPTY**：Win10 上全屏渲染鼠标全部失效、粗体 / 反色被重编码，根因都是 in-box ConPTY 太旧（不转发鼠标上报模式和备用屏幕切换）。对策是安装包随带微软单独发布的新版 ConPTY（`src-tauri/conpty/`），不在前端做接管——曾写的「滚轮转 PgUp/PgDn」兜底在出问题的机器上触发条件根本不成立。这类问题让 GPT 联网查官方 issue / PR 比自己翻快，但它给的版本号、PR 含义要自己复核（这次两处都有出入）。机制见 [docs/terminal-integration.md](terminal-integration.md)「安装包随带新版 ConPTY」。
 - **`~/.claude/projects` 下的 `.jsonl` 不都是会话**：CLI 只把 `<UUID>.jsonl` 当会话文件（`getSessionFilesWithMtime`）。worktree 会在 `projects/` 下建一个新目录，里面只有元数据伴生文件（`mode` / `worktree-state` / `agent-name`）和 `<会话id>/subagents/agent-*.jsonl`；带 worktree 隔离的后台代理还会各留一个只跑过 `/clear` 的空壳会话文件。cc-box 曾按「任意 `.jsonl` / `.txt`」收，结果是同名 `clear` 的空壳进列表且打不开、元数据目录每次重建映射刷一条 warn。现在候选文件走 `store::is_session_file_name`，列表再滤掉无标题且名字只来自 slash 命令兜底的空壳（`is_slash_only_shell`，对 CLI 的有意偏离——CLI 的 `/resume` 仍列出它们）。排查时别只看文件首行下结论：worktree 伴生文件的 `cwd` 在后面的 system 行里。同仓库各 worktree 目录的会话现在并入主仓库项目展示（`build_project_mapping_in`：读 worktree 根目录的 `.git` 文件找主仓库，不起 git 子进程；同会话 id 保留 mtime 最新的一份，与 CLI 的 `/resume` 一致），worktree 不再作为独立项目出现；worktree 删除后其残留目录不再并入。CLI 2.1.179 在 worktree 存在时按会话 id 就能跨 worktree 恢复，不需要传文件路径。同一份数据在所有入口（首页、项目列表、历史会话、按 id 找文件）只读 `current_project_mapping` 一个来源：曾让首页读缓存判断「是不是 worktree」，worktree 在缓存建好之后才出现，下一次会话启动触发重建之前它一直作为独立项目显示。缓存现在每次调用做一次 `read_dir` 对账，新目录立即纳入（只读新目录）、节流窗口外重查没取到 cwd 的目录并重算 worktree 并入，不靠调用方手动失效。
 - **读源码下的结论要用真实 CLI 做对照实验**：曾据 `loadSessionFile` 只查当前目录这一点断言「主仓库按 id 恢复不了 worktree 会话」，并据此规划了贯穿前端/协议的改动；实测 CLI 2.1.179 可以。先用「不存在的 id」做对照组再下结论，尤其是要据此扩范围的时候。
+- **「同一条命令在 CC-Box 里失败、在终端里成功」：把失败进程的真实环境搬出来，只换一个变量做对照**：市场添加报 `Command 'git' not found or is in an unsafe location`，PATH 和 git 都正常，按报错字面查「git 在哪」没有出路。做法：读失败进程的环境块和 cwd（只读 PEB），原样灌给一次等价调用，先确认这样**不复现**，再逐个变量对照（这次换 cwd 一轮就定：主目录复现、项目目录不复现）。报错文案的判定逻辑从 `claude.exe` 里抽 JS 读（`dd` 定位字符串偏移），比猜它的查找规则可靠。机制与修法见 [docs/extensions.md](extensions.md)「CLI 输出实时呈现」。
 - **PowerShell 下发布命令绕过 npm 直接调 node**：`npm run release -- --bump patch --notes '...'` 经 PowerShell 时 `--bump` / `--notes` 被 npm 吞掉、带空格的 notes 被拆散（报「需要指定 --bump」），用 `node scripts/release.js --bump patch --notes '...'` 传参干净。skill 里的 npm 写法是给 bash 的。
 
 ### 常见根因类型（排查时先对照）
@@ -39,6 +40,7 @@
 | 手机上整页横向溢出（所有卡片一起被截断） | flex 子项默认 `min-width:auto`，被内容最小宽度撑开；`<input>` 有固有宽度（百分比/`flex:1` 在算最小宽度时不算数） | 给 flex 子项加 `min-width:0`（如 `SettingsView`），输入框加 `min-width:0`；只补内层元素没用，要看外层容器 |
 | 新用户开启远程先看到局域访问码 | 弹窗保底逻辑把「中继未就绪」当成「中继不可用」，自动切局域视图 | 默认视图只看能力不看瞬时状态：仅中继未配置才默认局域；未连上就显示「连接中」等它 |
 | 配置丢更新（删掉的设备又回来、改名被覆盖） | 「`get_app_config` → 改 → `update_app_config`」三步，锁只盖住最后一步；Broker 与 GUI 并发写时后写者用旧值覆盖 | 依据现有值修改一律走 `store::update_app_config_with`（回调在锁内拿到当前值）；已配对设备只经 `mutate_paired_devices` 写 |
+| 添加市场 / 安装插件报 `Command 'git' not found or is in an unsafe location`，终端里 git 正常 | 一次性 PTY 命令没给 cwd，portable-pty 回退主目录；Claude CLI 拒绝运行位于 cwd 内的 git，便携版 Git 就在主目录下 | `pty_once_cwd` 回退到 Claude 配置目录；给 portable-pty 的 `CommandBuilder` 传 `None` cwd ≠ 继承 → [docs/extensions.md](extensions.md) |
 | v-for 里的输入框不聚焦 | 字符串 `ref` 在 `v-for` 内被收集成数组，取到的是数组而非元素，后续 `.focus()` 抛错被吞 | `v-for` 内用函数 ref；组件测试断言 `document.activeElement`，否则「通过」是假的 |
 | 持状态锁时发事件 | `remove_conn` 在锁内 `emit`，当前不出事，但回调一旦回访状态即死锁 | 锁内只记标记，释放后再发 |
 | 旧版用户功能异常 | 用了新版 CLI 特性 | 以旧版 CLI 为兼容基线 |

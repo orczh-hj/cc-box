@@ -241,7 +241,7 @@ ssh -o BatchMode=yes F416-02@192.168.5.200 "taskkill /f /im cc-box.exe & timeout
 | 终端白屏无输出 | `pty-error` 是否到达前端；CLI 路径是否可执行（`platform::cli_target()`）；生产构建是否命中 xterm 坏产物 |
 | Windows 弹 cmd 黑窗 | 是否绕过 `platform::new_command` |
 | "8747 被占用" | 死进程的子进程持有继承句柄（`clear_socket_inherit`） |
-| 插件/market 安装失败 | 用户是否开了代理；`claude_command` 是否解析到 `.cmd`；便携版 Git 的 `credential.helper`、服务器是否要求登录（docs/development.md） |
+| 插件/market 安装失败 | 报 `git not found or is in an unsafe location` → 命令 cwd 是否落到主目录（`pty_once_cwd`，docs/extensions.md）；用户是否开了代理；`claude_command` 是否解析到 `.cmd`；便携版 Git 的 `credential.helper`、服务器是否要求登录（docs/development.md） |
 | 测试程序启动即 `0xC0000139` | 是否没在 `src-tauri/` 下执行 `cargo test` |
 | 弹窗整窗消失 | i18n 文案里的裸 `{...}` |
 | mac 输入框编辑键失效 | 原生 Edit 菜单是否每次现建 |

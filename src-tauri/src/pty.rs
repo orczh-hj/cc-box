@@ -1120,6 +1120,19 @@ fn tail_lines(text: &str, n: usize) -> String {
     lines[start..].join("\n")
 }
 
+/// 一次性 PTY 命令的实际工作目录：调用方给了就用，否则落到 Claude 配置目录。
+///
+/// 不能留空交给 portable-pty——它不继承父进程 cwd，而是回退到主目录
+/// （`CommandBuilder::current_directory`：`cwd.or(home)`）。Claude CLI 解析
+/// git 时拒绝位于当前目录内的可执行文件（unsafe location），便携版 Git 装在
+/// 主目录下的 `%LOCALAPPDATA%\PortableGit`，cwd = 主目录时市场 clone 必失败
+/// （`Command 'git' not found or is in an unsafe location`）。配置目录是中性
+/// 目录：不属于任何项目，也不是 Git 所在目录的祖先。
+pub(crate) fn pty_once_cwd(cwd: Option<&Path>, config_dir: &Path) -> std::path::PathBuf {
+    cwd.map(std::path::PathBuf::from)
+        .unwrap_or_else(|| config_dir.to_path_buf())
+}
+
 /// 一次性 PTY 执行 claude CLI。
 ///
 /// 输出渲染进字符矩阵（PtyScreen）后按帧 diff 经 `on_out` 上抛（调用方线程）：
@@ -1213,9 +1226,9 @@ pub(crate) fn run_claude_pty_command(
             }
         }
     }
-    if let Some(dir) = cwd {
-        cmd.cwd(dir);
-    }
+    // cwd 必须显式设置：留空时 portable-pty 回退到主目录（见 pty_once_cwd）
+    let config_dir = crate::store::claude_config_dir().unwrap_or_else(|_| ".".into());
+    cmd.cwd(pty_once_cwd(cwd, &config_dir));
 
     let mut child = pair.slave.spawn_command(cmd).context("PTY spawn failed")?;
     let mut reader = pair

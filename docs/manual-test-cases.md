@@ -2076,6 +2076,18 @@
 - 窄屏（≤860px，含桌面窄窗）：头部显示「市场选择器」，点开左侧抽屉选择市场；内容区先看列表，点插件进入详情并有返回按钮
 - 再次打开市场面板应立即显示（后端 60s 缓存），不重复扫描插件目录
 
+### ExtMarket_GitUnderHome_003 — Git 装在主目录下时用户级安装能克隆
+
+前置：机器上只有 CC-Box 自动安装的便携版 Git（`%LOCALAPPDATA%\PortableGit`，没有装在主目录外的 Git）；需要代理的源先开代理。
+
+1. 在任意项目里打开 Plugins 面板 → 市场 → 添加一个未注册的 GitHub 市场（如 `nutlope/hallmark`）
+2. 直接以「用户」作用域安装其中一个插件（触发懒注册 `marketplace add`）
+3. 再对已注册市场点头部刷新（`marketplace update`，同样走 git）
+
+**预期**：
+- 输出区显示 `Cloning into …` 之类的 git 进度直至成功，**不出现** `Command 'git' not found or is in an unsafe location (current directory)`（出现即回退：这条命令的 cwd 落到了主目录）
+- 网络不通时报的是 `unable to access` / 超时，属于代理问题，不是本条缺陷
+
 ### ExtEditor_002 — 手机端与远程端
 
 1. `npm run dev:relay` 手机打开同一项目
