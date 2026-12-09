@@ -97,6 +97,7 @@
 import { ref, computed, nextTick, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { splitHighlight, searchMatches } from '@/utils/highlight'
+import { useNowTick } from '@/composables/useNowTick'
 
 const { t } = useI18n()
 
@@ -170,10 +171,10 @@ function onDeleteClick() {
 
 onUnmounted(() => clearTimeout(confirmDeleteTimer))
 
-// 计算时间差
+// 计算时间差（now 是共享的响应式时钟，否则文字冻结在挂载那一刻）
+const now = useNowTick()
 const timeAgo = computed(() => {
-  const now = Date.now()
-  const diff = now - props.lastActiveAt
+  const diff = now.value - props.lastActiveAt
 
   const minutes = Math.floor(diff / 60000)
   const hours = Math.floor(diff / 3600000)
