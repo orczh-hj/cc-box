@@ -174,6 +174,18 @@ pub fn read_session_messages(
         }
         Some(before) => {
             let (page, has_more) = page_before_text(text, limit, before);
+            // 空页 = 锚点（前端已加载的第一条）不在文件里：前端据此判定「已到开头」
+            // 并停止翻页，阅读器顶部直接显示欢迎卡片。正常翻到开头时最后一页非空，
+            // 走到这里属于异常——记下锚点与文件规模供排查
+            if page.is_empty() {
+                log::warn!(
+                    "[reader] page before anchor is empty: session={} anchor={} size={} start={}",
+                    session_id,
+                    before,
+                    size,
+                    start
+                );
+            }
             Ok(Some(SessionMessages { messages: page, has_more }))
         }
     }

@@ -472,6 +472,7 @@ class RemoteTransportImpl implements Transport {
     ws.onopen = () => {
       if (this.ws !== ws) return
       this.setConnState('authenticating')
+      const replaces = this._activeDesktopId ? getDesktop(this._activeDesktopId)?.replaces : undefined
       ws.send(
         JSON.stringify({
           type: 'hello',
@@ -480,6 +481,8 @@ class RemoteTransportImpl implements Transport {
           token: this.token,
           // 设备自动标签（桌面「设置-远程」已配对设备列表的默认显示名）
           name: deviceLabelFromUa(navigator.userAgent ?? ''),
+          // 本次配对替换掉的旧凭证（重新扫码）：桌面据此移除旧的已配对条目
+          ...(replaces ? { replaces } : {}),
         }),
       )
     }

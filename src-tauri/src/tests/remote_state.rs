@@ -1324,6 +1324,7 @@ async fn Controller_HelloOk控制权恒null() {
 
     state.handle_client_message(conn_a, &ClientMessage::Hello {
         name: None,
+        replaces: None,
         ver: 1,
         client: "web-test".into(),
         token: "t".into(),
@@ -1376,6 +1377,7 @@ async fn RemoteState_Hello_ViaRelay_已配对secret通过() {
     let (conn, mut rx) = setup_conn_via(&state, true);
     state.handle_client_message(conn, &ClientMessage::Hello {
         name: None,
+        replaces: None,
         ver: 1,
         client: "web".into(),
         token: format!("{}.{}", V2_DEVICE_ID, V2_SECRET),
@@ -1386,6 +1388,36 @@ async fn RemoteState_Hello_ViaRelay_已配对secret通过() {
     }
 }
 
+/// 同一浏览器重新扫码（新 secret 首次 hello，带 `replaces` 指出被替换的旧凭证）：
+/// 旧条目移除，「已配对设备」不因重扫多出一条
+#[tokio::test]
+async fn RemoteState_Hello_Replaces移除旧配对条目() {
+    let _cfg_lock = super::CONFIG_DIR_TEST_LOCK.lock();
+    let _cfg = TestConfigDirGuard::new("hello-relay-replaces");
+    setup_v2_config();
+    let new_secret = "fedcba9876543210fedcba9876543210";
+    crate::remote_client::persist_granted_secret(new_secret);
+
+    let state = RemoteState::new();
+    let (conn, mut rx) = setup_conn_via(&state, true);
+    state.handle_client_message(conn, &ClientMessage::Hello {
+        name: None,
+        replaces: Some(V2_SECRET.to_string()),
+        ver: 1,
+        client: "web".into(),
+        token: format!("{}.{}", V2_DEVICE_ID, new_secret),
+    });
+    match recv_timeout(&mut rx).await {
+        ServerMessage::HelloOk { .. } => {}
+        other => panic!("expected HelloOk, got {:?}", other),
+    }
+    assert_eq!(
+        crate::remote_client::paired_secrets_from_config(),
+        vec![new_secret.to_string()],
+        "旧凭证条目被新配对替换"
+    );
+}
+
 /// 局域网连接不触发 v2 校验（token 已在连接层完成等值校验，任意值直接通过）
 #[tokio::test]
 async fn RemoteState_Hello_Lan_不走v2校验() {
@@ -1393,6 +1425,7 @@ async fn RemoteState_Hello_Lan_不走v2校验() {
     let (conn, mut rx) = setup_conn_via(&state, false);
     state.handle_client_message(conn, &ClientMessage::Hello {
         name: None,
+        replaces: None,
         ver: 1,
         client: "web".into(),
         token: "any-lan-token".into(),
@@ -1417,6 +1450,7 @@ async fn RemoteState_Hello_ViaRelay_校验失败后拒绝后续消息() {
     // 假 secret 的 v2 token → 连接被移除（错误帧由 relay 经 client.kick 下发）
     state.handle_client_message(conn, &ClientMessage::Hello {
         name: None,
+        replaces: None,
         ver: 1,
         client: "web".into(),
         token: format!("{}.ffffffffffffffffffffffffffffffff", V2_DEVICE_ID),

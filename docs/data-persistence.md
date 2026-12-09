@@ -76,7 +76,7 @@
 | `remote.deviceId` / `deviceKey` / `deviceCode` | string | 中继设备身份、注册密钥、持久不变的设备码（刷新密钥只换前两者） |
 | `remote.retiredDeviceIds` | string[] | 刷新密钥后作废的历史 device_id（注册时上报中继） |
 | `remote.fileTransferMaxDirect` / `fileTransferMaxRelay` | number | 文件传输大小上限（字节，0=禁用） |
-| `remote.pairedDevices` | object[] | **已配对设备明细（正本）**：`{secret, pairedAt?, lastSeenAt?, autoLabel?, name?}`，时间为 Unix 毫秒；`autoLabel` 是浏览器 hello 上报的设备标签（首次连上记一次），`name` 是用户手动名（非空时优先显示）。LRU 上限 16，刷新密钥清空 |
+| `remote.pairedDevices` | object[] | **已配对设备明细（正本）**：`{secret, pairedAt?, lastSeenAt?, autoLabel?, name?}`，时间为 Unix 毫秒；`autoLabel` 是浏览器 hello 上报的设备标签（首次连上记一次），`name` 是用户手动名（非空时优先显示）。LRU 上限 16（超限淘汰最久未连接的，从未上线视同最久；刚固化的新条目不参与），刷新密钥清空；同一浏览器重新扫码时旧条目被新配对替换并沿用其名字 / 标签 / 配对时间（见 [remote/docs/protocol.md](../remote/docs/protocol.md)「配对与凭证入口」） |
 | `remote.pairedSecrets` | string[] | `pairedDevices` 的 secret 投影，每次同次写入；旧版本 CC-Box 只认这个字段做 token 校验 |
 
 `remote.pairedDevices` 的写入只走 `remote_server::mutate_paired_devices`（读-改-写全程持进程内锁 + 跨进程 `config.lock`）。依据现有值修改的配置写入一律用 `store::update_app_config_with`，不要「先 `get_app_config` 再 `update_app_config`」——两步之间的读不在锁内，Broker 与 GUI 并发写会丢更新（如把刚移除的设备写回）。旧版本 CC-Box 写配置时会整体替换 `remote` 段、抹掉 `pairedDevices`，新版读回时按 `pairedSecrets` 重建，只丢时间与标签、不丢配对。

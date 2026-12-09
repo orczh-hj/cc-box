@@ -417,7 +417,13 @@ async function pollCopyFollow() {
         copyMessages.value = [...current.slice(0, -1), ...page.messages.slice(idx)]
         return
       }
+      // 末尾那条在重取结果里找不到：翻出的历史被整批替换掉，记下现场
+      logMessage('warn', `[reader] follow lost tail, reloading: got=${page.messages.length} limit=${limit} loaded=${current.length}`)
       copyPaged = false
+    }
+    // 「还有更早」变成「已到开头」：阅读器顶部从此显示欢迎卡片，记下是哪次重取判的
+    if (copyHasMore.value && !page.hasMore) {
+      logMessage('info', `[reader] follow reached start: got=${page.messages.length} limit=${limit}`)
     }
     copyHasMore.value = page.hasMore
     copyMessages.value = page.messages.length ? page.messages : null
@@ -436,6 +442,7 @@ async function loadMoreCopy() {
   const first = copyMessages.value?.[0]
   if (!target || !first || copyLoading.value || !copyHasMore.value) return
   const seq = copySeq
+  const startedAt = Date.now()
   copyLoading.value = true
   try {
     // 翻页要解析整个文件，长会话给足时间
@@ -443,6 +450,10 @@ async function loadMoreCopy() {
     if (seq !== copySeq) return
     copyHasMore.value = page?.hasMore ?? false
     const more = page?.messages ?? []
+    // 「已到开头」：空页 / 应答为空都记下现场（阅读器顶部从此显示欢迎卡片）
+    if (!copyHasMore.value) {
+      logMessage('info', `[reader] loadMore reached start: got=${more.length} pageNull=${!page} anchor=${first.id} loaded=${copyMessages.value?.length ?? 0} cost=${Date.now() - startedAt}ms`)
+    }
     if (!more.length) return
     const current = copyMessages.value
     if (!current) return
@@ -452,8 +463,9 @@ async function loadMoreCopy() {
       copyMessages.value = [...fresh, ...current]
       copyPaged = true
     }
-  } catch {
+  } catch (err) {
     // 留给下次滚动重试
+    logMessage('warn', `[reader] loadMore failed: ${err} anchor=${first.id} cost=${Date.now() - startedAt}ms`)
   } finally {
     // 阅读器已重开时 loading 归新实例管，旧请求不动它
     if (seq === copySeq) copyLoading.value = false

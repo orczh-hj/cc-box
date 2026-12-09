@@ -297,4 +297,25 @@ describe('remote-transport 配对入口（hashchange）', () => {
     const saved = JSON.parse(store.get('ccbox-desktops') ?? '[]') as Array<{ token: string }>
     expect(saved.map(d => d.token)).toEqual([NEW_TOKEN])
   })
+
+  // 同一浏览器重扫（device_id 不变，只换了 secret）：hello 带上被替换的旧凭证，
+  // 桌面据此移除旧的已配对条目；页面重开后仍然带着（条目里记着，直到下次再被替换）
+  it('RemoteTransport_RePairHelloCarriesReplacedSecret_016', async () => {
+    const sameDeviceNew = `${'a'.repeat(32)}.${'d'.repeat(32)}`
+    connect(OLD_TOKEN)
+    pairResponse({ ok: true, token: sameDeviceNew })
+    navigate(`/#pair=${PAIR_CODE}`)
+    await new Promise(r => setTimeout(r, 0))
+    FakeWebSocket.SENT.length = 0
+    lastWs().serverOpen()
+
+    const hello = FakeWebSocket.SENT.find(m => m.type === 'hello') as { token: string; replaces?: string }
+    expect(hello.token).toBe(sameDeviceNew)
+    expect(hello.replaces).toBe('b'.repeat(32))
+
+    // 重新打开页面（只凭已存条目建连）：仍带着
+    FakeWebSocket.SENT.length = 0
+    connect(sameDeviceNew)
+    expect(FakeWebSocket.SENT.find(m => m.type === 'hello')).toMatchObject({ replaces: 'b'.repeat(32) })
+  })
 })

@@ -31,6 +31,9 @@ export interface StoredDesktop {
   /** 桌面端持久不变的设备码（hello.ok / 配对应答下发；旧桌面不下发）：刷新密钥后
    *  device_id 会变，但设备码不变——同一台电脑重新配对时据此替换旧条目 */
   deviceCode?: string
+  /** 重新配对时被换掉的旧凭证（中继 token 的 secret）：建连时随 hello 上报（replaces），
+   *  桌面据此移除旧的已配对条目。留在条目上，页面重开后仍然带着 */
+  replaces?: string
   savedAt: number
   lastUsedAt: number
 }
@@ -107,6 +110,9 @@ export function addDesktop(d: {
   const idx = list.findIndex(x => x.id === id)
   if (idx >= 0) {
     const prev = list[idx]
+    // 同一设备换了配对凭证（重新扫码）：记下被换掉的旧 secret，之后每次建连都随
+    // hello 上报（桌面删除旧条目是幂等的；LAN 静态 token 不是配对凭证，不参与）
+    const rotated = prev.token !== d.token && isRelayToken(prev.token)
     const merged: StoredDesktop = {
       ...prev,
       kind: d.kind,
@@ -114,6 +120,7 @@ export function addDesktop(d: {
       origin: d.origin.replace(/\/+$/, ''),
       ...(d.name ? { name: d.name } : {}),
       invalid: false,
+      ...(rotated ? { replaces: prev.token.slice(prev.token.indexOf('.') + 1) } : {}),
       lastUsedAt: now,
     }
     list[idx] = merged

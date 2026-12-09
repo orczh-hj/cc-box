@@ -70,6 +70,21 @@ describe('StoredDesktops 设备列表存储', () => {
     expect(d2.token).toBe(newToken)
     expect(d2.invalid).toBeFalsy()
     expect(listDesktops()).toHaveLength(1)
+    // 被换掉的旧凭证记下来：建连时告诉桌面「我替换了它」，桌面移除旧的已配对条目
+    // （否则每次重扫，「设置-远程」里就多一条同名的设备）
+    expect(d2.replaces).toBe('a3bb189e8f14ca27169d9a391f98a3ab')
+  })
+
+  // token 没变（重连 / 重新打开同一凭证）：不产生 replaces
+  it('StoredDesktops_同token重存不记replaces_010', () => {
+    const d = addDesktop({ kind: 'relay', token: RELAY_TOKEN, origin: 'https://orczh.top:8800' })
+    const again = addDesktop({ kind: 'relay', token: RELAY_TOKEN, origin: 'https://orczh.top:8800' })
+    expect(again.id).toBe(d.id)
+    expect(again.replaces).toBeUndefined()
+    // LAN 静态 token 不是配对凭证，不参与
+    const lan = addDesktop({ kind: 'lan', token: LAN_TOKEN, origin: 'http://192.168.1.5:8747' })
+    addDesktop({ kind: 'lan', token: LAN_TOKEN.slice(0, 62) + 'ff', origin: 'http://192.168.1.5:8747' })
+    expect(getDesktop(lan.id)?.replaces).toBeUndefined()
   })
 
   it('StoredDesktops_hello回填名称与失效标记_005', () => {

@@ -133,10 +133,51 @@ pub fn persist_granted_secret(secret: &str) {
         });
         if devices.len() > MAX_PAIRED_SECRETS {
             let drop_n = devices.len() - MAX_PAIRED_SECRETS;
-            devices.drain(..drop_n);
+            // 淘汰最久未连接的（从未上线视同最久），不按插入序：重扫留下的死条目
+            // 排在后头，按插入序会先把最早配对、仍在用的设备挤掉。刚追加的最后一条不参与
+            let mut order: Vec<usize> = (0..devices.len() - 1).collect();
+            order.sort_by_key(|&i| (devices[i].last_seen_at, i));
+            let mut victims: Vec<usize> = order.into_iter().take(drop_n).collect();
+            victims.sort_unstable();
+            for &i in victims.iter().rev() {
+                devices.remove(i);
+            }
         }
     }) {
         log::warn!("[remote] failed to persist paired secret: {}", e);
+    }
+}
+
+/// 同一浏览器重新配对后声明替换旧凭证（hello 的 `replaces`）：旧条目移除，新条目
+/// 沿用它的名字 / 标签 / 配对时间。每次扫码都是一次新配对（新 secret），桌面端
+/// 没有别的信息认出「同一台设备」；能说出旧 secret 即证明是它本人在换凭证
+/// （secret 不可猜）。旧条目不存在、形态不合法或就是新条目 → no-op
+pub fn replace_paired_device(old: &str, new: &str) {
+    if old == new || !is_32_hex(old) {
+        return;
+    }
+    if let Err(e) = crate::remote_server::mutate_paired_devices(|devices| {
+        let Some(new_i) = devices.iter().position(|d| d.secret == new) else {
+            return;
+        };
+        let Some(old_i) = devices.iter().position(|d| d.secret == old) else {
+            return;
+        };
+        let old = devices.remove(old_i);
+        let entry = &mut devices[if old_i < new_i { new_i - 1 } else { new_i }];
+        if entry.name.is_none() {
+            entry.name = old.name;
+        }
+        if entry.auto_label.is_none() {
+            entry.auto_label = old.auto_label;
+        }
+        // 配对时间是「这台设备最初配对」的时间：新条目固化时写的是刚才，有旧的就用旧的
+        entry.paired_at = old.paired_at.or(entry.paired_at);
+        if entry.last_seen_at.is_none() {
+            entry.last_seen_at = old.last_seen_at;
+        }
+    }) {
+        log::warn!("[remote] failed to replace paired device: {}", e);
     }
 }
 

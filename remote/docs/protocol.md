@@ -15,7 +15,7 @@
 
 | type | 字段 | 说明 |
 |---|---|---|
-| `hello` | `ver, client, token, name?` | 认证握手。token 三种：局域直连 = 桌面静态 token（连接层等值校验）；中继 = token v2 `<device_id>.<secret>`（relay 按前缀路由，**secret 由桌面 Hello 分支校验**——命中配对 pending 时固化为持久设备，LRU 上限 16）；**下载票据** = `<device_id>.<ticket>`（同格式复用 relay 路由，桌面命中票据表即建立受限会话，只允许 `file_download_ticket_chunk` 与 `ping`）。`name` 为浏览器端由 userAgent 推导的设备标签（如 `iPhone · Safari`，可选，旧手机不发）：桌面在该设备尚无标签时记为默认显示名，用户手动改过的名字不被覆盖 |
+| `hello` | `ver, client, token, name?` | 认证握手。token 三种：局域直连 = 桌面静态 token（连接层等值校验）；中继 = token v2 `<device_id>.<secret>`（relay 按前缀路由，**secret 由桌面 Hello 分支校验**——命中配对 pending 时固化为持久设备，LRU 上限 16）；**下载票据** = `<device_id>.<ticket>`（同格式复用 relay 路由，桌面命中票据表即建立受限会话，只允许 `file_download_ticket_chunk` 与 `ping`）。`name` 为浏览器端由 userAgent 推导的设备标签（如 `iPhone · Safari`，可选，旧手机不发）：桌面在该设备尚无标签时记为默认显示名，用户手动改过的名字不被覆盖；`replaces` 为这次配对替换掉的旧凭证（token v2 的 secret，可选）：同一浏览器重新扫码后随每次 hello 上报，桌面移除旧条目、新条目沿用其名字与配对时间（见下方「同一浏览器重新扫码」） |
 | `sessions.list` | `{}` | 拉取运行中会话列表 |
 | `projects.list` | `{}` | 可操作项目白名单（Claude 已运行项目 + 显式授权项目 `config.authorizedProjects`，隐藏过滤、去重） |
 | `session.create` | `path, sessionId?, skipPermissions?, customArgs?, instanceId?` | 新建（无 sessionId）或恢复（--resume sessionId）会话。白名单 = Claude 已运行项目（~/.claude/projects 扫描）**或显式授权项目**（打开项目 = 授权：任一端打开项目时前端对未知项目调 `authorize_project` 写入 config.authorizedProjects——否则全新项目远程首次建会话必被拒，与桌面不一致）。`instanceId`（可选）为窗口路由：Broker 按此转发到对应 GUI 成员；不带 = 路由到最近注册的默认成员，无成员时返回 `session.create.failed` |
@@ -65,6 +65,7 @@
 - **连接码一经提交即被消费**，设备离线时也一样（relay 先移除码再查设备在线）。因此任何配对失败的指导都是「更新连接码后重扫」，不能重试同一个码
 - **中继下「刷新密钥」立即提示**：桌面端把旧 device_id 记入 `retiredDeviceIds`（持久保存，每次注册用 `retiredIds` 上报），relay 对名单内身份的 hello 回 `device.status {online:false, rotated:true}`，前端停止重连、按 `identity-rotated` 给重扫指导。名单是 relay 内存态，重启后桌面重新注册即恢复；恢复前的窗口仍是普通离线
 - **设备码（`deviceCode`）识别同一台电脑**：桌面端生成一次、永不变（刷新密钥也不换），经 `hello.ok.deviceCode` 与 `/api/pair` 应答的 `deviceCode` 下发。手机把它记在设备条目上，同 origin 下设备码相同的旧条目被新条目取代——刷新密钥后重新配对不会出现两台「主机」。旧桌面不下发，旧条目在下次连上后才拿到设备码
+- **同一浏览器重新扫码不重复占位**：每次扫码都是一次新配对（新 secret），桌面端认不出「同一台设备」。手机端覆盖同设备的旧条目时把旧 token 的 secret 记在条目上（`replaces`），之后每次 hello 都带上；桌面收到后移除旧条目，新条目沿用旧条目的手动名字 / 自动标签 / 配对时间（`remote_client::replace_paired_device`，旧条目不存在时 no-op）。能说出旧 secret 即证明是它本人在换凭证。覆盖不了的情况：浏览器凭证已被清掉（站点数据被清理）后的重扫——那时手机自己也不知道上一条是谁，旧条目仍需手动移除。relay 把 hello 当原始 JSON 透传，不用更新
 
 无消息结构变更（`hello.ok` 新增可选字段，旧端忽略）。
 

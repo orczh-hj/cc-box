@@ -9,6 +9,7 @@ use tokio::sync::mpsc;
 use crate::remote_client::{
     judge_relay_token, kick_relay_client, new_pending_secret, paired_secrets_from_config,
     persist_granted_secret, record_paired_device_label, refresh_pair_code, remove_paired_device,
+    replace_paired_device,
     rename_paired_device, rotate_identity, sanitize_auto_label, verify_relay_token,
     verify_relay_token_secret, BRIDGED_CONNS, DEVICE_TX, MAX_PAIRED_SECRETS, PENDING_SECRETS,
     PENDING_SECRET_TTL, RELAY, TokenVerdict,
@@ -223,6 +224,7 @@ async fn RemovePairedDevice_DropsItsConns_8() {
         conn_a,
         &cc_box_remote_protocol::ClientMessage::Hello {
             name: None,
+            replaces: None,
             ver: 1,
             client: "web".into(),
             token: format!("{}.{}", TEST_DEVICE_ID, TEST_SECRET),
@@ -232,6 +234,7 @@ async fn RemovePairedDevice_DropsItsConns_8() {
         conn_b,
         &cc_box_remote_protocol::ClientMessage::Hello {
             name: None,
+            replaces: None,
             ver: 1,
             client: "web".into(),
             token: format!("{}.{}", TEST_DEVICE_ID, other),
@@ -330,6 +333,7 @@ async fn PairedDevice_ChangeEvent_11() {
         conn_relay,
         &cc_box_remote_protocol::ClientMessage::Hello {
             name: Some("iPhone · Safari".into()),
+            replaces: None,
             ver: 1,
             client: "web".into(),
             token: format!("{}.{}", TEST_DEVICE_ID, TEST_SECRET),
@@ -434,6 +438,72 @@ fn RelaySecret_Granted_PersistIdempotent_8() {
     PENDING_SECRETS.lock().clear();
 }
 
+/// LRU 超限时淘汰最久未连接的，不按插入序：最早配对、一直在用的设备不该被
+/// 后来重扫产生、从未上线的条目挤掉（按插入序淘汰时它排最前）
+#[test]
+fn RelaySecret_Lru_DropsLeastRecentlySeen_9() {
+    let _g = TEST_LOCK.lock();
+    let _cfg_lock = crate::tests::CONFIG_DIR_TEST_LOCK.lock();
+    let _cfg = crate::tests::TestConfigDirGuard::new("relay-lru-seen");
+    PENDING_SECRETS.lock().clear();
+
+    let oldest_in_use = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let dead = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    persist_granted_secret(oldest_in_use);
+    persist_granted_secret(dead);
+    // 最早配对的那台最近连过；另一台是重扫留下的、从未上线
+    crate::remote_server::mutate_paired_devices(|devices| {
+        devices[0].last_seen_at = Some(1_767_225_600_000);
+    })
+    .unwrap();
+    for i in 0..(MAX_PAIRED_SECRETS - 1) {
+        persist_granted_secret(&format!("{:032x}", i));
+    }
+
+    let persisted = paired_secrets_from_config();
+    assert_eq!(persisted.len(), MAX_PAIRED_SECRETS, "应淘汰到上限");
+    assert!(
+        persisted.contains(&oldest_in_use.to_string()),
+        "最早配对、最近连过的设备保留"
+    );
+    assert!(!persisted.contains(&dead.to_string()), "从未上线的条目淘汰");
+    PENDING_SECRETS.lock().clear();
+}
+
+/// 同一浏览器重新配对（hello.replaces 声明旧凭证）：旧条目移除、列表不再重复，
+/// 新条目沿用旧条目的名字 / 标签 / 配对时间；旧条目不存在或指向自己时不动
+#[test]
+fn PairedDevice_Replace_MergesIntoNew_10() {
+    let _g = TEST_LOCK.lock();
+    let _cfg_lock = crate::tests::CONFIG_DIR_TEST_LOCK.lock();
+    let _cfg = crate::tests::TestConfigDirGuard::new("paired-replace");
+    PENDING_SECRETS.lock().clear();
+
+    let old = "cccccccccccccccccccccccccccccccc";
+    persist_granted_secret(old);
+    persist_granted_secret(TEST_SECRET);
+    crate::remote_server::mutate_paired_devices(|devices| {
+        devices[0].name = Some("我的手机".into());
+        devices[0].paired_at = Some(1_700_000_000_000);
+        devices[0].auto_label = Some("Android · WeChat".into());
+    })
+    .unwrap();
+
+    replace_paired_device(old, TEST_SECRET);
+    let devices = crate::remote_server::load_paired_devices();
+    assert_eq!(devices.len(), 1, "旧条目移除，列表不再重复");
+    assert_eq!(devices[0].secret, TEST_SECRET);
+    assert_eq!(devices[0].name.as_deref(), Some("我的手机"), "手动名字沿用");
+    assert_eq!(devices[0].paired_at, Some(1_700_000_000_000), "配对时间沿用");
+    assert_eq!(devices[0].auto_label.as_deref(), Some("Android · WeChat"));
+
+    // 旧条目已不存在 / 指向自己：不动
+    replace_paired_device(old, TEST_SECRET);
+    replace_paired_device(TEST_SECRET, TEST_SECRET);
+    assert_eq!(crate::remote_server::load_paired_devices().len(), 1);
+    PENDING_SECRETS.lock().clear();
+}
+
 // ==================== client.kick（校验失败踢连接） ====================
 
 /// kick 帧：本地 conn_id 经 BRIDGED_CONNS 反查 relay conn_id，
@@ -495,6 +565,7 @@ async fn HelloVerifyFail_SendsKickFrame_1() {
         conn,
         &cc_box_remote_protocol::ClientMessage::Hello {
             name: None,
+            replaces: None,
             ver: 1,
             client: "web".into(),
             // 前缀正确但 secret 未配对（伪造）

@@ -13,7 +13,7 @@ import {
 } from '@/api/tauri'
 import { useAppStore } from './app'
 import { buildSearchRegex } from '@/utils/highlight'
-import type { SessionSearchResult } from '@/types'
+import type { SessionSearchResult, SessionInfo } from '@/types'
 
 // ==================== Tab-Centric 数据模型 ====================
 
@@ -375,9 +375,11 @@ export const useSessionStore = defineStore('session', () => {
     const projectPath = tab.projectPath
     const ptyId = tab.ptyId
 
-    // 先删除 tab，UI 立即更新；Tab 携带的会话信息并入近期会话缓存
+    // 先删除 tab，UI 立即更新；Tab 携带的会话信息并入近期会话缓存，
+    // 同时回到项目「历史」列表（缓存里还没有它：新建 / --resume 换 id 的会话）
     tabs.delete(tabId)
     refreshRecentSessionsFromBackend()
+    void syncHistory(projectPath)
 
     if (activeTabId.value === tabId) {
       // 关闭当前活跃标签后，聚焦到同项目的相邻标签
@@ -410,6 +412,7 @@ export const useSessionStore = defineStore('session', () => {
       }
     })
     refreshRecentSessionsFromBackend()
+    void syncHistory(projectPath)
 
     if (activeTabId.value && !tabs.has(activeTabId.value)) {
       activeTabId.value = null
@@ -443,6 +446,7 @@ export const useSessionStore = defineStore('session', () => {
     }
 
     refreshRecentSessionsFromBackend()
+    void syncHistory(projectPath)
 
     for (const ptyId of ptyIds) {
       ptyKill(ptyId).catch(() => {})
@@ -578,6 +582,14 @@ export const useSessionStore = defineStore('session', () => {
 
   const BATCH_SIZE = 20
 
+  /** 后端会话信息 → 历史缓存条目 */
+  const toHistory = (s: SessionInfo): HistorySession => ({
+    sessionId: s.sessionId,
+    name: s.name,
+    projectPath: s.projectPath,
+    lastActiveAt: s.lastActiveAt,
+  })
+
   /**
    * 加载历史会话（项目级缓存 + 去重 + 不提前清空）
    */
@@ -587,12 +599,30 @@ export const useSessionStore = defineStore('session', () => {
 
     // 缓存命中且非强制刷新，直接返回
     if (!force && historyCacheMap.has(projectPath)) return
-    // 去重：已在加载同一项目
+    await fetchHistory(projectPath)
+  }
+
+  /**
+   * 关闭 Tab 后同步项目历史缓存：缓存只在进入项目时加载，之后新建（或 --resume
+   * 换了 id）的会话不在里面，Tab 一关本该回到「历史」却要手动刷新才出现。
+   * 只重拉已加载过的项目；静默——不切当前展示的项目、不置 loading，全部到齐
+   * 才写缓存，列表不闪
+   */
+  async function syncHistory(projectPath: string) {
+    if (!historyCacheMap.has(projectPath)) return
+    await fetchHistory(projectPath, true)
+  }
+
+  /** 拉取项目的全部会话写入缓存。`quiet` = 后台同步（见 syncHistory） */
+  async function fetchHistory(projectPath: string, quiet = false) {
+    // 去重：已在加载同一项目（在途那次同样读得到刚释放的会话）
     if (inflightLoadProject.value === projectPath) return
 
     inflightLoadProject.value = projectPath
-    isLoading.value = true
-    isLoadingMore.value = false
+    if (!quiet) {
+      isLoading.value = true
+      isLoadingMore.value = false
+    }
 
     try {
       // 请求 BATCH_SIZE + 1 条来判断是否有更多
@@ -600,40 +630,25 @@ export const useSessionStore = defineStore('session', () => {
       const hasMore = firstBatch.length > BATCH_SIZE
       const firstPage = hasMore ? firstBatch.slice(0, BATCH_SIZE) : firstBatch
 
-      const mapped = firstPage
-        .map(s => ({
-          sessionId: s.sessionId,
-          name: s.name,
-          projectPath: s.projectPath,
-          lastActiveAt: s.lastActiveAt,
-        }))
-        .sort((a, b) => b.lastActiveAt - a.lastActiveAt)
+      let allSessions = firstPage.map(toHistory).sort((a, b) => b.lastActiveAt - a.lastActiveAt)
 
       // 数据就绪后才写入缓存（不提前清空）
-      historyCacheMap.set(projectPath, mapped)
-      isLoading.value = false
+      if (!quiet) historyCacheMap.set(projectPath, allSessions)
 
       if (hasMore) {
-        isLoadingMore.value = true
+        if (!quiet) isLoadingMore.value = true
         let offset = BATCH_SIZE
-        let allSessions = [...mapped]
         while (true) {
           const batch = await getSessions(projectPath, BATCH_SIZE, offset)
           if (batch.length === 0) break
-          const more = batch
-            .map(s => ({
-              sessionId: s.sessionId,
-              name: s.name,
-              projectPath: s.projectPath,
-              lastActiveAt: s.lastActiveAt,
-            }))
-          allSessions = [...allSessions, ...more]
-            .sort((a, b) => b.lastActiveAt - a.lastActiveAt)
+          allSessions = [...allSessions, ...batch.map(toHistory)].sort((a, b) => b.lastActiveAt - a.lastActiveAt)
           offset += batch.length
           if (batch.length < BATCH_SIZE) break
         }
         historyCacheMap.set(projectPath, allSessions)
         isLoadingMore.value = false
+      } else if (quiet) {
+        historyCacheMap.set(projectPath, allSessions)
       }
     } catch (err) {
       console.error('[SessionStore] loadHistorySessions failed:', err)
@@ -785,6 +800,7 @@ export const useSessionStore = defineStore('session', () => {
 
     // History
     loadHistorySessions,
+    syncHistory,
     invalidateHistoryCache,
     removeHistorySession,
 

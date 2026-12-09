@@ -152,6 +152,57 @@ describe('session store', () => {
       spy.mockRestore()
     })
 
+    // 历史 bug：项目历史缓存只在进入项目时加载，之后新建的会话关闭后不出现在
+    // 历史里（要手动刷新才有）——关闭后同步一次缓存
+    it('CloseTab_SyncsHistory_002', async () => {
+      const mockGetSessions = vi.mocked(getSessions)
+      mockGetSessions.mockReset().mockResolvedValue([])
+      // 进入项目时的缓存：这个会话还没有
+      mockGetSessions.mockResolvedValueOnce([])
+      const store = useSessionStore()
+      await store.loadHistorySessions('/project')
+      const tabId = store.createTab('/project', { sessionId: 'sess-new' })
+      store.setTabPty(tabId, 'pty-new')
+      expect(store.historySessions).toHaveLength(0)
+
+      // 关闭时会话文件已落盘
+      mockGetSessions.mockResolvedValueOnce([
+        { sessionId: 'sess-new', name: '新会话', projectPath: '/project', lastActiveAt: 10 } as never,
+      ])
+      await store.closeTab(tabId)
+      await vi.waitFor(() => expect(store.historySessions.map(s => s.sessionId)).toEqual(['sess-new']))
+      mockGetSessions.mockReset().mockResolvedValue([])
+    })
+
+    // 关闭的 Tab 属于别的项目（远程联动关闭）：只同步那个项目的缓存，
+    // 当前展示的历史列表不跟着切过去
+    it('CloseTab_SyncsOtherProject_KeepsShownProject_003', async () => {
+      const mockGetSessions = vi.mocked(getSessions)
+      mockGetSessions.mockReset().mockResolvedValue([])
+      const info = (sessionId: string, projectPath: string) => ({ sessionId, name: sessionId, projectPath, lastActiveAt: 1 }) as never
+      mockGetSessions
+        .mockResolvedValueOnce([info('s-shown', '/a')])
+        .mockResolvedValueOnce([info('s-other', '/b')])
+      const store = useSessionStore()
+      await store.loadHistorySessions('/a')
+      await store.loadHistorySessions('/b')
+      await store.loadHistorySessions('/a')
+      expect(store.historySessions.map(s => s.sessionId)).toEqual(['s-shown'])
+
+      const tabId = store.createTab('/b', { sessionId: 's-closed' })
+      mockGetSessions.mockResolvedValueOnce([info('s-closed', '/b'), info('s-other', '/b')])
+      await store.closeTab(tabId)
+      // 同步在后台进行，期间展示的还是 /a 的历史
+      expect(store.historySessions.map(s => s.sessionId)).toEqual(['s-shown'])
+      // /b 的缓存已更新：切过去看能见到刚关闭的会话（缓存命中，不再发请求）
+      await vi.waitFor(async () => {
+        await store.loadHistorySessions('/b')
+        expect(store.historySessions.map(s => s.sessionId)).toEqual(['s-closed', 's-other'])
+      })
+      expect(mockGetSessions).toHaveBeenCalledTimes(3)
+      mockGetSessions.mockReset().mockResolvedValue([])
+    })
+
     // PTY 自然退出（handlePtyExit）同样触发重拉
     it('PtyExit_ReloadsRecent_002', async () => {
       const appStore = useAppStore()

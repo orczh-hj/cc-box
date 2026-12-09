@@ -603,6 +603,7 @@ function onClick(e: MouseEvent) {
   align-items: baseline;
   gap: 2px 8px;
   color: var(--text-secondary);
+  overflow-wrap: anywhere;
 }
 
 .tv-group-dot {
@@ -615,7 +616,9 @@ function onClick(e: MouseEvent) {
   min-width: 0;
 }
 
+/* 行尾的路径 / 搜索模式可能很长：允许收缩，否则会把阅读器撑出横向滚动 */
 .tv-group-hint {
+  min-width: 0;
   color: var(--text-tertiary);
 }
 
@@ -754,19 +757,30 @@ function onClick(e: MouseEvent) {
   list-style-type: lower-roman;
 }
 
-/* 独行公式：正文字色、稍大、居中，右上角浮一个复制 LaTeX 的键。
-   不给容器开 overflow：复制键浮在上方一截会被算成溢出，Windows 上每个公式都会出滚动条；
-   长公式的横向滚动由 KaTeX 自带的 .katex-display（overflow-x: auto）负责 */
+/* 独行公式：正文字色、稍大，右上角浮一个复制 LaTeX 的键。
+   公式是不可折行的整体，KaTeX 0.19 的样式表又不带 overflow——长公式会把阅读器
+   整个撑出横向滚动，所以横向滚动开在这里（滚动条只出现在公式块内）。
+   纵向不滚：KaTeX 给读屏软件准备的隐藏 MathML 比可见部分高出几像素，
+   会被算成纵向溢出，桌面端每个长公式都多一条纵向滚动条（可见部分不超出容器） */
 .tv :deep(.md-body .md-formula) {
   position: relative;
   display: block;
   margin: 0 0 10px;
+  overflow: auto hidden;
   color: var(--text-primary);
   font-size: 1.12em;
 }
 
+/* 居中靠 auto 外边距：公式比容器宽时外边距归零、从左缘起，整条都滚得到
+   （text-align / justify-content 的居中会让左半截滚不到） */
 .tv :deep(.md-body .md-formula .katex-display) {
+  display: flex;
   margin: 0;
+}
+
+.tv :deep(.md-body .md-formula .katex-display > .katex) {
+  flex: none;
+  margin: 0 auto;
 }
 
 /* 复制键要盖在公式上面：KaTeX 的 .katex-html 是 position: relative 且在 DOM 里排在
@@ -776,6 +790,12 @@ function onClick(e: MouseEvent) {
   top: -10px;
   right: 0;
   z-index: 1;
+}
+
+/* 复制键的触屏扩展区只向左、向上扩：容器开了横向滚动，向右 / 向下超出会被算成
+   滚动溢出，每个公式都多出一条滚动条（向上、向左超出不计入滚动区域） */
+.tv :deep(.md-body .md-formula > .md-copy::after) {
+  inset: -8px 0 0 -8px;
 }
 
 .tv :deep(.md-body li) {

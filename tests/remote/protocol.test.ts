@@ -41,15 +41,18 @@ describe('Remote_ProtocolContract_字段值保真', () => {
       client: 'web-1.0.0',
       token: expect.any(String),
       name: 'iPhone · Safari',
+      replaces: '0123456789abcdef0123456789abcdef',
     })
   })
 
-  it('hello 的 name 可缺省（旧手机不发）', () => {
+  it('hello 的 name / replaces 可缺省（旧手机不发）', () => {
     const msg = parseClientMessage({ type: 'hello', ver: 1, client: 'web-1.0.0', token: 'abc' })
     expect(msg).toEqual({ type: 'hello', ver: 1, client: 'web-1.0.0', token: 'abc' })
     // name 非字符串/空串 → 视为未上报
     expect(parseClientMessage({ type: 'hello', ver: 1, client: 'web-1.0.0', token: 'abc', name: 42 })).not.toHaveProperty('name')
     expect(parseClientMessage({ type: 'hello', ver: 1, client: 'web-1.0.0', token: 'abc', name: '' })).not.toHaveProperty('name')
+    // replaces 同理
+    expect(parseClientMessage({ type: 'hello', ver: 1, client: 'web-1.0.0', token: 'abc', replaces: '' })).not.toHaveProperty('replaces')
   })
 
   it('sessions 列表条目字段完整', () => {
