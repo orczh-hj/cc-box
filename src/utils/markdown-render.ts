@@ -87,8 +87,8 @@ function katexOk(tex: string, display: boolean): boolean {
   }
 }
 
-/** 独行公式：KaTeX 块级渲染，右上角带一个复制 LaTeX 源码的键（图标同代码块的复制键；
- *  复制后的反馈不一样，见 TranscriptView 的 .md-formula-copy） */
+/** 独行公式：KaTeX 块级渲染，右上角带一个复制 LaTeX 源码的键（图标与点击后的反馈
+ *  都同代码块的复制键） */
 function renderDisplayMath(tex: string): string {
   return (
     `<span class="md-formula">`

@@ -35,6 +35,7 @@
           <span class="tv-dot" data-nosel>{{ dot }}</span>
           <button
             class="tv-btn"
+            :class="{ 'is-copied': copiedKey === key(m, i) }"
             data-nosel
             :aria-label="t('copyReaderCopyBlock')"
             @click.stop="flashCopy(b.text, key(m, i))"
@@ -563,6 +564,11 @@ function onClick(e: MouseEvent) {
   background: var(--hover-bg);
 }
 
+/* 复制成功：换成打勾并变绿，与代码块 / 公式的复制键同一套反馈 */
+.tv-btn.is-copied {
+  color: var(--status-success);
+}
+
 /* ===== 思考 ===== */
 
 .tv-think {
@@ -716,14 +722,7 @@ function onClick(e: MouseEvent) {
   overflow-wrap: anywhere;
 }
 
-/* 行内公式文字用蓝色（终端里的做法）；块级公式不变 */
-.tv :deep(.md-body .katex) {
-  color: var(--accent-secondary);
-}
-
-.tv :deep(.md-body .katex-display .katex) {
-  color: inherit;
-}
+/* 行内公式与正文同色（只有行内代码带色）；终端里行内公式是蓝色，这里不跟 */
 
 .tv :deep(.md-body > :first-child) {
   margin-top: 0;
@@ -919,11 +918,6 @@ function onClick(e: MouseEvent) {
   cursor: pointer;
 }
 
-/* 公式的复制键：复制后图标不变（不换成带颜色的勾），只是加深一下 */
-.tv :deep(.md-formula-copy[data-copied="1"]) {
-  color: var(--text-primary);
-}
-
 .tv :deep(.md-copy::before) {
   content: '';
   width: 14px;
@@ -933,13 +927,14 @@ function onClick(e: MouseEvent) {
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='black' stroke-width='1.4' d='M5.5 5.5V3.2c0-.7.5-1.2 1.2-1.2h6.1c.7 0 1.2.5 1.2 1.2v6.1c0 .7-.5 1.2-1.2 1.2h-2.3M3.2 5.5h6.1c.7 0 1.2.5 1.2 1.2v6.1c0 .7-.5 1.2-1.2 1.2H3.2c-.7 0-1.2-.5-1.2-1.2V6.7c0-.7.5-1.2 1.2-1.2z'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 
-/* 复制成功：图标换成打勾（脚本在按钮上设 data-copied，1.5 秒后移除）。
-   公式的复制键不在此列（见下方 .md-formula-copy） */
-.tv :deep(.md-copy:not(.md-formula-copy)[data-copied="1"]) {
+/* 复制成功：图标换成绿色打勾（脚本在按钮上设 data-copied，1.5 秒后移除）。
+   阅读器里所有复制键反馈一致——公式的复制键曾只把图标加深一点，和其余的不一样，
+   看起来像点了没反应 */
+.tv :deep(.md-copy[data-copied="1"]) {
   color: var(--status-success);
 }
 
-.tv :deep(.md-copy:not(.md-formula-copy)[data-copied="1"]::before) {
+.tv :deep(.md-copy[data-copied="1"]::before) {
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='M3 8.5l3.2 3.2L13 5'/%3E%3C/svg%3E") center / contain no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='M3 8.5l3.2 3.2L13 5'/%3E%3C/svg%3E") center / contain no-repeat;
 }
