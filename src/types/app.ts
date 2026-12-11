@@ -26,8 +26,6 @@ export interface AppConfig {
   defaultCustomArgs?: string
   theme?: 'light' | 'dark'
   fontSize?: number
-  /** 浏览器/手机端独立字号（缺省回退 fontSize） */
-  remoteFontSize?: number
   autoConnectIde?: boolean
   hiddenProjects?: string[]
   lastOpenedProject?: string
@@ -37,6 +35,8 @@ export interface AppConfig {
   remote?: RemoteConfig
   /** 自动更新：有新版本时自动下载，零窗口时自动安装（缺省视为 true） */
   autoUpdate?: boolean
+  /** 打赏引导（首页咖啡图标）：上次打开关于页的时间 */
+  donateNudge?: { lastOpenedAt?: number }
 }
 
 export interface RemoteConfig {

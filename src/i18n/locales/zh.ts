@@ -487,6 +487,8 @@
   titlePlugins: 'Plugins',
   titleFiles: '文件传输',
   titleSettings: '设置 ({key})',
+  donateNudgeTitle: '请作者喝杯咖啡',
+  appearanceScopeHint: '外观更改立即作用于当前窗口；其他窗口与设备重启后生效',
   titleOpenFolder: '打开文件夹',
 
   // Sessions panel

@@ -61,9 +61,6 @@ pub struct AppConfig {
     pub theme: Option<String>,
     #[serde(rename = "fontSize")]
     pub font_size: Option<u16>,
-    /// 浏览器/手机端独立字号（与桌面 fontSize 分开保存；缺省时回退 fontSize）
-    #[serde(rename = "remoteFontSize", default)]
-    pub remote_font_size: Option<u16>,
     #[serde(rename = "autoConnectIde")]
     pub auto_connect_ide: Option<bool>,
     #[serde(rename = "hiddenProjects")]
@@ -91,6 +88,17 @@ pub struct AppConfig {
     /// 自动更新：有新版本时自动下载，零窗口时自动安装（缺省视为 true）
     #[serde(rename = "autoUpdate", default)]
     pub auto_update: Option<bool>,
+    /// 打赏引导（首页咖啡图标）：记录上次打开关于页的时间，7 天内图标保持
+    /// 静态，之后恢复动态摇晃
+    #[serde(rename = "donateNudge", default)]
+    pub donate_nudge: Option<DonateNudge>,
+}
+
+/// 打赏引导状态
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DonateNudge {
+    pub last_opened_at: Option<u64>,
 }
 
 /// 用户添加的市场记录（CC-Box 自己的列表，非 Claude 注册表）

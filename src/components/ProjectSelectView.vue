@@ -132,6 +132,43 @@
             <button v-if="!isTauriEnv" class="header-btn" @click="openDeviceSwitcher()" :title="t('deviceSwitchTitle')">
               <img src="@/assets/icons/desktop.svg" alt="Devices" />
             </button>
+            <!-- 打赏引导（请作者喝杯咖啡）：距上次打开关于页 ≥7 天时动态
+                 （进入首页摇晃一次），点击后打开设置 → 关于并记 7 天静默 -->
+            <button
+              class="header-btn donate-btn"
+              :class="{ sway: donateSway }"
+              :title="t('donateNudgeTitle')"
+              :aria-label="t('donateNudgeTitle')"
+              @click="handleDonateClick"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none">
+                <!-- Saucer -->
+                <ellipse class="saucer" cx="11.5" cy="20.5" rx="10" ry="2.5"/>
+                <g class="coffee-body">
+                  <!-- Handle -->
+                  <path class="cup" fill-rule="evenodd"
+                        d="M18 9h2a3.5 3.5 0 0 1 0 7h-3v-2h3 a1.5 1.5 0 0 0 0-3h-2V9Z"/>
+                  <!-- Cup body -->
+                  <path class="cup"
+                        d="M3 9.5h16l-1.2 6.8 C17.3 19.2 14.8 21 11 21 s-6.3-1.8-6.8-4.7L3 9.5Z"/>
+                  <!-- Cup rim -->
+                  <ellipse class="cup" cx="11" cy="9.5" rx="8" ry="3.8"/>
+                  <!-- Coffee surface -->
+                  <ellipse class="liquid" cx="11" cy="9.5" rx="6.5" ry="2.8"/>
+                  <!-- Heart-shaped latte art -->
+                  <path class="foam"
+                        d="M11 11.6 C9.8 10.9 7.5 10.1 7.5 9.1 C7.5 7.8 10 7.8 11 9 C12 7.8 14.5 7.8 14.5 9.1 C14.5 10.1 12.2 10.9 11 11.6Z"/>
+                  <!-- Soft ceramic highlight -->
+                  <path class="foam" opacity="0.35"
+                        d="M5.3 13.2Q6.2 13.6 7.3 13.8 L8 17.5Q6.2 17 5.9 15.6Z"/>
+                </g>
+                <!-- Steam -->
+                <g class="steam" opacity="0.85">
+                  <path d="M8 5.2C4.8 3.2 9.5 2.4 7.8 0.5 C12 2.8 7 3.6 8 5.2Z"/>
+                  <path d="M13.5 4.8C10.5 2.9 15 2 13.3 0 C17.5 2.3 12.5 3.2 13.5 4.8Z"/>
+                </g>
+              </svg>
+            </button>
             <button class="settings-btn" @click="handleSettingsClick" :title="t('titleSettings', { key: ctrl + '+,' })">
               <img src="@/assets/icons/settings.svg" alt="Settings" />
               <span v-if="sidebarStore.updateAvailable" class="update-badge"></span>
@@ -288,7 +325,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { useSessionStore } from '@/stores/session'
@@ -504,6 +541,31 @@ function handleSettingsClick() {
   } else {
     sidebarStore.openSettings()
   }
+}
+
+// ---- 打赏引导（咖啡图标） ----
+
+/** 静默期：点击后图标保持静态的天数 */
+const DONATE_NUDGE_INTERVAL = 7 * 24 * 3600 * 1000
+
+/** 距上次打开关于页是否已过静默期（过了 = 图标恢复动态） */
+const donateDynamic = computed(
+  () => Date.now() - appStore.donateLastOpenedAt >= DONATE_NUDGE_INTERVAL,
+)
+
+/** 进入首页时摇晃一次（1.3s 后静止，不持续循环——持续动画是余光里的干扰源） */
+const donateSway = ref(false)
+
+onMounted(() => {
+  if (!donateDynamic.value) return
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  donateSway.value = true
+  window.setTimeout(() => { donateSway.value = false }, 1300)
+})
+
+function handleDonateClick() {
+  void appStore.markDonateNudgeOpened()
+  sidebarStore.openSettings('about')
 }
 
 function handleProjectScroll() {
@@ -960,6 +1022,65 @@ async function handleSaveDefault() {
 .settings-btn img {
   width: 18px;
   height: 18px;
+}
+
+/* 打赏引导咖啡图标（彩色小插画，非单色工具图标）：配色按主题分两套，
+ * class 来自 SVG（cup/liquid/foam/saucer/steam）；摇晃只出现在进入首页的
+ * 一次（.sway 挂上 1.3s 后由脚本移除），平时完全静态 */
+.donate-btn svg {
+  width: 20px;
+  height: 20px;
+  overflow: visible;
+}
+
+.donate-btn .cup { fill: #c98245; }
+.donate-btn .liquid { fill: #653820; }
+.donate-btn .foam { fill: #fff0d4; }
+.donate-btn .saucer { fill: #e8b96b; }
+.donate-btn .steam { fill: #c5a080; }
+
+:root[data-theme='dark'] .donate-btn .cup { fill: #e5a460; }
+:root[data-theme='dark'] .donate-btn .liquid { fill: #78452b; }
+:root[data-theme='dark'] .donate-btn .foam { fill: #fff4df; }
+:root[data-theme='dark'] .donate-btn .saucer { fill: #b88a48; }
+:root[data-theme='dark'] .donate-btn .steam { fill: #dec3a5; }
+
+.donate-btn:hover svg {
+  transform: scale(1.12);
+}
+
+.donate-btn svg {
+  transition: transform 0.15s ease;
+}
+
+.donate-btn.sway .coffee-body {
+  transform-origin: 50% 85%;
+  animation: coffee-shake 1.2s ease-in-out;
+}
+
+.donate-btn.sway .steam {
+  animation: coffee-steam-drift 1.2s ease-in-out;
+}
+
+@keyframes coffee-shake {
+  0%, 100% { transform: rotate(0deg); }
+  20% { transform: rotate(-6deg); }
+  40% { transform: rotate(6deg); }
+  60% { transform: rotate(-3deg); }
+  80% { transform: rotate(3deg); }
+}
+
+@keyframes coffee-steam-drift {
+  0% { transform: translateY(0); opacity: 0.85; }
+  50% { transform: translateY(-1.5px); opacity: 1; }
+  100% { transform: translateY(-3px); opacity: 0.4; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .donate-btn.sway .coffee-body,
+  .donate-btn.sway .steam {
+    animation: none;
+  }
 }
 
 .settings-btn:hover {

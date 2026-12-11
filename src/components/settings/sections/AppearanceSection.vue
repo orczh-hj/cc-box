@@ -23,6 +23,7 @@
           <span class="setting-desc">{{ t('themeDesc') }}</span>
         </div>
       </div>
+      <p class="scope-hint">{{ t('appearanceScopeHint') }}</p>
       <div class="theme-options">
         <label class="theme-card" :class="{ active: theme === 'light' }">
           <input type="radio" v-model="theme" value="light" />
@@ -100,6 +101,12 @@ function decreaseFontSize() { appStore.setFontSize(fontSize.value - 1) }
 <style scoped>
 .section-content {
   padding: 8px 0;
+}
+
+.scope-hint {
+  margin: -16px 0 20px 0;
+  font-size: 12px;
+  color: var(--text-tertiary);
 }
 
 .section-heading {

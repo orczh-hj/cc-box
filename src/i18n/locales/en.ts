@@ -487,6 +487,8 @@
   titlePlugins: 'Plugins',
   titleFiles: 'File Transfer',
   titleSettings: 'Settings ({key})',
+  donateNudgeTitle: 'Buy the author a coffee',
+  appearanceScopeHint: 'Appearance changes apply to the current window immediately; other windows and devices pick them up after restart',
   titleOpenFolder: 'Open folder',
 
   // Sessions panel

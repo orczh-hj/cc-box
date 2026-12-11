@@ -150,6 +150,31 @@ export const useSessionStore = defineStore('session', () => {
     remoteInstancesKnown.value = false
   }
 
+  /**
+   * 窗口被关闭：移除属于这些实例的 Tab。窗口关闭 = 宿主进程连同全部 PTY
+   * 一起退出，这些 Tab 是死条目——只置 stopped 会永远留在侧边栏（与其他
+   * 端「会话已不存在」的状态不一致）。不 ptyKill：PTY 在宿主上已死，本端
+   * 无权也无需清理。受影响项目的历史缓存后台同步（被占用的会话回到历史），
+   * 近期会话缓存一并重拉。
+   */
+  function removeTabsForInstances(instanceIds: string[]) {
+    if (instanceIds.length === 0) return
+    const ids = new Set(instanceIds)
+    const projects = new Set<string>()
+    for (const [tabId, tab] of tabs) {
+      if (tab.instanceId && ids.has(tab.instanceId)) {
+        projects.add(tab.projectPath)
+        tabs.delete(tabId)
+      }
+    }
+    if (activeTabId.value && !tabs.has(activeTabId.value)) {
+      const remaining = [...tabs.values()].sort((a, b) => b.lastActiveAt - a.lastActiveAt)
+      activeTabId.value = remaining[0]?.tabId ?? null
+    }
+    refreshRecentSessionsFromBackend()
+    for (const p of projects) void syncHistory(p)
+  }
+
   /** 浏览器模式切换设备：丢弃上一台设备的 Tab/历史缓存。
    *  不 kill PTY——PTY 属于另一台设备，本端无权也不应结束它们。 */
   function resetRemoteTabs() {
@@ -797,6 +822,7 @@ export const useSessionStore = defineStore('session', () => {
     remoteInstancesKnown,
     setRemoteInstances,
     resetRemoteInstances,
+    removeTabsForInstances,
     resetRemoteTabs,
     knownInstances,
 

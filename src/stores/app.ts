@@ -40,6 +40,38 @@ export interface PendingResume {
   sessionName?: string
 }
 
+/** 浏览器/手机端外观选项本地偏好：每设备独立存 localStorage，不进桌面 config
+ *  （与桌面设置、其他远程设备互不影响；桌面端仍走 config.json）。
+ *  key 前缀与 remote-desktops 一致 */
+const APPEARANCE_PREF_KEYS = {
+  theme: 'ccbox.theme',
+  fontSize: 'ccbox.fontSize',
+  language: 'ccbox.language',
+} as const
+
+function readLocalPref(key: string): string | null {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    // 隐私模式等 localStorage 不可用：回退桌面值
+    return null
+  }
+}
+
+function writeLocalPref(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    // 同上：本次会话生效，不持久化
+  }
+}
+
+/** 读取本设备外观偏好；非法/缺失值返回 null（调用方回退桌面值） */
+function readAppearancePref(key: string, valid: (v: string) => boolean): string | null {
+  const v = readLocalPref(key)
+  return v !== null && valid(v) ? v : null
+}
+
 /**
  * Claude CLI 可用状态（运行态，不落盘）。
  * 唯一状态源：启动检查结果 + pty-error + spawn 成功共同维护。
@@ -78,6 +110,9 @@ export const useAppStore = defineStore('app', () => {
   // 隐藏项目路径（config.hiddenProjects 镜像；判断"重新添加时解除隐藏"用）
   const hiddenProjects = ref<string[]>([])
 
+  // 打赏引导（首页咖啡图标）：上次打开关于页的时间戳（config.donateNudge）
+  const donateLastOpenedAt = ref<number>(0)
+
   // Claude 默认启动参数（持久化，Settings 绑定）
   const defaultClaudeOptions = ref<DefaultClaudeOptions>({
     skipPermissions: false,
@@ -99,17 +134,37 @@ export const useAppStore = defineStore('app', () => {
 
   const failedChecks = computed(() => checkResults.value.filter(c => !c.passed))
 
+  /** 外观是否已加载过：外观选项（主题/字号/语言）采用「启动快照」语义——
+   *  仅首次加载应用，之后其他窗口/远程的修改不再刷新本端（各自保持运行中
+   *  外观，重启才统一到新值）。注意：远程端外观本就存本设备 localStorage，
+   *  不会经 config 广播串扰，但 state-changed(config) 会触发本端 loadAppConfig
+   *  重读桌面值，同样要跳过 */
+  let appearanceLoaded = false
+
   async function loadAppConfig() {
     try {
       const config = await getAppConfig()
-      theme.value = config.theme || 'light'
-      // 字号：浏览器/手机端独立保存在 remoteFontSize，不与桌面 fontSize 互相覆盖；
-      // 缺省回退桌面值
-      fontSize.value = transportEnv.isTauri
-        ? (config.fontSize || 12)
-        : (config.remoteFontSize || config.fontSize || 12)
-      language.value = config.language || 'zh'
-      i18n.global.locale.value = language.value
+      // 外观选项（主题/字号/语言）：浏览器/手机端读本设备 localStorage 偏好
+      // （无则回退桌面值），桌面读 config.json；仅首次加载应用（见上）
+      if (!appearanceLoaded) {
+        appearanceLoaded = true
+        if (transportEnv.isTauri) {
+          theme.value = config.theme || 'light'
+          fontSize.value = config.fontSize || 12
+          language.value = config.language || 'zh'
+        } else {
+          theme.value = readAppearancePref(APPEARANCE_PREF_KEYS.theme, v => v === 'light' || v === 'dark')
+            ?? (config.theme || 'light')
+          const prefSize = readAppearancePref(APPEARANCE_PREF_KEYS.fontSize, v => {
+            const n = Number(v)
+            return n >= 8 && n <= 24
+          })
+          fontSize.value = prefSize !== null ? Number(prefSize) : (config.fontSize || 12)
+          language.value = readAppearancePref(APPEARANCE_PREF_KEYS.language, v => v === 'zh' || v === 'en')
+            ?? (config.language || 'zh')
+        }
+        i18n.global.locale.value = language.value
+      }
       hiddenProjects.value = config.hiddenProjects ?? []
 
       // 加载环境变量：非首次纯读；仅配置为空（首次使用）时持久化默认值。
@@ -127,6 +182,7 @@ export const useAppStore = defineStore('app', () => {
         skipPermissions: config.defaultSkipPermissions ?? false,
         customArgs: config.defaultCustomArgs ?? ''
       }
+      donateLastOpenedAt.value = config.donateNudge?.lastOpenedAt ?? 0
       claudeOptions.value = {
         resume: '',
         skipPermissions: defaultClaudeOptions.value.skipPermissions,
@@ -342,21 +398,42 @@ export const useAppStore = defineStore('app', () => {
     html.setAttribute('data-theme', newTheme)
     html.classList.remove('light', 'dark')
     html.classList.add(newTheme)
-    // 持久化
-    updateAppConfig({ theme: newTheme })
+    // 持久化：桌面写 config.json；浏览器/手机端写本设备 localStorage
+    if (transportEnv.isTauri) {
+      updateAppConfig({ theme: newTheme })
+    } else {
+      writeLocalPref(APPEARANCE_PREF_KEYS.theme, newTheme)
+    }
   }
 
   function setFontSize(size: number) {
     fontSize.value = Math.max(8, Math.min(24, size))
-    // 浏览器/手机端写 remoteFontSize（桌面 fontSize 不被远程端改动）；桌面写 fontSize
-    updateAppConfig(transportEnv.isTauri
-      ? { fontSize: fontSize.value }
-      : { remoteFontSize: fontSize.value })
+    // 浏览器/手机端只写本设备 localStorage（不回写桌面 config）；桌面写 fontSize
+    if (transportEnv.isTauri) {
+      updateAppConfig({ fontSize: fontSize.value })
+    } else {
+      writeLocalPref(APPEARANCE_PREF_KEYS.fontSize, String(fontSize.value))
+    }
+  }
+
+  /** 点击咖啡图标（进入关于页）后记录时间：图标静默 7 天后恢复动态摇晃。
+   *  桌面/远程都写 config（全局状态，一处点击各端同步静默） */
+  async function markDonateNudgeOpened() {
+    donateLastOpenedAt.value = Date.now()
+    try {
+      await updateAppConfig({ donateNudge: { lastOpenedAt: donateLastOpenedAt.value } })
+    } catch (err) {
+      console.error('Failed to save donate nudge:', err)
+    }
   }
 
   function setLanguage(lang: string) {
     language.value = lang
-    updateAppConfig({ language: lang })
+    if (transportEnv.isTauri) {
+      updateAppConfig({ language: lang })
+    } else {
+      writeLocalPref(APPEARANCE_PREF_KEYS.language, lang)
+    }
     i18n.global.locale.value = lang
   }
 
@@ -462,6 +539,8 @@ export const useAppStore = defineStore('app', () => {
     theme,
     fontSize,
     language,
+    donateLastOpenedAt,
+    markDonateNudgeOpened,
     claudeEnvVars,
     defaultClaudeOptions,
     claudeOptions,

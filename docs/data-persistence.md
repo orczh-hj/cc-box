@@ -81,6 +81,10 @@
 
 `remote.pairedDevices` 的写入只走 `remote_server::mutate_paired_devices`（读-改-写全程持进程内锁 + 跨进程 `config.lock`）。依据现有值修改的配置写入一律用 `store::update_app_config_with`，不要「先 `get_app_config` 再 `update_app_config`」——两步之间的读不在锁内，Broker 与 GUI 并发写会丢更新（如把刚移除的设备写回）。旧版本 CC-Box 写配置时会整体替换 `remote` 段、抹掉 `pairedDevices`，新版读回时按 `pairedSecrets` 重建，只丢时间与标签、不丢配对。
 
+## 外观选项的同步语义（设计例外）
+
+**外观参数（theme / fontSize / language）是「启动快照」语义，不参与跨端即时同步**：任一窗口修改后立即落盘并广播 `state-changed(config)`（广播链路不变），但其他窗口/设备收到刷新时**跳过外观字段的赋值**（`app.ts` 的 `appearanceLoaded` 门：仅首次加载应用），各自保持运行中的外观，重启后才统一到新值。浏览器/手机端外观另存本设备 localStorage（`ccbox.theme/fontSize/language`），本就不读桌面值。设置页外观区有说明文案（appearanceScopeHint）。**不要把这里的跳过当 bug 修回即时同步**——多窗口外观不一致是该设计的预期代价（用户明确要求）。`donateNudge` 等其余字段仍是即时同步。
+
 ## Store 命令 (IPC 通道)
 
 | 命令 | 说明 |

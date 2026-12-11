@@ -177,24 +177,34 @@ const { pick } = useInstancePicker()
  */
 async function pickTargetInstance(): Promise<string | null | undefined> {
   const known = sessionStore.knownInstances
+  // 零窗口（远程、名单已知）：不弹选择器，直接拉起新窗口——点会话/新建
+  // 不该被「没有窗口」挡住，窗口自动创建后目标路由过去
+  if (!isTauriEnv && sessionStore.remoteInstancesKnown && known.length === 0) {
+    return spawnAndAwaitWindow()
+  }
   const inst = await pick(known)
   if (inst === NEW_INSTANCE) {
-    const knownIds = new Set(sessionStore.remoteInstances.map((i) => i.id))
-    try {
-      await spawnNewInstance()
-    } catch (err) {
-      toast.error(t('launchWindowFailed', { error: String(err) }))
-      return undefined
-    }
-    const newId = await waitForNewInstance(knownIds)
-    if (!newId) {
-      toast.error(t('waitNewInstanceTimeout'))
-      return undefined
-    }
-    return newId
+    return spawnAndAwaitWindow()
   }
   if (inst === undefined && known.length > 1) return undefined // 取消
   return inst ?? null
+}
+
+/** 拉起新窗口并等待其上线（选「＋ 新建窗口」/ 零窗口自动建窗共用） */
+async function spawnAndAwaitWindow(): Promise<string | undefined> {
+  const knownIds = new Set(sessionStore.remoteInstances.map((i) => i.id))
+  try {
+    await spawnNewInstance()
+  } catch (err) {
+    toast.error(t('launchWindowFailed', { error: String(err) }))
+    return undefined
+  }
+  const newId = await waitForNewInstance(knownIds)
+  if (!newId) {
+    toast.error(t('waitNewInstanceTimeout'))
+    return undefined
+  }
+  return newId
 }
 const toast = useToast()
 const sidebarStore = useSidebarStore()

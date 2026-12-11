@@ -420,8 +420,16 @@ function setupRemoteSessionSync() {
   }>('instances-changed', (payload) => {
     // 空名单同样有效：零窗口时手机要能看到“启动窗口”入口
     const list = payload?.instances ?? []
+    // 名单里消失的实例 = 窗口已被关闭：移除其残留 Tab（死条目会一直挂在
+    // 侧边栏，与「会话已不存在」的实际状态不一致）。连接初期本端无 Tab，
+    // diff 自然为空集，无误伤
+    const knownIds = new Set(sessionStore.remoteInstances.map(i => i.id))
+    const removed = knownIds.size > 0
+      ? [...knownIds].filter(id => !list.some(i => i.id === id))
+      : []
     const changed = JSON.stringify(list) !== JSON.stringify(sessionStore.remoteInstances)
     sessionStore.setRemoteInstances(list)
+    if (removed.length > 0) sessionStore.removeTabsForInstances(removed)
     const solicited = payload?.solicited !== false
     if (changed || !solicited) transport.sendClient({ type: 'sessions.list' })
   })

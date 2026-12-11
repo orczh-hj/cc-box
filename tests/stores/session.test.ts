@@ -546,6 +546,26 @@ describe('session store', () => {
       expect(store.knownInstances).toEqual([])
     })
 
+    // 窗口被关闭：属于该实例的 Tab 全部移除（窗口关闭 = PTY 随宿主退出，
+    // 只置 stopped 会永远留在侧边栏）；其他实例与无实例的 Tab 不受影响
+    it('RemoveTabsForInstances_DropsClosedWindowTabs_001', () => {
+      const store = useSessionStore()
+      store.adoptRemoteSessions([
+        { id: 'pty-c1', type: 'claude', cwd: '/p', working: false, pending: false, instanceId: 'gone', instanceName: '被关窗口' },
+        { id: 'pty-c2', type: 'claude', cwd: '/p', working: false, pending: false, instanceId: 'gone', instanceName: '被关窗口' },
+        { id: 'pty-k1', type: 'claude', cwd: '/p', working: false, pending: false, instanceId: 'alive', instanceName: '存活窗口' },
+      ])
+      store.setActiveTab(store.getTabByPtyId('pty-c1')!.tabId)
+
+      store.removeTabsForInstances(['gone'])
+
+      expect(store.getTabByPtyId('pty-c1')).toBeNull()
+      expect(store.getTabByPtyId('pty-c2')).toBeNull()
+      expect(store.getTabByPtyId('pty-k1')).not.toBeNull()
+      // 活跃 Tab 被移除后回落到剩余 Tab，不留悬挂引用
+      expect(store.activeTabId).toBe(store.getTabByPtyId('pty-k1')!.tabId)
+    })
+
     // 多实例远程：instanceId/instanceName 透传到 Tab（会话列表分组渲染依据）
     it('AdoptRemoteSessions_InstanceFields_001', () => {
       const store = useSessionStore()

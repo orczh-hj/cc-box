@@ -64,6 +64,52 @@ describe('resetClaudeOptions', () => {
   })
 })
 
+describe('appearance snapshot', () => {
+  // 外观选项为启动快照语义：首次 loadAppConfig 应用配置值，之后其他窗口
+  // 改了 config 并触发再次 loadAppConfig 时，本端外观保持不变（重启才跟随）
+  it('AppearanceSnapshot_SecondLoadKeepsTheme_001', async () => {
+    let confTheme = 'light'
+    mockIPC((cmd) => {
+      if (cmd === 'get_app_config') {
+        return { theme: confTheme, fontSize: 14, language: 'zh' }
+      }
+      return null
+    })
+    const store = useAppStore()
+    await store.loadAppConfig()
+    expect(store.theme).toBe('light')
+    expect(store.fontSize).toBe(14)
+
+    // 另一窗口把主题改成 dark（本端未重启，仅收到刷新）
+    confTheme = 'dark'
+    await store.loadAppConfig()
+    expect(store.theme).toBe('light')
+    expect(store.fontSize).toBe(14)
+    expect(store.language).toBe('zh')
+  })
+})
+
+describe('donateNudge', () => {
+  // 点击咖啡图标 → 记录时间戳并持久化 donateNudge.lastOpenedAt
+  // （7 天静默期的唯一数据源，图标静态/动态由它推算）
+  it('DonateNudge_MarkOpened_Persists_001', async () => {
+    let saved: unknown = null
+    mockIPC((cmd, args) => {
+      if (cmd === 'update_app_config') {
+        saved = (args as { updates?: unknown }).updates ?? null
+      }
+      return null
+    })
+    const store = useAppStore()
+    expect(store.donateLastOpenedAt).toBe(0)
+
+    await store.markDonateNudgeOpened()
+
+    expect(store.donateLastOpenedAt).toBeGreaterThan(0)
+    expect(saved).toEqual({ donateNudge: { lastOpenedAt: store.donateLastOpenedAt } })
+  })
+})
+
 describe('cliHealth', () => {
   // 检查通过（PATH 检测）→ ok + path + source
   it('CliHealth_FromChecks_Path_001', async () => {
