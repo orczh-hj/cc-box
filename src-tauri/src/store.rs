@@ -61,6 +61,9 @@ pub struct AppConfig {
     pub theme: Option<String>,
     #[serde(rename = "fontSize")]
     pub font_size: Option<u16>,
+    /// 浏览器/手机端独立字号（与桌面 fontSize 分开保存；缺省时回退 fontSize）
+    #[serde(rename = "remoteFontSize", default)]
+    pub remote_font_size: Option<u16>,
     #[serde(rename = "autoConnectIde")]
     pub auto_connect_ide: Option<bool>,
     #[serde(rename = "hiddenProjects")]

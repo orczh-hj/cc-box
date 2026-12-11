@@ -16,6 +16,7 @@ import {
   authorizeProject as authorizeProjectApi,
 } from '@/api/tauri'
 import i18n from '@/i18n'
+import { transportEnv } from '@/api/env'
 import { useSidebarStore } from '@/stores/sidebar'
 
 import type { ClaudeOptions, DefaultClaudeOptions, CheckResult, Project, SessionInfo } from '@/types'
@@ -102,7 +103,11 @@ export const useAppStore = defineStore('app', () => {
     try {
       const config = await getAppConfig()
       theme.value = config.theme || 'light'
-      fontSize.value = config.fontSize || 12
+      // 字号：浏览器/手机端独立保存在 remoteFontSize，不与桌面 fontSize 互相覆盖；
+      // 缺省回退桌面值
+      fontSize.value = transportEnv.isTauri
+        ? (config.fontSize || 12)
+        : (config.remoteFontSize || config.fontSize || 12)
       language.value = config.language || 'zh'
       i18n.global.locale.value = language.value
       hiddenProjects.value = config.hiddenProjects ?? []
@@ -343,7 +348,10 @@ export const useAppStore = defineStore('app', () => {
 
   function setFontSize(size: number) {
     fontSize.value = Math.max(8, Math.min(24, size))
-    updateAppConfig({ fontSize: fontSize.value })
+    // 浏览器/手机端写 remoteFontSize（桌面 fontSize 不被远程端改动）；桌面写 fontSize
+    updateAppConfig(transportEnv.isTauri
+      ? { fontSize: fontSize.value }
+      : { remoteFontSize: fontSize.value })
   }
 
   function setLanguage(lang: string) {

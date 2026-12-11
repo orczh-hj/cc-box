@@ -26,6 +26,8 @@ export interface AppConfig {
   defaultCustomArgs?: string
   theme?: 'light' | 'dark'
   fontSize?: number
+  /** 浏览器/手机端独立字号（缺省回退 fontSize） */
+  remoteFontSize?: number
   autoConnectIde?: boolean
   hiddenProjects?: string[]
   lastOpenedProject?: string

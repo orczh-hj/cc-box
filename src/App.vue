@@ -415,7 +415,7 @@ function setupRemoteSessionSync() {
   // “应答”处理（只有名单变化才重拉，避免无限回环）；新 Broker 的主动通知
   // （会话增删/实例上下线）为 solicited=false，必须重拉以刷新会话列表。
   void transport.listen<{
-    instances?: Array<{ id: string; name: string }>
+    instances?: Array<{ id: string; name: string; sessions?: Array<{ id: string }> }>
     solicited?: boolean
   }>('instances-changed', (payload) => {
     // 空名单同样有效：零窗口时手机要能看到“启动窗口”入口

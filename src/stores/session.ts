@@ -56,6 +56,24 @@ export interface HistorySession {
   lastActiveAt: number
 }
 
+/** Gateway 名单中单窗口的会话快照（窗口管理展示用） */
+export interface InstanceSessionInfo {
+  id: string
+  name?: string | null
+  cwd: string
+  sessionId?: string | null
+  working?: boolean
+  pending?: boolean
+}
+
+/** 多实例远程：Gateway 下发的单个实例（窗口）条目 */
+export interface KnownInstance {
+  id: string
+  name: string
+  /** 窗口内会话快照（instances-changed 载荷；旧桌面端缺失） */
+  sessions?: InstanceSessionInfo[]
+}
+
 // ==================== Store ====================
 
 export const useSessionStore = defineStore('session', () => {
@@ -74,9 +92,9 @@ export const useSessionStore = defineStore('session', () => {
   /** 多实例远程：下一次 createTab 的实例归属（新建/恢复前的选择结果；
    *  createTab 消费后清空——桌面模式恒 null 无影响） */
   const pendingInstanceId = ref<string | null>(null)
-  /** 多实例远程：Gateway 下发的全量实例名单（含零运行会话的实例；
-   *  单实例/桌面为空——knownInstances 回退按 Tab 推导） */
-  const remoteInstances = ref<Array<{ id: string; name: string }>>([])
+  /** 多实例远程：Gateway 下发的全量实例名单（含零运行会话的实例与窗口内
+   *  会话快照；单实例/桌面为空——knownInstances 回退按 Tab 推导） */
+  const remoteInstances = ref<KnownInstance[]>([])
   /** 是否已收到过 Gateway 的实例名单（含空名单）：用于零窗口 UI 判定，
    *  避免首帧前把“尚未加载”误判为“没有窗口” */
   const remoteInstancesKnown = ref<boolean>(false)
@@ -104,29 +122,24 @@ export const useSessionStore = defineStore('session', () => {
     return [...tabs.values()]
   })
 
-  /** 已知实例集合（新建/恢复时供实例选择）：Gateway 全量名单优先
-   *  （含零运行会话实例），再补 Tab 上出现但名单未覆盖的实例（旧桌面/
-   *  单实例场景名单为空，完全回退 Tab 推导） */
-  const knownInstances = computed<Array<{ id: string; name: string }>>(() => {
+  /** 已知实例集合（新建/恢复时供实例选择）：收到过 Gateway 名单后以名单为
+   *  唯一来源——已关窗口的残留 Tab 不能再推导成幽灵条目（否则窗口管理里
+   *  关掉的窗口一直不消失）；仅旧桌面/单实例（从不下发名单）回退 Tab 推导 */
+  const knownInstances = computed<KnownInstance[]>(() => {
+    // 浅拷贝：不把 store 内部数组引用泄露给消费者（避免绕过 setRemoteInstances
+    // 直接改数组，也让 App.vue 的 JSON.stringify 名单比较保持可靠）
+    if (remoteInstancesKnown.value) return [...remoteInstances.value]
     const out = new Map<string, string>()
-    for (const i of remoteInstances.value) {
-      if (i.id) out.set(i.id, i.name)
-    }
-    // 已知名单为空 = 宿主没有任何窗口：不能再用残留 Tab 推导实例，
-    // 否则选择器会把已下线窗口当成可路由目标。
-    const rosterEmpty = remoteInstancesKnown.value && remoteInstances.value.length === 0
-    if (!rosterEmpty) {
-      for (const t of tabs.values()) {
-        if (t.instanceId && !out.has(t.instanceId)) {
-          out.set(t.instanceId, t.instanceName || `窗口 ${out.size + 1}`)
-        }
+    for (const t of tabs.values()) {
+      if (t.instanceId && !out.has(t.instanceId)) {
+        out.set(t.instanceId, t.instanceName || `窗口 ${out.size + 1}`)
       }
     }
     return [...out].map(([id, name]) => ({ id, name }))
   })
 
   /** 应用 Gateway 下发的实例名单（instances-changed 事件载荷） */
-  function setRemoteInstances(list: Array<{ id: string; name: string }>) {
+  function setRemoteInstances(list: KnownInstance[]) {
     remoteInstances.value = list
     remoteInstancesKnown.value = true
   }

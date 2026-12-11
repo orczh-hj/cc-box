@@ -244,6 +244,7 @@
 - `PtyInput/PtyResize` 只校验该会话 active 归属、不产生任何控制面副作用：输入必须建立在已有 attach 之上。
 - 新建窗口：Broker 以 `--new-window` 拉起 GUI，窗口停留在项目列表，不自动进入终端。
 - 远程零窗口：`rpc.call "spawn_new_instance"` 由 Broker 本地执行（无需成员在线），上限 12 窗口 + 2s 冷却；成功后新 GUI 注册并广播 `instances-changed`。
+- `instances-changed` 载荷：`{ instances: [{ id, name, sessions: [{ id, name, cwd, sessionId, working, pending }] }], solicited }`。sessions 为该窗口会话快照（窗口管理展示用），name 缺失时 Broker 按 transcript 解析补齐、无 sessionId 的条目保持 null；旧桌面端无 sessions 字段，前端按缺失降级。前端收到名单后以名单为窗口列表唯一来源，不再用残留 Tab 推导实例（否则已关窗口的幽灵条目不消失）。
 - 远程连接：托盘选择第一个可控制窗口发送 `openRemote`；无窗口时先新建一个再发送。
 - 远程面板：所有窗口展示同一份 Broker 设备级状态（`get_remote_status` 优先 Broker 镜像），不展示宿主/在线数量；开机自启动位于设置页，不在远程面板。
 

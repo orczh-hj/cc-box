@@ -174,7 +174,17 @@ pub fn get_providers_config() -> Result<ProvidersConfig> {
         migrate_config(&mut config);
     }
 
+    // 拖动排序只写 sort_index 不改数组顺序：读取单点排序，
+    // 否则重启/重进设置页后回到旧顺序（表现为「拖动未保存」）
+    sort_providers_by_index(&mut config.providers);
+
     Ok(config)
+}
+
+/// 按显示顺序排 Provider：sort_index 升序（稳定排序），未设置的排最后
+/// 且保持原相对顺序
+pub(crate) fn sort_providers_by_index(providers: &mut [Provider]) {
+    providers.sort_by_key(|p| p.sort_index.unwrap_or(u64::MAX));
 }
 
 /// 一次性迁移 legacy providers.json（schema v1 → v2）。

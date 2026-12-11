@@ -368,10 +368,13 @@ async fn Gateway_实例名单_含零会话实例_7() {
     let (_rx_b, inst_b) = register_mock_member("roster-b", &[]).await;
 
     let roster = gateway::instance_roster();
-    let pos_a = roster.iter().position(|(id, _)| id == &inst_a).expect("A");
-    let pos_b = roster.iter().position(|(id, _)| id == &inst_b).expect("B");
+    fn id_of(v: &serde_json::Value) -> &str {
+        v.get("id").and_then(|v| v.as_str()).unwrap_or("")
+    }
+    let pos_a = roster.iter().position(|v| id_of(v) == inst_a.as_str()).expect("A");
+    let pos_b = roster.iter().position(|v| id_of(v) == inst_b.as_str()).expect("B");
     assert!(pos_b > pos_a);
-    assert!(!roster.iter().any(|(_, name)| name == "实例 1"));
+    assert!(!roster.iter().any(|v| v.get("name").and_then(|v| v.as_str()) == Some("实例 1")));
 
     let (tx, mut rx) = mpsc::channel(16);
     REMOTE_STATE.add_conn(77, tx, false);
@@ -387,6 +390,36 @@ async fn Gateway_实例名单_含零会话实例_7() {
 
     REMOTE_STATE.remove_conn(77);
     cleanup(&[inst_a, inst_b], &[]);
+}
+
+/// 实例名单带窗口内会话快照（远程窗口管理展示）：每窗口 sessions 含
+/// id/cwd/sessionId/working/pending；make_session 无 name，解析回退不在此
+/// 契约内，只验证字段齐全且归属正确
+#[tokio::test]
+async fn Gateway_实例名单_带会话快照_9() {
+    let _lock = super::REMOTE_SERVER_TEST_LOCK.lock();
+    gateway::test_reset();
+    let (_, inst) = register_mock_member("roster-sessions", &["rs-1", "rs-2"]).await;
+
+    let roster = gateway::instance_roster();
+    let entry = roster
+        .iter()
+        .find(|v| v.get("id").and_then(|v| v.as_str()) == Some(inst.as_str()))
+        .expect("member listed");
+    let sessions = entry.get("sessions").and_then(|v| v.as_array()).expect("sessions array");
+    let mut ids: Vec<&str> = sessions
+        .iter()
+        .filter_map(|s| s.get("id").and_then(|v| v.as_str()))
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(ids, ["rs-1", "rs-2"], "actual: {:?}", sessions);
+    for s in sessions {
+        assert!(s.get("cwd").and_then(|v| v.as_str()).is_some(), "cwd required: {}", s);
+        assert!(s.get("working").and_then(|v| v.as_bool()).is_some(), "working required: {}", s);
+        assert!(s.get("pending").and_then(|v| v.as_bool()).is_some(), "pending required: {}", s);
+    }
+
+    cleanup(&[inst], &[]);
 }
 
 /// 未认证中继连接不得经 Broker 转发到成员

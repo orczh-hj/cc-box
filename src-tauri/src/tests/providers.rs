@@ -702,6 +702,47 @@ fn ConfigMerge_ResolveStripsEmptyCoreEnv_001() {
     );
 }
 
+// 拖动排序持久化：数组顺序不变、只有 sort_index 变化时，读取端必须按
+// sort_index 升序返回（真值：update_provider_sort_order 只写下标不改数组顺序，
+// get_providers_config 不排序会让重启后回到旧顺序 =「拖动未保存」）
+#[test]
+fn SortOrder_ReadSortsByIndex_001() {
+    let mut config = ProvidersConfig {
+        schema_version: CURRENT_SCHEMA_VERSION,
+        providers: vec![
+            { let mut p = make_provider(json!({}), None); p.id = "c".into(); p.sort_index = Some(2); p },
+            { let mut p = make_provider(json!({}), None); p.id = "a".into(); p.sort_index = Some(0); p },
+            { let mut p = make_provider(json!({}), None); p.id = "b".into(); p.sort_index = Some(1); p },
+        ],
+        common_config: CommonConfig::default(),
+        active_provider_id: None,
+        applied_settings: AppliedSettings::default(),
+    };
+    crate::providers::sort_providers_by_index(&mut config.providers);
+    let ids: Vec<&str> = config.providers.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, vec!["a", "b", "c"], "读取必须按 sort_index 升序");
+}
+
+// 未设置 sort_index 的 Provider 排在已设置的后面，且彼此保持原有相对顺序（稳定）
+#[test]
+fn SortOrder_NoneLastStable_002() {
+    let mut config = ProvidersConfig {
+        schema_version: CURRENT_SCHEMA_VERSION,
+        providers: vec![
+            { let mut p = make_provider(json!({}), None); p.id = "i1".into(); p.sort_index = Some(1); p },
+            { let mut p = make_provider(json!({}), None); p.id = "nA".into(); p.sort_index = None; p },
+            { let mut p = make_provider(json!({}), None); p.id = "i0".into(); p.sort_index = Some(0); p },
+            { let mut p = make_provider(json!({}), None); p.id = "nB".into(); p.sort_index = None; p },
+        ],
+        common_config: CommonConfig::default(),
+        active_provider_id: None,
+        applied_settings: AppliedSettings::default(),
+    };
+    crate::providers::sort_providers_by_index(&mut config.providers);
+    let ids: Vec<&str> = config.providers.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, vec!["i0", "i1", "nA", "nB"], "无下标的排最后且保持稳定");
+}
+
 // 整包保存校验：Provider / 通用配置根节点非对象时拒绝
 #[test]
 fn Provider_ValidateConfig_001() {

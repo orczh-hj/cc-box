@@ -500,7 +500,9 @@ describe('session store', () => {
       expect(store.tabs.size).toBe(1)
     })
 
-    // 实例名单合并：Gateway 下发的全量名单优先（含零会话实例），Tab 兜底补齐
+    // 实例名单：未收到名单前按 Tab 推导；收到名单后以名单为唯一来源
+    // （已关窗口的残留 Tab 不能再推导成幽灵条目，否则窗口管理里关掉的窗口
+    // 一直不消失——真值：已下线实例不可作为新建/恢复的路由目标）
     it('KnownInstances_MergeRemoteRoster_001', () => {
       const store = useSessionStore()
       // 只有一个实例有运行会话（Tab 推导仅能看到它）
@@ -509,7 +511,7 @@ describe('session store', () => {
       ])
       expect(store.knownInstances.map(i => i.id)).toEqual(['inst-1'])
 
-      // Gateway 名单补齐零会话实例；Tab 里未覆盖的实例也保留（旧桌面兜底）
+      // Gateway 名单补齐零会话实例；名单外残留 Tab（inst-9）被丢弃
       store.setRemoteInstances([
         { id: 'inst-1', name: '实例 1' },
         { id: 'inst-2', name: '实例 2' },
@@ -520,7 +522,6 @@ describe('session store', () => {
       expect(store.knownInstances).toEqual([
         { id: 'inst-1', name: '实例 1' },
         { id: 'inst-2', name: '实例 2' },
-        { id: 'inst-9', name: '实例 9' },
       ])
     })
 

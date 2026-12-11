@@ -104,17 +104,53 @@ pub(crate) fn conn_dropped(conn_id: u64) {
     st.pending_creates.retain(|(c, _), _| *c != conn_id);
 }
 
-/// 实例名单（设备级）：所有已注册 GUI 成员，按注册序。
-/// Broker 自身不是实例（没有 PTY/窗口），因此不再注入“实例 1”。
-pub(crate) fn instance_roster() -> Vec<(String, String)> {
-    let st = GW_STATE.lock();
-    let mut members: Vec<_> = st
-        .members
-        .iter()
-        .map(|(id, m)| (m.order, id.clone(), m.name.clone()))
-        .collect();
-    members.sort_by_key(|(order, _, _)| *order);
-    members.into_iter().map(|(_, id, name)| (id, name)).collect()
+/// 实例名单（设备级）：所有已注册 GUI 成员，按注册序，带各窗口的会话快照
+/// （远程窗口管理展示用）。Broker 自身不是实例（没有 PTY/窗口），因此不再
+/// 注入“实例 1”。会话名唯一源 = transcript JSONL：缺失时按 (cwd, sessionId)
+/// 解析补齐（文件 IO 在锁外，与 merged_session_list 同一出口），无 sessionId
+/// 的条目保持 None，前端按项目名兜底展示。
+pub(crate) fn instance_roster() -> Vec<serde_json::Value> {
+    let entries: Vec<(u32, String, String, Vec<RemoteSession>)> = {
+        let st = GW_STATE.lock();
+        let mut members: Vec<_> = st
+            .members
+            .iter()
+            .map(|(id, m)| {
+                let mut sessions: Vec<RemoteSession> = m.sessions.values().cloned().collect();
+                sessions.sort_by(|a, b| a.id.cmp(&b.id));
+                (m.order, id.clone(), m.name.clone(), sessions)
+            })
+            .collect();
+        members.sort_by_key(|(order, _, _, _)| *order);
+        members
+    };
+    entries
+        .into_iter()
+        .map(|(_, id, name, mut sessions)| {
+            for s in sessions.iter_mut() {
+                if s.name.is_none() {
+                    if let Some(sid) = &s.session_id {
+                        s.name = crate::store::resolve_session_name(&s.cwd, sid);
+                    }
+                }
+            }
+            serde_json::json!({
+                "id": id,
+                "name": name,
+                "sessions": sessions
+                    .iter()
+                    .map(|s| serde_json::json!({
+                        "id": s.id,
+                        "name": s.name,
+                        "cwd": s.cwd,
+                        "sessionId": s.session_id,
+                        "working": s.working,
+                        "pending": s.pending,
+                    }))
+                    .collect::<Vec<_>>(),
+            })
+        })
+        .collect()
 }
 
 /// 窗口快照（托盘窗口子菜单/关闭重启用），按注册序。
@@ -146,10 +182,7 @@ pub(crate) fn window_roster() -> Vec<WindowInfo> {
 /// 主动通知（实例上/下线、会话增删）为 false，前端必须重拉会话列表。
 fn roster_payload(solicited: bool) -> serde_json::Value {
     serde_json::json!({
-        "instances": instance_roster()
-            .into_iter()
-            .map(|(id, name)| serde_json::json!({ "id": id, "name": name }))
-            .collect::<Vec<_>>(),
+        "instances": instance_roster(),
         "solicited": solicited,
     })
 }

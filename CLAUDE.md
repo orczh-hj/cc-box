@@ -144,7 +144,7 @@ npm run dev:relay          # 本地中继全链路（relay + tauri dev，改远�
 | [remote/docs/multi-instance-gateway.md](remote/docs/multi-instance-gateway.md) | **多实例远程实施与操作说明**：设备级 Broker 架构、窗口管理与托盘、生命周期、路由、兼容矩阵、已知限制 |
 | [remote/docs/manual-test-cases.md](remote/docs/manual-test-cases.md) | **远程手动测试条目**：真机访问、状态圆点、断线重连、token 安全、快捷键工具条、窗口管理/托盘 |
 
-外部参考：[Claude Code 线上文档](https://code.claude.com/docs/llms.txt)、[Tauri 2.x JS API 线上文档](https://v2.tauri.org.cn/reference/javascript/api/)
+外部参考：Claude Code 官方文档的本地副本在 [website/content/claude-code-docs/](website/content/claude-code-docs/)（查 Claude Code 行为与配置时先读它）、[Claude Code 线上文档](https://code.claude.com/docs/llms.txt)、[Tauri 2.x JS API 线上文档](https://v2.tauri.org.cn/reference/javascript/api/)
 
 ## 文档更新逻辑
 

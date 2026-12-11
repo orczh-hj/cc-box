@@ -73,7 +73,7 @@
 import { ref, watch, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
-import { getAppConfig, saveDefaultClaudeOptions } from '@/api/tauri'
+import { saveDefaultClaudeOptions } from '@/api/tauri'
 
 defineProps<{
   visible: boolean
@@ -92,9 +92,12 @@ const defaultSkipPermissions = ref(appStore.claudeOptions.skipPermissions)
 const defaultCustomArgs = ref(appStore.claudeOptions.customArgs)
 
 onMounted(async () => {
-  const config = await getAppConfig()
-  fontSize.value = config.fontSize || 12
-  theme.value = config.theme || 'light'
+  // 字号取 store（内含浏览器端 remoteFontSize 分支），不直读 config；
+  // 先确保配置已加载——弱网下 loadAppConfig 未完成时打开本页会拿到回退值
+  // 12，watch 会把 12 写进配置覆盖用户真实设置
+  await appStore.loadAppConfig()
+  fontSize.value = appStore.fontSize
+  theme.value = appStore.theme
 })
 
 watch(fontSize, (val) => {

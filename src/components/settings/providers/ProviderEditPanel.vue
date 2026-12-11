@@ -184,14 +184,14 @@ const emit = defineEmits<{
   openCommonConfig: [currentJson: Record<string, any>]
 }>()
 
-// 必需的环境变量，不可删除
+// 必需的环境变量，不可删除；模型四项按能力低→高排列（model/haiku/sonnet/opus）
 const REQUIRED_ENV_KEYS = [
   'ANTHROPIC_AUTH_TOKEN',
   'ANTHROPIC_BASE_URL',
   'ANTHROPIC_MODEL',
   'ANTHROPIC_DEFAULT_HAIKU_MODEL',
-  'ANTHROPIC_DEFAULT_OPUS_MODEL',
   'ANTHROPIC_DEFAULT_SONNET_MODEL',
+  'ANTHROPIC_DEFAULT_OPUS_MODEL',
 ]
 
 // 不再使用 DEFAULT_CONFIG 兜底：schema v2 中 `settingsConfig: {}` 是合法且有意义的

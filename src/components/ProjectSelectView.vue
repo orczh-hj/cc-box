@@ -241,7 +241,20 @@
             :key="inst.id"
             class="window-manage-item"
           >
-            <span class="window-manage-name">{{ inst.name }}</span>
+            <div class="window-manage-main">
+              <span class="window-manage-name">{{ inst.name }}</span>
+              <!-- 窗口内会话快照：chips 换行排列，单个 chip 超宽省略，多窗口整列表滚动 -->
+              <div v-if="inst.sessions?.length" class="window-session-chips">
+                <span v-for="s in inst.sessions" :key="s.id" class="window-session-chip">
+                  <span
+                    class="status-dot chip-dot"
+                    :class="s.pending ? 'pending' : (s.working ? 'working' : 'running')"
+                  ></span>
+                  <span class="chip-name">{{ sessionChipName(s) }}</span>
+                  <span class="chip-project">{{ getProjectName(s.cwd) }}</span>
+                </span>
+              </div>
+            </div>
             <button
               class="btn-danger window-close-btn"
               :disabled="closingInstanceId === inst.id"
@@ -347,6 +360,13 @@ async function confirmNewWindow() {
     // 窗口注册/events 到达前保持短暂 pending，防连点
     window.setTimeout(() => { launching.value = false }, 3000)
   }
+}
+
+/** 会话 chip 展示名：服务端名缺失时用 sessionId 前 8 位兜底 */
+function sessionChipName(s: { name?: string | null; sessionId?: string | null }): string {
+  const n = s.name?.trim()
+  if (n) return n
+  return s.sessionId ? s.sessionId.slice(0, 8) : '…'
 }
 
 /** 关闭指定窗口：二次确认后经 Broker 执行（v1 旧窗口不可控时后端报错提示） */
@@ -1166,7 +1186,8 @@ async function handleSaveDefault() {
   padding: 8px 10px;
   background: var(--bg-secondary);
   border-radius: var(--radius-md);
-  max-height: 160px;
+  /* 多窗口 + 多会话：限高滚动，不撑破弹窗（手机上 50vh 仍留出按钮区） */
+  max-height: min(50vh, 340px);
   overflow-y: auto;
 }
 
@@ -1198,10 +1219,10 @@ async function handleSaveDefault() {
   color: var(--text-tertiary);
 }
 
-/* 窗口管理条目：窗口名 + 关闭按钮 */
+/* 窗口管理条目：窗口名 + 会话 chips + 关闭按钮 */
 .window-manage-item {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
   padding: 5px 0;
@@ -1212,12 +1233,57 @@ async function handleSaveDefault() {
   border-bottom: none;
 }
 
+.window-manage-main {
+  flex: 1;
+  min-width: 0;
+}
+
 .window-manage-name {
   font-size: 13px;
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 窗口内会话：chips 换行排列（不横向溢出）；单个 chip 超宽省略 */
+.window-session-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.window-session-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 2px 8px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1.4;
+  overflow: hidden;
+}
+
+.chip-dot {
+  width: 6px;
+  height: 6px;
+}
+
+.chip-name {
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.chip-project {
+  color: var(--text-tertiary);
+  flex-shrink: 0;
 }
 
 .window-manage-item .window-close-btn {
