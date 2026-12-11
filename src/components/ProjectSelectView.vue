@@ -558,7 +558,7 @@ const donateSway = ref(false)
 
 onMounted(() => {
   if (!donateDynamic.value) return
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
   donateSway.value = true
   window.setTimeout(() => { donateSway.value = false }, 1300)
 })
