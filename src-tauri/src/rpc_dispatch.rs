@@ -175,6 +175,8 @@ registry! {
     "get_installed_claude_version" => read() => | | crate::installer::get_installed_claude_version,
     // 配置目录（只读展示）：启动设置页展示 CLAUDE_CONFIG_DIR 生效值
     "get_claude_config_dir" => read() => | | crate::commands::get_claude_config_dir,
+    // 设置 - 统计：Token 用量（只读本地 transcript，缓存落 ~/.cc-box/cache/）
+    "get_usage_stats" => read() => | | crate::commands::get_usage_stats,
     // 前端日志上报（高频调用，浏览器端统一进桌面日志）
     "log_message" => read() => |level: String, message: String| log_message_rpc,
 

@@ -20,6 +20,33 @@ export interface HomeData {
   hasMore: boolean
 }
 
+// 设置 - 统计：Token 用量（后端 stats.rs）
+export interface UsageRange {
+  total: number
+  /** 总量 ÷ 范围内的日历天数 */
+  dailyAvg: number
+  /** 范围内的日历天数（「全部」= 从首个有用量的日期到今天） */
+  days: number
+}
+
+export interface UsageStats {
+  today: UsageRange
+  week: UsageRange
+  month: UsageRange
+  all: UsageRange
+  /** 0–23 点的日均用量 */
+  hours: number[]
+  /** 周一–周日的日均用量 */
+  weekdays: number[]
+  /** 各尺度下的项目用量（降序），项目图随尺度切换 */
+  projectsToday: { path: string; total: number }[]
+  projectsWeek: { path: string; total: number }[]
+  projectsMonth: { path: string; total: number }[]
+  projectsAll: { path: string; total: number }[]
+  /** 后台仍在扫描 */
+  scanning: boolean
+}
+
 export interface AppConfig {
   defaultContinue?: boolean
   defaultSkipPermissions?: boolean

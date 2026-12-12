@@ -39,7 +39,11 @@
 
     <div class="reward-card">
       <div class="reward-info">
-        <span class="reward-title">{{ t('rewardTitle') }}</span>
+        <span class="reward-title">
+          {{ t('rewardTitle') }}
+          <!-- 打赏引导图标：每次进入关于页摇晃一次（组件挂载即 sway 一次） -->
+          <CoffeeIcon sway class="reward-coffee" />
+        </span>
         <span class="reward-desc">{{ t('rewardDesc') }}</span>
       </div>
       <button class="reward-code" :title="t('rewardHint')" @click="showRewardPreview = true">
@@ -61,6 +65,7 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { openExternal } from '@/api/platform'
 import { useI18n } from 'vue-i18n'
+import CoffeeIcon from '@/components/CoffeeIcon.vue'
 
 const { t } = useI18n()
 const currentVersion = __APP_VERSION__
@@ -201,9 +206,18 @@ onBeforeUnmount(() => window.removeEventListener('keydown', closeOnEscape))
 }
 
 .reward-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   font-size: 13px;
   font-weight: 500;
   color: var(--text-tertiary);
+}
+
+/* 两级选择器压过组件内默认 20px 尺寸 */
+.reward-title .reward-coffee {
+  width: 18px;
+  height: 18px;
 }
 
 .reward-desc {

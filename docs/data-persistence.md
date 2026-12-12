@@ -27,6 +27,16 @@
 | `~/.cc-box/claude-plugin/` | Hook Plugin 文件（运行时生成） |
 | `~/.cc-box/logs/` | 日志文件 |
 | `~/.cc-box/trash/sessions/` | **历史会话回收站**（见下） |
+| `~/.cc-box/cache/stats.json` | **使用统计缓存**（可随时删除，见下） |
+
+### 使用统计缓存 `~/.cc-box/cache/stats.json`
+
+设置 - 统计页（`stats.rs`）的文件级增量缓存：`{ version, files: { <transcript 绝对路径>: { mtimeMs, size, cwd, days: { "YYYY-MM-DD": [24 个小时桶的 Token] } } } }`。
+
+- 每个 transcript 只留「本地日期 → 24 小时桶」，`mtime + size` 不变就不重读（本机 1400+ 文件约 2GB：首次全扫约 30 秒，之后增量约 0.15 秒）
+- 首次扫描在后台线程执行，期间 `get_usage_stats` 返回已有缓存并带 `scanning: true`，前端轮询到结束
+- `version` 不匹配或文件损坏时整体丢弃重扫；磁盘上已不存在的 transcript 在下次扫描时移除
+- 由 `get_usage_stats` 命令生成（`rpc_dispatch.rs` 登记 `read()`，远程端可查），删除后自动重建 |
 
 ### 历史会话回收站 `~/.cc-box/trash/sessions/`
 

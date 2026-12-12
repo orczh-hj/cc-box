@@ -152,6 +152,19 @@ describe('session store', () => {
       spy.mockRestore()
     })
 
+    // 历史 bug：进入项目加载成功后 isLoading 不复位（只有失败分支复位），
+    // 侧边会话底部「加载中...」永远挂着
+    it('FetchHistory_ResetsLoadingOnSuccess_004', async () => {
+      const mockGetSessions = vi.mocked(getSessions)
+      mockGetSessions.mockReset().mockResolvedValue([
+        { sessionId: 's1', name: 'S1', projectPath: '/p', lastActiveAt: 1 } as never,
+      ])
+      const store = useSessionStore()
+      await store.loadHistorySessions('/p')
+      expect(store.isLoading).toBe(false)
+      mockGetSessions.mockReset().mockResolvedValue([])
+    })
+
     // 历史 bug：项目历史缓存只在进入项目时加载，之后新建的会话关闭后不出现在
     // 历史里（要手动刷新才有）——关闭后同步一次缓存
     it('CloseTab_SyncsHistory_002', async () => {

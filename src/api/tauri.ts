@@ -943,6 +943,11 @@ export const getClaudeConfigDir = (): Promise<string> =>
 export const getInstalledClaudeVersion = (): Promise<string | null> =>
   invoke<string | null>('get_installed_claude_version');
 
+// 设置 - 统计：Token 用量（scanning 为 true 时需轮询）
+export const getUsageStats = (): Promise<UsageStats> => invoke<UsageStats>('get_usage_stats');
+export type { UsageStats, UsageRange } from '@/types';
+import type { UsageStats } from '@/types';
+
 // 拉取所有支持的 Claude CLI 历史版本
 export const listClaudeVersions = (): Promise<ClaudeVersions> =>
   invoke<ClaudeVersions>('list_claude_versions');

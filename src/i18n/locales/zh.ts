@@ -24,6 +24,24 @@
   update: '更新',
   about: '关于',
 
+  // 设置 - 统计
+  stats: '统计',
+  statsToday: '今日',
+  statsLast7: '近 7 天',
+  statsLast30: '近 30 天',
+  statsAll: '全部',
+  statsAllDays: '全部 · {days} 天',
+  statsTotalTokens: '总 Token',
+  statsDailyAvg: '日均 Token',
+  statsScanning: '正在统计历史记录…',
+  statsProjectTitle: '项目 Token 用量',
+  statsProjectDesc: '当前尺度内，前 10 个，单位 M',
+  statsHourlyTitle: '一天内的工作强度',
+  statsHourlyDesc: '各小时的历史日均用量，单位 M token',
+  statsWeekdayTitle: '一周内的工作强度',
+  statsWeekdayDesc: '各星期几的历史日均用量，单位 M token',
+  statsProjectCount: '共 {count} 个项目',
+
   // Remote（IconBar 按钮 + 二维码弹窗）
   titleRemote: '远程访问（手机扫码）',
   remoteTitle: '远程访问',

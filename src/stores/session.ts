@@ -670,8 +670,13 @@ export const useSessionStore = defineStore('session', () => {
 
       let allSessions = firstPage.map(toHistory).sort((a, b) => b.lastActiveAt - a.lastActiveAt)
 
-      // 数据就绪后才写入缓存（不提前清空）
-      if (!quiet) historyCacheMap.set(projectPath, allSessions)
+      // 数据就绪后才写入缓存（不提前清空）；首屏就绪即结束「加载中」——
+      // 之前只在 catch 里复位，成功路径 isLoading 永远挂着，
+      // 侧边会话底部「加载中...」不消失
+      if (!quiet) {
+        historyCacheMap.set(projectPath, allSessions)
+        isLoading.value = false
+      }
 
       if (hasMore) {
         if (!quiet) isLoadingMore.value = true

@@ -24,6 +24,7 @@ mod broker;
 mod broker_client;
 mod file_transfer;
 mod rpc_dispatch;
+mod stats;
 mod events;
 #[cfg(test)]
 mod tests;
@@ -498,6 +499,7 @@ pub fn run(initial_dir: Option<String>, new_window: bool) {
             // 本地只读版本查询经 commands.rs 统一入口（远程 RPC 白名单同源）
             commands::get_installed_claude_version,
             commands::get_claude_config_dir,
+            commands::get_usage_stats,
             installer::list_claude_versions,
             installer::download_claude_version,
             installer::cancel_claude_download,

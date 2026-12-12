@@ -24,6 +24,24 @@
   update: 'Update',
   about: 'About',
 
+  // Settings - Stats
+  stats: 'Stats',
+  statsToday: 'Today',
+  statsLast7: 'Last 7 days',
+  statsLast30: 'Last 30 days',
+  statsAll: 'All',
+  statsAllDays: 'All · {days} days',
+  statsTotalTokens: 'Total tokens',
+  statsDailyAvg: 'Daily average',
+  statsScanning: 'Computing usage history…',
+  statsProjectTitle: 'Tokens by project',
+  statsProjectDesc: 'Current range, top 10, in M',
+  statsHourlyTitle: 'Intensity within a day',
+  statsHourlyDesc: 'Daily average by hour, in M tokens',
+  statsWeekdayTitle: 'Intensity within a week',
+  statsWeekdayDesc: 'Daily average by weekday, in M tokens',
+  statsProjectCount: '{count} projects in total',
+
   // Remote（IconBar button + QR modal）
   titleRemote: 'Remote Access (phone scan)',
   remoteTitle: 'Remote Access',

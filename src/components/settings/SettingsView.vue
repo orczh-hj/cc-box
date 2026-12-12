@@ -49,6 +49,7 @@
     <!-- 右侧内容 -->
     <div class="settings-content">
       <AppearanceSection v-if="sidebarStore.activeSettingsSection === 'appearance'" />
+      <StatsSection v-if="sidebarStore.activeSettingsSection === 'stats'" />
       <StartupSection v-if="sidebarStore.activeSettingsSection === 'startup'" />
       <ProvidersSection v-if="sidebarStore.activeSettingsSection === 'providers'" />
       <ShortcutsSection v-if="sidebarStore.activeSettingsSection === 'shortcuts'" />
@@ -66,6 +67,7 @@ import { useSidebarStore } from '@/stores/sidebar'
 import { isTauriEnv } from '@/api/platform'
 import { useIsMobile } from '@/composables/useMediaQuery'
 import AppearanceSection from './sections/AppearanceSection.vue'
+import StatsSection from './sections/StatsSection.vue'
 import StartupSection from './sections/StartupSection.vue'
 import ProvidersSection from './sections/ProvidersSection.vue'
 import ShortcutsSection from './sections/ShortcutsSection.vue'
@@ -85,6 +87,7 @@ const navItems = computed(() => [
   { id: 'startup', label: t('startup') },
   { id: 'providers', label: t('providers') },
   { id: 'appearance', label: t('appearance') },
+  { id: 'stats', label: t('stats') },
   { id: 'shortcuts', label: t('shortcuts') },
   // 更新/安装器为系统级操作，仅桌面可用
   ...(isTauriEnv ? [{ id: 'update', label: t('update') }] : []),
