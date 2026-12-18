@@ -585,3 +585,61 @@ async fn HelloVerifyFail_SendsKickFrame_1() {
     BRIDGED_CONNS.lock().remove(&7);
     reset_globals();
 }
+
+/// 对端只 accept 不应答（TCP 已建立、握手永不完成）→ 连接限时返回 TimedOut，
+/// 不得永久挂起（2026-12-18 现场：DNS 抖动后 TCP 建立而 TLS 握手无响应，
+/// run_loop 卡死在 connect_async，relay 断开后再也不重连）
+#[tokio::test]
+async fn RelayConnect_HandshakeHang_TimesOut_1() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    // 收下连接后攥着不读写：TCP 保持建立，握手永无响应
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((stream, _)) = listener.accept().await {
+            held.push(stream);
+        }
+    });
+    let url = format!("ws://{addr}/ws/device");
+
+    let started = Instant::now();
+    // 外层 5s 只是让失败可见：无超时时这里先挂住，测试判红
+    let res = tokio::time::timeout(
+        Duration::from_secs(5),
+        crate::remote_client::connect_relay(&url, Duration::from_millis(500)),
+    )
+    .await
+    .expect("connect_relay 永久挂起：连接没有整体超时");
+    let err = res.expect_err("对端从未应答握手，不应连接成功");
+
+    match err {
+        tokio_tungstenite::tungstenite::Error::Io(e) => {
+            assert_eq!(e.kind(), std::io::ErrorKind::TimedOut);
+        }
+        other => panic!("expected io TimedOut, got {other}"),
+    }
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+/// 正常握手不受限时影响：对端完成 WS 握手 → 连接成功
+#[tokio::test]
+async fn RelayConnect_NormalHandshake_Ok_2() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            // 完成握手后持有连接，等客户端断开
+            let _ = tokio_tungstenite::accept_async(stream).await;
+        }
+    });
+    let url = format!("ws://{addr}/ws/device");
+
+    let ws = tokio::time::timeout(
+        Duration::from_secs(5),
+        crate::remote_client::connect_relay(&url, Duration::from_secs(30)),
+    )
+    .await
+    .expect("connect_relay hung")
+    .expect("normal handshake should succeed");
+    drop(ws);
+}

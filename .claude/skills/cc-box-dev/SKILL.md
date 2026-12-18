@@ -264,4 +264,5 @@ ssh -o BatchMode=yes F416-02@192.168.5.200 "taskkill /f /im cc-box.exe & timeout
 | 手机上整页横向溢出 | 外层 flex 子项和 `<input>` 是否缺 `min-width:0` |
 | 配置丢更新 | 是否走了「读→改→写」三步；应用 `store::update_app_config_with` |
 | 手机端新项目历史为空、桌面正常 | Broker 映射缓存过期（启动时间早于项目目录创建时间） |
+| 中继断开后不自愈、网络恢复也不重连 | 日志是否停在最后一条 `relay disconnected, retry in Ns` 后再无 relay 输出（连接卡死）→ docs/lessons.md「中继断开后一直显示断开」 |
 | 只有用户机器出现 | PATH、代理、杀软、旧版 CLI、TCC 权限 |

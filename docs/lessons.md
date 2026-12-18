@@ -40,6 +40,7 @@
 | 桌面出现手机布局 | 只按宽度判手机 | `≤768px and hover:none` |
 | 手机上整页横向溢出（所有卡片一起被截断） | flex 子项默认 `min-width:auto`，被内容最小宽度撑开；`<input>` 有固有宽度（百分比/`flex:1` 在算最小宽度时不算数） | 给 flex 子项加 `min-width:0`（如 `SettingsView`），输入框加 `min-width:0`；只补内层元素没用，要看外层容器 |
 | 新用户开启远程先看到局域访问码 | 弹窗保底逻辑把「中继未就绪」当成「中继不可用」，自动切局域视图 | 默认视图只看能力不看瞬时状态：仅中继未配置才默认局域；未连上就显示「连接中」等它 |
+| 中继断开后一直显示断开，网络恢复也不重连 | tokio-tungstenite `connect_async` 全程无超时：TCP 已建立但对端 TLS/WS 握手无响应时 future 永久挂起，重连循环停在 `run_once` 里，代际取消也杀不掉它（要等连接返回才感知）。识别方法：日志停在最后一条 `relay disconnected, retry in Ns` 之后没有任何 relay 输出，而 `Get-NetTCPConnection -RemotePort 8800` 有 Established 且 CreationTime 对得上重试时刻，却没有 `relay connected` | 连接整体包 `tokio::time::timeout`（`connect_relay`，30s），超时按普通断线走退避。复现测试的假服务端必须攥住 accept 到的连接不读写，直接丢弃会立刻 RST，测出来的是 ConnectionReset 而不是挂起——判红时要看失败原因，不能只看红 |
 | 配置丢更新（删掉的设备又回来、改名被覆盖） | 「`get_app_config` → 改 → `update_app_config`」三步，锁只盖住最后一步；Broker 与 GUI 并发写时后写者用旧值覆盖 | 依据现有值修改一律走 `store::update_app_config_with`（回调在锁内拿到当前值）；已配对设备只经 `mutate_paired_devices` 写 |
 | 添加市场 / 安装插件报 `Command 'git' not found or is in an unsafe location`，终端里 git 正常 | 一次性 PTY 命令没给 cwd，portable-pty 回退主目录；Claude CLI 拒绝运行位于 cwd 内的 git，便携版 Git 就在主目录下 | `pty_once_cwd` 回退到 Claude 配置目录；给 portable-pty 的 `CommandBuilder` 传 `None` cwd ≠ 继承 → [docs/extensions.md](extensions.md) |
 | v-for 里的输入框不聚焦 | 字符串 `ref` 在 `v-for` 内被收集成数组，取到的是数组而非元素，后续 `.focus()` 抛错被吞 | `v-for` 内用函数 ref；组件测试断言 `document.activeElement`，否则「通过」是假的 |

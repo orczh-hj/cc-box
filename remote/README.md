@@ -84,7 +84,7 @@ remote/
 | 模块 | 职责 |
 |---|---|
 | `remote_server.rs` | 局域网 WS 服务器 + Web UI 静态资源（经 web-assets crate：`CC_BOX_WEB_DIR` 磁盘优先、内嵌兜底） |
-| `remote_client.rs` | 中继出站客户端（Bearer device_key，指数退避重连 1s→30s） |
+| `remote_client.rs` | 中继出站客户端（Bearer device_key，指数退避重连 1s→30s；单次连接含握手整体限时 30s，超时按断线进退避） |
 | `remote_state.rs` | 应用层 handler 唯一实现：会话聚合、消息分发、`active_view` 状态机、全局控制权、state-changed 广播（revision 取号与入队同锁窗口保序） |
 | `rpc_dispatch.rs` | **命令单一注册表**：`registry!` 宏表（read()/write(Sect)/write(None) 三态）+ `StateSection` 枚举 + 远程写权限拦截 + 差集守卫测试（解析 lib.rs） |
 | `macros/`（crate） | `cc-box-macros` proc-macro：`#[cc_command(write = "sect")]` 写命令出口自动广播（桌面 invoke 与远程 rpc 同一口径） |

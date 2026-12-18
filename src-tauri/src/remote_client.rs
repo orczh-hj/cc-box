@@ -33,6 +33,9 @@ static RELAY_GEN: LazyLock<(watch::Sender<u64>, watch::Receiver<u64>)> =
 /// 中继层 keepalive 周期（须小于 nginx proxy_read_timeout 默认 60s）
 const KEEPALIVE: Duration = Duration::from_secs(25);
 
+/// 单次连接（DNS → TCP → TLS → WS 升级）整体限时：握手无响应时按普通断线进退避重连
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// 配对 secret 预生成有效期（与配对码 TTL 5 分钟对齐并留余量）
 pub(crate) const PENDING_SECRET_TTL: Duration = Duration::from_secs(6 * 60);
 /// 持久化已配对设备上限（LRU：超限淘汰最旧 = 最久未配对的设备掉线，重扫即可）
@@ -706,6 +709,28 @@ async fn run_loop(url: String, device_id: String, device_key: String) {
     }
 }
 
+/// 中继 WS 连接流
+type RelayStream = tokio_tungstenite::WebSocketStream<
+    tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+>;
+
+/// 连接中继（DNS → TCP → TLS → WS 升级整体限时）。`connect_async` 自身无超时：
+/// TCP 已建立但对端握手无响应时 future 永久挂起，重连循环会停在 run_once 里不再重试
+pub(crate) async fn connect_relay(
+    ws_url: &str,
+    timeout: Duration,
+) -> Result<RelayStream, tokio_tungstenite::tungstenite::Error> {
+    let (ws, _) = tokio::time::timeout(timeout, tokio_tungstenite::connect_async(ws_url))
+        .await
+        .map_err(|_| {
+            tokio_tungstenite::tungstenite::Error::Io(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "relay connect timed out",
+            ))
+        })??;
+    Ok(ws)
+}
+
 /// 一轮连接：注册 → keepalive 收发循环
 async fn run_once(
     url: &str,
@@ -714,8 +739,8 @@ async fn run_once(
     gen_rx: &mut watch::Receiver<u64>,
 ) -> RoundEnd {
     let ws_url = format!("{}/ws/device", url);
-    let ws = match tokio_tungstenite::connect_async(&ws_url).await {
-        Ok((ws, _)) => ws,
+    let ws = match connect_relay(&ws_url, CONNECT_TIMEOUT).await {
+        Ok(ws) => ws,
         Err(e) => {
             log::warn!("[remote] relay connect failed: {}", e);
             return RoundEnd::Disconnected;
