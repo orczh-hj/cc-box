@@ -1,9 +1,9 @@
 {
   "source": "farion1231/cc-switch",
-  "generatedAt": "2026-10-21T12:27:35.341Z",
-  "count": 133,
-  "upstreamCount": 133,
-  "iconCount": 74,
+  "generatedAt": "2026-12-19T06:08:27.351Z",
+  "count": 149,
+  "upstreamCount": 148,
+  "iconCount": 83,
   "iconMissing": [
     "digitalocean",
     "fireworks",
@@ -15,10 +15,11 @@
     "aicoming",
     "baseten",
     "botcf",
+    "buytoken",
     "deepinfra",
-    "dit",
     "grooroute",
     "groq",
+    "haoai",
     "ikuncode",
     "jiekou",
     "modelflare",
@@ -33,12 +34,14 @@
     "tokenflux",
     "yylx",
     "aigocode",
+    "cline",
     "commandcode",
+    "openkodo",
     "pateway",
     "llamacpp",
     "lmstudio",
     "vllm",
     "custom"
   ],
-  "contentHash": "84b6bf7e27174c3c"
+  "contentHash": "7696055fb5f1e049"
 }
