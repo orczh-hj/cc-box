@@ -234,20 +234,23 @@ where
                 ok: false,
                 status: None,
                 error: Some("invalid secret".to_string()),
+                payload: None,
             }
         } else {
-            match super::control(op).await {
-                Ok(status) => BrokerAdminResponse::Result {
+            match super::control_with_payload(op).await {
+                Ok((status, payload)) => BrokerAdminResponse::Result {
                     id,
                     ok: true,
                     status,
                     error: None,
+                    payload,
                 },
                 Err(e) => BrokerAdminResponse::Result {
                     id,
                     ok: false,
                     status: None,
                     error: Some(e),
+                    payload: None,
                 },
             }
         };

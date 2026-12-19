@@ -75,6 +75,7 @@ fn GatewayProto_DecodeTypeTags_1() {
             ok: true,
             status: None,
             error: None,
+            payload: None,
         }
     ));
 }
@@ -213,4 +214,104 @@ fn GatewayProto_PrepareForUpdateCompat_6() {
         serde_json::from_str::<BrokerAdminRequest>(&json).unwrap(),
         auto
     );
+}
+
+/// Provider 代理与 ChatGPT 登录的管理操作：op tag（camelCase）与字段名是 Broker IPC 的线上格式
+#[test]
+fn GatewayProto_ProviderProxyOps_7() {
+    use crate::gateway_proto::{BrokerPayload, ProbeKind};
+    let cases: Vec<(&str, BrokerOp)> = vec![
+        (
+            r#"{"op":"providerProxyActivate","providerId":"p1"}"#,
+            BrokerOp::ProviderProxyActivate { provider_id: "p1".into() },
+        ),
+        (
+            r#"{"op":"providerProxyRevoke","providerId":"p1"}"#,
+            BrokerOp::ProviderProxyRevoke { provider_id: "p1".into() },
+        ),
+        (
+            r#"{"op":"providerProbe","providerId":"p1","kind":"models"}"#,
+            BrokerOp::ProviderProbe { provider_id: "p1".into(), kind: ProbeKind::Models },
+        ),
+        (
+            r#"{"op":"providerProbe","providerId":"p1","kind":"testConnection"}"#,
+            BrokerOp::ProviderProbe { provider_id: "p1".into(), kind: ProbeKind::TestConnection },
+        ),
+        (r#"{"op":"codexOauthStatus"}"#, BrokerOp::CodexOauthStatus),
+        (
+            r#"{"op":"codexOauthStart","riskVersion":1}"#,
+            BrokerOp::CodexOauthStart { risk_version: 1 },
+        ),
+        (
+            r#"{"op":"codexOauthPoll","flowId":"f1"}"#,
+            BrokerOp::CodexOauthPoll { flow_id: "f1".into() },
+        ),
+        (
+            r#"{"op":"codexOauthCancel","flowId":"f1"}"#,
+            BrokerOp::CodexOauthCancel { flow_id: "f1".into() },
+        ),
+        (r#"{"op":"codexOauthLogout"}"#, BrokerOp::CodexOauthLogout),
+    ];
+    for (wire, op) in cases {
+        assert_eq!(serde_json::from_str::<BrokerOp>(wire).unwrap(), op, "decode {wire}");
+        assert_eq!(serde_json::to_string(&op).unwrap(), wire, "encode {wire}");
+    }
+}
+
+/// 管理响应可以带 payload（代理路由 / 模型列表 / 连接测试 / ChatGPT 登录）；
+/// 旧 Broker 发的、没有 payload 字段的响应照样能解；没有 payload 时不产出该键
+#[test]
+fn GatewayProto_AdminPayload_8() {
+    use crate::gateway_proto::{BrokerPayload, ProbeKind};
+
+    let route = BrokerAdminResponse::Result {
+        id: 7,
+        ok: true,
+        status: None,
+        error: None,
+        payload: Some(BrokerPayload::ProviderProxyRoute {
+            base_url: "http://127.0.0.1:43123/p/abc".into(),
+            local_token: "local-tok".into(),
+        }),
+    };
+    assert_eq!(
+        serde_json::to_value(&route).unwrap(),
+        serde_json::json!({
+            "type": "admin.result",
+            "id": 7,
+            "ok": true,
+            "payload": { "kind": "providerProxyRoute", "baseUrl": "http://127.0.0.1:43123/p/abc", "localToken": "local-tok" }
+        })
+    );
+
+    let probe = BrokerPayload::TestConnection {
+        success: false,
+        code: "upstream.http_error".into(),
+        detail: Some("HTTP 401".into()),
+        latency_ms: Some(12),
+    };
+    assert_eq!(
+        serde_json::to_value(&probe).unwrap(),
+        serde_json::json!({ "kind": "testConnection", "success": false, "code": "upstream.http_error", "detail": "HTTP 401", "latencyMs": 12 })
+    );
+    let _ = ProbeKind::Models;
+
+    let old: BrokerAdminResponse =
+        serde_json::from_str(r#"{"type":"admin.result","id":1,"ok":false,"error":"invalid secret"}"#).unwrap();
+    assert!(matches!(
+        old,
+        BrokerAdminResponse::Result { id: 1, ok: false, status: None, error: Some(_), payload: None }
+    ));
+    let plain = BrokerAdminResponse::Result { id: 2, ok: true, status: None, error: None, payload: None };
+    assert!(serde_json::to_string(&plain).unwrap().find("payload").is_none(), "no payload key without a payload");
+}
+
+/// 旧版 Broker 收到不认识的 op 时就是这一步解码失败，随后直接断开管理连接（不回响应）——
+/// 新版 GUI 把「连接被关闭」解释成「后台服务是旧版，需要重启 CC-Box」，绝不回退成直连非 Anthropic 上游
+#[test]
+fn GatewayProto_UnknownOpUndecodable_9() {
+    let req = serde_json::from_str::<BrokerAdminRequest>(
+        r#"{"type":"admin","id":1,"secret":"s","op":{"op":"someFutureOp","x":1}}"#,
+    );
+    assert!(req.is_err(), "an unknown op must not decode into a no-op");
 }

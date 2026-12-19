@@ -35,7 +35,15 @@
         </div>
         <span class="link-arrow">→</span>
       </a>
+      <!-- 第三方许可：文本编译期嵌入后端，随安装包分发（MIT 要求副本保留版权与许可声明） -->
+      <a class="about-link license-toggle" @click="toggleLicenses">
+        <div class="link-content">
+          <span class="link-title">{{ t('aboutLicenses') }}</span>
+        </div>
+        <span class="link-arrow">{{ showLicenses ? '▾' : '▸' }}</span>
+      </a>
     </div>
+    <pre v-if="showLicenses" class="license-text">{{ licenses }}</pre>
 
     <div class="reward-card">
       <div class="reward-info">
@@ -64,11 +72,26 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { openExternal } from '@/api/platform'
+import { getThirdPartyNotices } from '@/api/tauri'
 import { useI18n } from 'vue-i18n'
 import CoffeeIcon from '@/components/CoffeeIcon.vue'
 
 const { t } = useI18n()
 const currentVersion = __APP_VERSION__
+
+// 第三方许可：首次展开时才取（后端编译期嵌入的只读文本）
+const showLicenses = ref(false)
+const licenses = ref('')
+async function toggleLicenses() {
+  showLicenses.value = !showLicenses.value
+  if (showLicenses.value && !licenses.value) {
+    try {
+      licenses.value = await getThirdPartyNotices()
+    } catch {
+      licenses.value = t('aboutLicensesUnavailable')
+    }
+  }
+}
 
 const showRewardPreview = ref(false)
 
@@ -148,6 +171,21 @@ onBeforeUnmount(() => window.removeEventListener('keydown', closeOnEscape))
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.license-text {
+  margin: 8px 0 0 0;
+  padding: 12px 14px;
+  max-height: 320px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text-secondary);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-light);
+  border-radius: 6px;
 }
 
 .about-link {

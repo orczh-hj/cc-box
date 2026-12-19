@@ -18,8 +18,8 @@ use cc_box_remote_protocol::ServerMessage;
 
 use crate::broker::ipc;
 use crate::gateway_proto::{
-    instance_id, BrokerAdminRequest, BrokerAdminResponse, BrokerOp, BrokerStatus, GwDown, GwUp,
-    GW_PROTO_VER,
+    instance_id, BrokerAdminRequest, BrokerAdminResponse, BrokerOp, BrokerPayload, BrokerStatus, GwDown,
+    GwUp, GW_PROTO_VER,
 };
 
 static MEMBER_GEN: LazyLock<(watch::Sender<u64>, watch::Receiver<u64>)> =
@@ -499,26 +499,37 @@ fn ensure_running() {
 
 /// 管理操作（短连接）：GUI 与 Broker 内命令共用
 pub async fn control(op: BrokerOp) -> Result<Option<BrokerStatus>, String> {
+    dispatch(op, true).await.map(|(status, _)| status)
+}
+
+/// 同 `control`，带回操作结果（代理路由 / 模型列表 / 测连接 / ChatGPT 登录）
+pub async fn control_payload(op: BrokerOp) -> Result<Option<BrokerPayload>, String> {
+    dispatch(op, true).await.map(|(_, payload)| payload)
+}
+
+async fn dispatch(op: BrokerOp, auto_start: bool) -> Result<(Option<BrokerStatus>, Option<BrokerPayload>), String> {
     if crate::broker::is_broker() {
-        return crate::broker::control(op).await;
+        return crate::broker::control_with_payload(op).await;
     }
-    if matches!(op, BrokerOp::SetEnabled { enabled: true }) {
-        clear_suppression();
-        // 托盘退出后 run_loop 已结束；显式开启必须重新启动连接循环
-        spawn_connect_loop();
+    if auto_start {
+        if matches!(op, BrokerOp::SetEnabled { enabled: true }) {
+            clear_suppression();
+            // 托盘退出后 run_loop 已结束；显式开启必须重新启动连接循环
+            spawn_connect_loop();
+        }
+        if matches!(op, BrokerOp::PrepareForUpdate { .. })
+            && !crate::broker::lifecycle::should_autostart()
+        {
+            // 已被用户退出：无需再拉起一个 Broker 来退出它
+            return Ok((None, None));
+        }
+        if !crate::broker::lifecycle::should_autostart()
+            && !matches!(op, BrokerOp::SetEnabled { enabled: true })
+        {
+            return Err("background broker is stopped".to_string());
+        }
+        ensure_running();
     }
-    if matches!(op, BrokerOp::PrepareForUpdate { .. })
-        && !crate::broker::lifecycle::should_autostart()
-    {
-        // 已被用户退出：无需再拉起一个 Broker 来退出它
-        return Ok(None);
-    }
-    if !crate::broker::lifecycle::should_autostart()
-        && !matches!(op, BrokerOp::SetEnabled { enabled: true })
-    {
-        return Err("background broker is stopped".to_string());
-    }
-    ensure_running();
     admin_call(op).await
 }
 
@@ -532,13 +543,10 @@ pub fn resume_connection() {
 /// 直接发送管理请求，不自动拉起 Broker。
 /// 用于 `--quit-broker`：没有 Broker 时应当报错，而不是先拉起再退出。
 pub async fn control_direct(op: BrokerOp) -> Result<Option<BrokerStatus>, String> {
-    if crate::broker::is_broker() {
-        return crate::broker::control(op).await;
-    }
-    admin_call(op).await
+    dispatch(op, false).await.map(|(status, _)| status)
 }
 
-async fn admin_call(op: BrokerOp) -> Result<Option<BrokerStatus>, String> {
+async fn admin_call(op: BrokerOp) -> Result<(Option<BrokerStatus>, Option<BrokerPayload>), String> {
     // Broker 可能刚被拉起：secret 生成 + IPC 监听有启动窗口，短重试
     let deadline = Instant::now() + Duration::from_secs(5);
     let (secret, stream) = loop {
@@ -554,12 +562,19 @@ async fn admin_call(op: BrokerOp) -> Result<Option<BrokerStatus>, String> {
     };
     let (mut rd, mut wr) = tokio::io::split(stream);
     let id = NEXT_ADMIN_ID.fetch_add(1, Ordering::SeqCst);
+    let is_probe = crate::provider_proxy::runtime::handles(&op);
     let req = BrokerAdminRequest::Admin { id, secret, op };
     let bytes = serde_json::to_vec(&req).map_err(|e| e.to_string())?;
     ipc::write_frame(&mut wr, &bytes)
         .await
         .map_err(|e| e.to_string())?;
-    let frame = tokio::time::timeout(Duration::from_secs(15), ipc::read_frame(&mut rd))
+    // 探测（拉模型列表 / 测连接）要等上游响应，读超时比普通管理操作长
+    let read_timeout = if is_probe {
+        Duration::from_secs(45)
+    } else {
+        Duration::from_secs(15)
+    };
+    let frame = tokio::time::timeout(read_timeout, ipc::read_frame(&mut rd))
         .await
         .map_err(|_| "broker admin timeout".to_string())?
         .map_err(|e| e.to_string())?
@@ -568,10 +583,10 @@ async fn admin_call(op: BrokerOp) -> Result<Option<BrokerStatus>, String> {
         serde_json::from_slice(&frame).map_err(|e| e.to_string())?;
     match resp {
         BrokerAdminResponse::Result {
-            ok, status, error, ..
+            ok, status, error, payload, ..
         } => {
             if ok {
-                Ok(status)
+                Ok((status, payload))
             } else {
                 Err(error.unwrap_or_else(|| "broker operation failed".to_string()))
             }

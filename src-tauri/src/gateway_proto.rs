@@ -214,6 +214,60 @@ pub enum BrokerOp {
     SetAutostart { enabled: bool },
     /// 移除一台已配对设备（删凭证 + 断开其连接）
     RemovePairedDevice { secret: String },
+    /// 激活一个需要本地代理的 Provider：Broker 建立激活快照与路由，返回写进 Claude settings 的投影
+    ProviderProxyActivate { provider_id: String },
+    /// Provider 被删除：立即撤销它的全部本地代理路由
+    ProviderProxyRevoke { provider_id: String },
+    /// 需要 Broker 执行的探测（拉模型列表 / 测连接；ChatGPT 登录只在 Broker 里）
+    ProviderProbe { provider_id: String, kind: ProbeKind },
+    CodexOauthStatus,
+    CodexOauthStart { risk_version: u32 },
+    CodexOauthPoll { flow_id: String },
+    CodexOauthCancel { flow_id: String },
+    CodexOauthLogout,
+}
+
+/// Broker 代为执行的 Provider 探测
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProbeKind {
+    Models,
+    TestConnection,
+}
+
+/// 管理操作除状态镜像外要带回的数据（按操作而定；不含任何上游密钥，
+/// `providerProxyRoute` 里的令牌是本机回环代理的一次性能力令牌）
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all_fields = "camelCase", rename_all = "camelCase")]
+pub enum BrokerPayload {
+    ProviderProxyRoute {
+        base_url: String,
+        local_token: String,
+    },
+    Models { models: Vec<String> },
+    TestConnection {
+        success: bool,
+        code: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        latency_ms: Option<u64>,
+    },
+    CodexOauth {
+        status: crate::codex_oauth::CodexOAuthPublicStatus,
+        /// 仅 `codexOauthStart` 返回：授权链接与流程 ID
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        started: Option<CodexOauthStarted>,
+    },
+}
+
+/// ChatGPT 登录流程启动结果（授权链接只在这里出现一次）
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodexOauthStarted {
+    pub flow_id: String,
+    pub authorization_url: String,
+    pub expires_at_ms: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -227,6 +281,9 @@ pub enum BrokerAdminResponse {
         status: Option<BrokerStatus>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+        /// 新版 Broker：带操作结果；旧 GUI 忽略该字段
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        payload: Option<BrokerPayload>,
     },
 }
 

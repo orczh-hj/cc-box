@@ -77,6 +77,10 @@ UI 已浏览器化（一套 UI 走桌面 Tauri / 宽屏浏览器 / 手机浏览�
 - **CLI 启动参数拼接** → 只改 `pty::build_claude_args`（Rust 单一核心，session.create 与桌面 spawn 共用），勿在前端另写一份
 - **CLI 进程启动方式** → 目标由 `platform::cli_target()` 唯一决定：配置路径通过 `is_runnable_cli` → 完整路径；否则 `PathLookup` → Unix 用 `find_executable` 解析出可运行路径再 exec / Windows 经 Git Bash `-c` 裸命令（bash 自己做 PATHEXT/shim 查找）。Unix 不经 shell 中转（`bash -i -c` 的 job control 在 PTY 下会把 TUI 子进程停入后台致 Mac 白屏）；PATH 由 `refresh_path` 从登录 shell 刷新，是裸命令可用的前提。**spawn 契约 = 返回即存活**：`startup_check`（spawn_claude/spawn_shell 共用）在 50ms 启动期后 `try_wait()` 检测秒退，秒退转 Err 并携带 `StartupBuf` 缓存的 PTY 尾部输出（claude 自身报错不丢，前端红字显示）——否则事件落在前端终端实例建立之前全部丢失、表现为纯白屏
 - **前端 invoke/listen** → 一律经 `src/api/transport.ts`（组件禁止直接 import @tauri-apps/api；桌面专属 API 用 `transport.env.isTauri` 守卫）
+- **新 Broker IPC 管理操作**（`gateway_proto.rs` 的 `BrokerOp`）→ `broker::control_with_payload` 分流、`broker_client` 一处 `dispatch`、`tests/gateway_proto.rs` 补线上格式用例、`remote/docs/protocol.md`「设备级 Broker IPC」补条目；带返回数据的加进 `BrokerPayload`（响应 `payload` 字段，旧 GUI 忽略）。**RPC 登记的命令不能带 `AppHandle`**（远程分发只传声明的参数）：跨端状态同步走 `state-changed(section)`，不新造事件
+- **面向用户的后端错误** → 稳定错误码（`code: detail`），前端 `providerError_<code>` 按 locale 渲染（`src/utils/provider-errors.ts`）；新增错误码时 Rust 常量与 zh/en 文案一起加
+- **引入第三方代码** → 许可全文放 `third_party/<项目>/LICENSE` + `NOTICE.md` 列「上游文件 → 本项目文件」对应关系，`THIRD_PARTY_NOTICES.md` 登记；`third_party_notices.rs` 编译期嵌入并在「设置 → 关于」展示（守卫测试 `third_party_notices` 检查对应文件存在且注明来源）
+- **真实跨进程链路的手动验证**（Provider 本地代理）：`cd src-tauri && cargo build && cargo test --lib tests::provider_proxy_e2e -- --ignored --nocapture --test-threads=1`——用独立的临时配置目录起一个真实的 `cc-box --broker`（远程关闭、不装托盘），不碰正在运行的 CC-Box；改 `broker_client` / Broker IPC / 代理路由后跑一次
 
 ## 生产构建安全：xterm 死枚举 IIFE（终端卡死根因）
 

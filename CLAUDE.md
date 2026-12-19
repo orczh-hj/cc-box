@@ -49,6 +49,9 @@ cc-box/
 │   │   ├── store.rs            # Claude Code 原生数据读取
 │   │   ├── transcript.rs       # transcript 消息块提取（复制阅读器原文模式；Edit/Write 合成 diff）
 │   │   ├── providers.rs        # Provider 管理（存储、合并、激活、cc-switch 导入）
+│   │   ├── provider_protocol.rs # Provider 协议解析（地址 / 鉴权 / 模型列表，纯函数，单一实现）
+│   │   ├── provider_proxy/     # Provider 本地代理（Broker 持有；协议转换 / 激活路由 / 转发 / 探测）
+│   │   ├── codex_oauth/        # ChatGPT 订阅（Codex）登录：授权回调、token 刷新、落盘
 │   │   ├── mcp.rs              # MCP 协议客户端（HTTP/SSE + stdio）
 │   │   ├── hook_events.rs      # Hook 事件数据结构与提取
 │   │   ├── hook_server.rs      # Hook HTTP 服务器（接收 Claude 运行时事件）
@@ -80,6 +83,7 @@ cc-box/
 │   └── styles/global.css       # CSS 变量与全局样式
 │
 ├── remote/                     # 远程连接（协议正本 protocol/、中继 relay/、web-assets/、docs/）
+├── third_party/                # 第三方许可（cc-switch MIT：协议转换来源说明与许可全文）
 ├── website/                    # 产品官网（独立 Vite 站点，与 src/ 零共享）
 ├── docs/                       # 详细文档（见下方文档表）
 ├── package.json
@@ -100,8 +104,9 @@ cc-box/
 - 浏览器远程模式：TokenGate 认证（`#token=`/`#pair=`）→ WS → rpc.call 调 Tauri command（rpc_dispatch 白名单）；PTY 数据流走 session.create/attach/pty.input 专用消息
 - Hook 监控：`hook_server.rs` 接收 CLI hook 上报 → Rust `apply_hook_event` 单点状态机 → `hook-status` 事件 → `useStatusMonitor`
 - Claude CLI 启动：`platform::cli_target()` 是检查与 spawn 的唯一解析入口；失败经 `pty-error` → `appStore.cliHealth` 统一展示
+- 非 anthropic 协议的 Provider：Claude CLI → `http://127.0.0.1:<port>/p/<route>`（Broker 内的 `provider_proxy`，只绑回环）→ 协议转换 → 真实上游；Claude Code 只会说 Anthropic Messages，用户操作不变
 
-详细架构 → [docs/terminal-integration.md](docs/terminal-integration.md)、[docs/hook-monitor.md](docs/hook-monitor.md)
+详细架构 → [docs/terminal-integration.md](docs/terminal-integration.md)、[docs/hook-monitor.md](docs/hook-monitor.md)、[docs/provider-management.md](docs/provider-management.md)「多协议与本地代理」
 
 ## 开发命令
 
@@ -180,6 +185,7 @@ npm run dev:relay          # 本地中继全链路（relay + tauri dev，改远�
 
 - **远程操作一致性**：桌面端原生实现单点执行，远程只是触发器 + 事件同步的镜像，不另写一份执行逻辑；远程安全守卫（白名单/并发上限/独占）包住共用核心，不因统一而放宽 → [remote/docs/protocol.md](remote/docs/protocol.md)
 - **不建第二份状态**：会话名唯一源 = transcript JSONL；编辑直接写 Claude 原生文件；不修改用户 Claude Code 原生配置 → [docs/hook-monitor.md](docs/hook-monitor.md)「会话显示名」、[docs/extensions.md](docs/extensions.md)
+- **Provider 的真实上游地址 / Key 只在 providers.json 与 Broker 激活快照里**：非 anthropic 协议经 Broker 持有的本地代理，`~/.claude/settings.json` 只写回环地址与本机能力令牌；ChatGPT 登录的 access token 只在内存 → [docs/provider-management.md](docs/provider-management.md)「多协议与本地代理」
 - **同一逻辑只留一份**（如 `spawn_pty_core`、`apply_hook_event`、`platform::cli_target()`、`pty::build_claude_args`）；两端各自需要的状态靠事件同步，不靠复制代码
 - **离散操作必广播**：用户离散操作（建/关/重命名会话等）经 Rust 广播事件让对端走同一个原生函数；写命令走 `#[cc_command]` 宏出口广播 state-changed，刷新回调链不得包含写操作
 - **不对 Claude Code 新版本特性做开发**：以旧版 CLI 能力为兼容基线（大量用户仍在旧版）
@@ -200,6 +206,7 @@ UI 已浏览器化（一套 UI 走桌面 Tauri / 宽屏浏览器 / 手机浏览�
 - **新写命令** → registry! 登记 `write(Sect)` + 函数标 `#[cc_command(write = "sect")]`（写而不广播用 `#[cc_command(write)]`）
 - **新事件** → `events.rs` 常量 + `emit_all`；远程会话类事件用 `remote_state::emit_event` / `emit_event_ex` / `emit_desktop_only`
 - **新协议消息** → `remote/protocol/` 四处同步：crate 定义 → protocol.ts → samples/ → remote/docs/protocol.md
+- **新 Broker IPC 操作**（`gateway_proto.rs` 的 `BrokerOp`）→ `broker::control_with_payload` + `broker_client::dispatch` + `remote/docs/protocol.md`「设备级 Broker IPC」；RPC 登记的命令不带 `AppHandle`，跨端同步走 `state-changed`
 - **CLI 启动参数** → 只改 `pty::build_claude_args`；**CLI 进程启动** → 目标只由 `platform::cli_target()` 决定
 - 守卫测试、背景与踩坑 → [docs/development.md](docs/development.md)「新增功能检查清单（完整版）」
 

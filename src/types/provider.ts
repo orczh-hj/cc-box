@@ -122,9 +122,30 @@ export interface ImportResult {
   activeProviderName: string | null
 }
 
-/** 测试连接结果 */
+/** 测试连接结果：`code` 是稳定错误码（成功为 "ok"），前端按 locale 渲染；`message` 是后端文字 */
 export interface TestConnectionResult {
   success: boolean
   message: string
+  code?: string
   latencyMs: number | null
+}
+
+/** ChatGPT（Codex）登录的公开状态：不含任何令牌，可下发到远程 Web UI */
+export interface CodexOAuthPublicStatus {
+  loggedIn: boolean
+  /** 刷新令牌被明确拒绝，需要重新登录（账号仍保留） */
+  needsRelogin: boolean
+  accountId: string | null
+  workspaceId: string | null
+  email: string | null
+  authenticatedAtMs: number | null
+  /** 进行中的登录流程 */
+  flow: { id: string; expiresAtMs: number } | null
+}
+
+/** 启动 ChatGPT 登录的结果：授权链接只在这里出现一次 */
+export interface CodexOauthStarted {
+  flowId: string
+  authorizationUrl: string
+  expiresAtMs: number
 }

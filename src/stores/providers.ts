@@ -124,6 +124,13 @@ export const useProvidersStore = defineStore('providers', () => {
     // 预设里的空 token/baseUrl 视为未设置，避免激活时覆盖用户现有值。
     const cleanConfig = stripEmptyCoreEnv(settingsConfig)
 
+    // 预设的协议字段带进 meta：激活与连接测试按它决定直连还是本地代理。
+    // 只写预设里有的字段，缺失不凭空补
+    const meta: ProviderMeta = { commonConfigEnabled }
+    if (preset.apiFormat) meta.apiFormat = preset.apiFormat
+    if (preset.apiKeyField) meta.apiKeyField = preset.apiKeyField
+    if (preset.providerType) meta.providerType = preset.providerType
+
     return {
       id: uuid(),
       name,
@@ -133,7 +140,7 @@ export const useProvidersStore = defineStore('providers', () => {
       createdAt: Date.now(),
       sortIndex: undefined,
       notes: undefined,
-      meta: { commonConfigEnabled },
+      meta,
       icon: preset.icon,
       iconColor: preset.iconColor,
       inFailoverQueue: false,

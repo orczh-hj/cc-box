@@ -24,6 +24,8 @@
 |------|------|
 | `~/.cc-box/config.json` | GUI 配置（路径缓存、主题、字号、启动参数默认值） |
 | `~/.cc-box/providers.json` | **Provider 配置**（列表 + 通用配置 + 激活状态） |
+| `~/.cc-box/provider_proxy_state.json` | **Provider 本地代理运行状态**：loopback 端口 + 路由（route、Provider ID、能力令牌的 SHA-256、配置摘要）。不含任何明文秘密；删除后下次启动换端口（旧终端里的代理地址失效，重新激活即可）→ [provider-management.md](provider-management.md)「多协议与本地代理」 |
+| `~/.cc-box/codex_oauth_auth.json` | **ChatGPT 订阅登录**（单账号）：本地账号 UUID、工作区 ID、邮箱、refresh token、id token、`protection`；Unix 0600。access token 不落盘。删除 = 退出登录 |
 | `~/.cc-box/claude-plugin/` | Hook Plugin 文件（运行时生成） |
 | `~/.cc-box/logs/` | 日志文件 |
 | `~/.cc-box/trash/sessions/` | **历史会话回收站**（见下） |

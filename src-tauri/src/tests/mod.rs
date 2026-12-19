@@ -1,6 +1,26 @@
 #[cfg(test)]
 mod providers;
 #[cfg(test)]
+mod provider_protocol;
+#[cfg(test)]
+mod provider_proxy_chat;
+#[cfg(test)]
+mod provider_proxy_gemini;
+#[cfg(test)]
+mod provider_proxy;
+#[cfg(test)]
+mod provider_proxy_e2e;
+#[cfg(test)]
+mod provider_proxy_probe;
+#[cfg(test)]
+mod provider_proxy_responses;
+#[cfg(test)]
+mod provider_proxy_server;
+#[cfg(test)]
+mod provider_proxy_stream;
+#[cfg(test)]
+mod provider_proxy_transform;
+#[cfg(test)]
 mod store;
 #[cfg(test)]
 mod hook_events;
@@ -50,6 +70,8 @@ mod broker_tray;
 #[cfg(test)]
 mod broker_update;
 #[cfg(test)]
+mod codex_oauth;
+#[cfg(test)]
 mod cli;
 #[cfg(test)]
 mod file_lock;
@@ -67,6 +89,8 @@ mod rpc_dispatch;
 mod transcript;
 #[cfg(test)]
 mod stats;
+#[cfg(test)]
+mod third_party_notices;
 
 /// EVENT_HOOK 全局单例的测试互斥锁：整体 set/clear hook 的测试（remote_state
 /// 的 rename 半链、state_broadcast 的宏出口锚定）必须串行执行——并行时互相

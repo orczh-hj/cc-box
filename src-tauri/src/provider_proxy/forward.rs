@@ -1,0 +1,362 @@
+//! 上游请求与流桥接：按协议把 Anthropic Messages 请求转成上游请求，再把上游响应转回 Anthropic SSE。
+//!
+//! 一个函数 `forward` 走完全程；所有错误都以 Anthropic 的 `{"type":"error",…}` 形状返回给客户端，
+//! 信息里不回显上游 Key、access token 与上游地址。
+
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::http::{header, StatusCode};
+use axum::response::{IntoResponse, Response};
+use futures_util::StreamExt;
+use serde_json::{json, Value};
+
+use super::routes::ActivationSnapshot;
+use super::transform::{
+    anthropic_to_responses, chat_request, gemini_request, bridge_to_stream, ChatStreamBridge, GeminiStreamBridge,
+    ResponsesOptions, ResponsesStreamBridge, StreamBridge,
+};
+use crate::codex_oauth::CodexOAuthManager;
+use crate::provider_protocol::{auth_headers, generation_url, AuthStyle, ProviderError, ProviderProtocol, ResolvedProvider};
+
+/// 建连上限；整体上限放宽到 30 分钟（长输出流不该被掐）
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+const TOTAL_TIMEOUT: Duration = Duration::from_secs(1800);
+/// 上游错误体最多读这么多（只取错误信息）
+const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
+/// 上游无视 stream 返回完整 JSON 时的体积上限
+const MAX_JSON_BODY_BYTES: usize = 64 * 1024 * 1024;
+/// 错误信息里最多保留的上游文字
+const MAX_MESSAGE_CHARS: usize = 500;
+
+pub mod codes {
+    pub const UPSTREAM_HTTP_ERROR: &str = "upstream.http_error";
+    pub const UPSTREAM_UNREACHABLE: &str = "upstream.unreachable";
+    pub const UPSTREAM_BODY_TOO_LARGE: &str = "upstream.body_too_large";
+}
+
+/// 上游 HTTP 客户端：不跟随重定向；loopback / 私网地址直连，公网地址走系统代理
+/// （与 mcp.rs 同一取舍：国内端点常被代理路由坏，OpenAI / Gemini 又必须走代理）
+pub struct UpstreamClients {
+    direct: reqwest::Client,
+    via_system_proxy: reqwest::Client,
+    /// 测试用：把 Codex 的固定后端整体改指向 mock；生产为 None
+    codex_backend: Option<String>,
+}
+
+impl Default for UpstreamClients {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl UpstreamClients {
+    pub fn new() -> Self {
+        Self::with_codex_backend(None)
+    }
+
+    pub(crate) fn with_codex_backend(codex_backend: Option<String>) -> Self {
+        let build = |proxy: bool| {
+            let mut builder = reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(CONNECT_TIMEOUT);
+            if !proxy {
+                builder = builder.no_proxy();
+            }
+            builder.build().unwrap_or_else(|_| reqwest::Client::new())
+        };
+        Self {
+            direct: build(false),
+            via_system_proxy: build(true),
+            codex_backend,
+        }
+    }
+
+    /// Codex 后端地址是固定常量；设了覆盖地址就整体替换前缀
+    pub(crate) fn codex_target<'a>(&self, url: &'a str) -> std::borrow::Cow<'a, str> {
+        match &self.codex_backend {
+            Some(base) if url.starts_with(crate::provider_protocol::CODEX_BACKEND_BASE_URL) => {
+                std::borrow::Cow::Owned(url.replacen(crate::provider_protocol::CODEX_BACKEND_BASE_URL, base, 1))
+            }
+            _ => std::borrow::Cow::Borrowed(url),
+        }
+    }
+
+    pub(crate) fn pick(&self, url: &str) -> &reqwest::Client {
+        let private = reqwest::Url::parse(url)
+            .ok()
+            .and_then(|u| u.host().map(|h| h.to_string()))
+            .is_some_and(|host| is_private_host(&host));
+        if private {
+            &self.direct
+        } else {
+            &self.via_system_proxy
+        }
+    }
+}
+
+fn is_private_host(host: &str) -> bool {
+    if host.eq_ignore_ascii_case("localhost") || host.ends_with(".localhost") || host.ends_with(".local") {
+        return true;
+    }
+    host.parse::<std::net::IpAddr>().is_ok_and(|ip| match ip {
+        std::net::IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified(),
+        std::net::IpAddr::V6(v6) => {
+            v6.is_loopback() || v6.is_unspecified() || v6.is_unicast_link_local() || (v6.segments()[0] & 0xfe00) == 0xfc00
+        }
+    })
+}
+
+/// Anthropic 风格的错误响应（Claude Code 按 HTTP 状态 + `error.type` 展示）
+pub fn anthropic_error_response(status: StatusCode, message: &str) -> Response {
+    let error_type = match status.as_u16() {
+        400 | 409 | 422 => "invalid_request_error",
+        401 => "authentication_error",
+        403 => "permission_error",
+        404 => "not_found_error",
+        413 => "request_too_large",
+        429 => "rate_limit_error",
+        529 => "overloaded_error",
+        _ if status.is_server_error() => "api_error",
+        _ => "api_error",
+    };
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({ "type": "error", "error": { "type": error_type, "message": message } }).to_string(),
+        ))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+fn sse_response(text: String) -> Response {
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "text/event-stream; charset=utf-8")
+        .header(header::CACHE_CONTROL, "no-cache")
+        .body(Body::from(text))
+        .expect("static response parts")
+}
+
+/// 把文本里的秘密（上游 Key、access token）替换掉
+fn redact(text: &str, secrets: &[&str]) -> String {
+    let mut out = text.to_string();
+    for secret in secrets.iter().filter(|s| !s.is_empty()) {
+        if out.contains(secret) {
+            out = out.replace(secret, "[redacted]");
+        }
+    }
+    out
+}
+
+fn truncate(text: &str) -> String {
+    text.chars().take(MAX_MESSAGE_CHARS).collect()
+}
+
+/// 上游错误体里给人看的那句话（各家协议字段名不同）
+fn upstream_message(body: &str) -> String {
+    let value: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    let from = |pointer: &str| value.pointer(pointer).and_then(Value::as_str).map(str::to_string);
+    from("/error/message")
+        .or_else(|| from("/message"))
+        .or_else(|| from("/error"))
+        .or_else(|| from("/error/msg"))
+        .or_else(|| from("/detail"))
+        .unwrap_or_else(|| body.trim().to_string())
+}
+
+/// 客户端期待的是 SSE：stream 必须是 true 或缺省（Claude Code 永远流式）
+fn wants_stream(body: &Value) -> bool {
+    body.get("stream").and_then(Value::as_bool).unwrap_or(true)
+}
+
+fn make_bridge(protocol: ProviderProtocol, model: &str) -> Box<dyn StreamBridge + Send> {
+    match protocol {
+        ProviderProtocol::OpenAiChat => Box::new(ChatStreamBridge::new(model)),
+        ProviderProtocol::OpenAiResponses => Box::new(ResponsesStreamBridge::new(model)),
+        ProviderProtocol::GeminiNative => Box::new(GeminiStreamBridge::new(model)),
+        ProviderProtocol::Anthropic => unreachable!("anthropic providers are never proxied"),
+    }
+}
+
+/// 一次请求的完整转发
+pub async fn forward(
+    clients: &UpstreamClients,
+    snapshot: &ActivationSnapshot,
+    codex: Option<&CodexOAuthManager>,
+    body: Value,
+) -> Response {
+    let resolved: &ResolvedProvider = &snapshot.resolved;
+    // 请求没带模型（探测）时用 Provider 配置的默认模型
+    let model = body
+        .get("model")
+        .and_then(Value::as_str)
+        .filter(|m| !m.is_empty())
+        .unwrap_or(&resolved.model)
+        .to_string();
+
+    if !wants_stream(&body) {
+        return anthropic_error_response(
+            StatusCode::BAD_REQUEST,
+            "CC-Box provider proxy only supports streaming requests (stream: true).",
+        );
+    }
+
+    // Codex 订阅：每个请求现取有效 access token
+    let mut codex_access: Option<(String, String)> = None;
+    if resolved.auth == AuthStyle::CodexOAuth {
+        let Some(codex) = codex else {
+            return anthropic_error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "ChatGPT sign-in is not available in this process.",
+            );
+        };
+        match codex.access_context().await {
+            Ok(context) => codex_access = Some((context.access_token, context.account_id)),
+            Err(e) => {
+                let status = if e.code == "codex_oauth.not_logged_in" || e.code == "codex_oauth.refresh_token_rejected" {
+                    StatusCode::UNAUTHORIZED
+                } else {
+                    StatusCode::BAD_GATEWAY
+                };
+                return anthropic_error_response(status, &format!("ChatGPT sign-in unavailable. [{}]", e.code));
+            }
+        }
+    }
+
+    let upstream = build_upstream_request(resolved, codex_access.as_ref(), body, &model);
+    let (url, payload, headers) = match upstream {
+        Ok(upstream) => upstream,
+        Err(e) => return anthropic_error_response(StatusCode::BAD_REQUEST, &format!("Provider configuration error ({}).", e.code)),
+    };
+
+    let url = clients.codex_target(&url).into_owned();
+    let mut request = clients.pick(&url).post(&url).timeout(TOTAL_TIMEOUT);
+    for (name, value) in &headers {
+        request = request.header(*name, value);
+    }
+    let response = request.json(&payload).send().await;
+    let response = match response {
+        Ok(response) => response,
+        Err(e) => {
+            let reason = if e.is_timeout() { "timed out" } else { "connection failed" };
+            log::warn!("[provider-proxy] upstream unreachable ({}): {reason}", resolved.protocol.as_str());
+            return anthropic_error_response(
+                StatusCode::BAD_GATEWAY,
+                &format!("Upstream unreachable ({reason}). [{}]", codes::UPSTREAM_UNREACHABLE),
+            );
+        }
+    };
+
+    let status = response.status();
+    // reqwest（http 0.2）与 axum（http 1.x）的头类型不通用：这里按名字取
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    if !status.is_success() {
+        let upstream_status = status.as_u16();
+        let body = read_capped(response, MAX_ERROR_BODY_BYTES).await.ok().flatten().unwrap_or_default();
+        let mut secrets: Vec<&str> = vec![resolved.api_key.as_str()];
+        if let Some((access, _)) = codex_access.as_ref() {
+            secrets.push(access.as_str());
+        }
+        let message = redact(&upstream_message(&String::from_utf8_lossy(&body)), &secrets);
+        let outgoing = StatusCode::from_u16(upstream_status).unwrap_or(StatusCode::BAD_GATEWAY);
+        // 3xx 不跟随：当成上游错误告诉客户端
+        let outgoing = if outgoing.is_redirection() { StatusCode::BAD_GATEWAY } else { outgoing };
+        log::warn!("[provider-proxy] upstream returned HTTP {upstream_status} ({})", resolved.protocol.as_str());
+        return anthropic_error_response(
+            outgoing,
+            &format!("Upstream returned HTTP {upstream_status}: {} [{}]", truncate(&message), codes::UPSTREAM_HTTP_ERROR),
+        );
+    }
+
+    let mut bridge = make_bridge(resolved.protocol, &model);
+    if content_type.contains("text/event-stream") {
+        let stream = bridge_to_stream(response.bytes_stream(), bridge);
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "text/event-stream; charset=utf-8")
+            .header(header::CACHE_CONTROL, "no-cache")
+            .body(Body::from_stream(stream))
+            .expect("static response parts");
+    }
+
+    // 上游没按 SSE 返回：读完整个 JSON 再聚合
+    let bytes = match read_capped(response, MAX_JSON_BODY_BYTES).await {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => {
+            return anthropic_error_response(
+                StatusCode::BAD_GATEWAY,
+                &format!("Upstream response body is too large. [{}]", codes::UPSTREAM_BODY_TOO_LARGE),
+            )
+        }
+        Err(e) => {
+            log::warn!("[provider-proxy] failed to read upstream body: {e}");
+            return anthropic_error_response(StatusCode::BAD_GATEWAY, "Upstream response could not be read.");
+        }
+    };
+    let parsed: Value = match serde_json::from_slice(&bytes) {
+        Ok(value) => value,
+        Err(_) => {
+            return anthropic_error_response(
+                StatusCode::BAD_GATEWAY,
+                "Upstream returned a response that is neither an event stream nor JSON. [upstream.invalid_response]",
+            )
+        }
+    };
+    let out = bridge.json_body(&parsed);
+    if let Some(error) = &out.error {
+        log::warn!("[provider-proxy] upstream response rejected by the bridge: {}", error.code);
+    }
+    sse_response(out.text)
+}
+
+/// `Ok(None)` = 超过上限
+pub(crate) async fn read_capped(response: reqwest::Response, cap: usize) -> Result<Option<Vec<u8>>, reqwest::Error> {
+    let mut stream = response.bytes_stream();
+    let mut out: Vec<u8> = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk?;
+        if out.len() + chunk.len() > cap {
+            return Ok(None);
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(Some(out))
+}
+
+type HeaderList = Vec<(&'static str, String)>;
+
+fn build_upstream_request(
+    resolved: &ResolvedProvider,
+    codex_access: Option<&(String, String)>,
+    body: Value,
+    model: &str,
+) -> Result<(String, Value, HeaderList), ProviderError> {
+    let (url, payload) = match resolved.protocol {
+        ProviderProtocol::OpenAiChat => (generation_url(resolved, model, true)?, chat_request(body)),
+        ProviderProtocol::OpenAiResponses => {
+            let options = ResponsesOptions {
+                is_codex_oauth: resolved.auth == AuthStyle::CodexOAuth,
+                codex_fast_mode: resolved.codex_fast_mode,
+            };
+            (generation_url(resolved, model, true)?, anthropic_to_responses(body, options))
+        }
+        ProviderProtocol::GeminiNative => (generation_url(resolved, model, true)?, gemini_request(body)),
+        ProviderProtocol::Anthropic => {
+            return Err(ProviderError::new("provider.not_supported", "anthropic providers are not proxied"));
+        }
+    };
+    let mut headers = auth_headers(
+        resolved,
+        codex_access.map(|(access, account)| (access.as_str(), account.as_str())),
+    )?;
+    headers.push(("content-type", "application/json".to_string()));
+    headers.push(("accept", "text/event-stream".to_string()));
+    Ok((url, payload, headers))
+}

@@ -691,3 +691,21 @@
 - **目标**：双限额（直连 200MB/中继 20MB 可配置）与授权项目白名单
 - **步骤**：中继上传 30MB（拒）→ 直连同文件（过）；手输项目外路径下载（拒）；另一设备持控制权时上传（拒 → 接管后过）
 - **预期**：限额按「经由中继」判定（relay 桥接 true / 直连 false，服务端注入不可伪造）；白名单外路径 list/download 均拒；断流后 `.upload-*.part` 被 TTL/启动清理
+
+## R4-1 Provider 多协议（远程页面）
+
+> 机制见 [docs/provider-management.md](../../../docs/provider-management.md)「多协议与本地代理」。公共前置：宿主机运行的是新版 CC-Box（含后台 Broker）。
+
+### R4-1 远程页面使用非 anthropic 协议的 Provider
+
+**前置**：宿主机已保存一个非 anthropic 协议（如 OpenAI API）的 Provider。
+
+**操作步骤**：
+1. 远程页面 → 设置 → Provider：卡片显示协议标识
+2. 点「测试」、编辑 → 「拉取模型」、点「使用」
+3. 在远程页面新建终端，对话并触发一次工具调用
+
+**预期结果**：
+- 测试 / 模型列表 / 激活与桌面一致（都由宿主机 Broker 执行），页面不出现任何上游 Key
+- 终端正常回复、能完成工具调用
+- 宿主机仍是旧版后台服务时，「使用」提示重启 CC-Box（见 Provider_Proxy_OldBroker_001）

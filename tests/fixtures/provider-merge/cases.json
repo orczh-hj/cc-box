@@ -72,6 +72,14 @@
       "overrides": { "a": { "b": { "c": 9 } } },
       "meta": { "commonConfigEnabled": true },
       "effective": { "a": { "b": { "c": 9, "d": 2 } } }
+    },
+    {
+      "name": "empty-api-key-is-unset",
+      "commonEnabled": true,
+      "common": { "env": { "ANTHROPIC_API_KEY": "gk-common", "ANTHROPIC_BASE_URL": "https://common" } },
+      "overrides": { "env": { "ANTHROPIC_API_KEY": "", "ANTHROPIC_BASE_URL": "" } },
+      "meta": { "commonConfigEnabled": true },
+      "effective": { "env": { "ANTHROPIC_API_KEY": "gk-common", "ANTHROPIC_BASE_URL": "https://common" } }
     }
   ],
   "diff": [

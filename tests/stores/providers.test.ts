@@ -2,7 +2,7 @@ import { setActivePinia, createPinia } from 'pinia'
 import { mockIPC } from '@tauri-apps/api/mocks'
 import { beforeEach, describe, it, expect, vi } from 'vitest'
 import { useProvidersStore } from '@/stores/providers'
-import type { Provider } from '@/types/provider'
+import type { Provider, ProviderPreset } from '@/types/provider'
 
 // Mock @/api/provider so remove/reorder do not invoke Tauri commands
 vi.mock('@/api/provider', () => ({
@@ -241,5 +241,74 @@ describe('providers 写命令回环抑制', () => {
     expect(store.commonConfig.settings).toEqual({ env: { ANTHROPIC_BASE_URL: 'https://x' } })
     expect(sidebar.consumeSelfWrite('providers')).toBe(true)
     expect(sidebar.consumeSelfWrite('providers')).toBe(true)
+  })
+})
+
+// ---------- createLocalFromPreset ----------
+
+describe('createLocalFromPreset', () => {
+  const geminiPreset: ProviderPreset = {
+    name: 'Gemini Native',
+    websiteUrl: 'https://aistudio.google.com',
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: 'https://generativelanguage.googleapis.com/v1beta',
+        ANTHROPIC_API_KEY: '',
+        ANTHROPIC_AUTH_TOKEN: '',
+        ANTHROPIC_MODEL: 'gemini-2.5-pro',
+      },
+    },
+    category: 'third_party',
+    apiKeyField: 'ANTHROPIC_API_KEY',
+    apiFormat: 'gemini_native',
+  }
+
+  // 预设的协议字段必须带进 Provider meta：激活与连接测试按 meta.apiFormat 决定走直连还是本地代理
+  it('Provider_PresetKeepsProtocol_001', () => {
+    const store = useProvidersStore()
+    const provider = store.createLocalFromPreset(geminiPreset)
+
+    expect(provider.meta).toEqual({
+      commonConfigEnabled: true,
+      apiFormat: 'gemini_native',
+      apiKeyField: 'ANTHROPIC_API_KEY',
+    })
+  })
+
+  // 预设没有的字段不凭空写入（providerType 缺省就不该出现键）
+  it('Provider_PresetOmitsAbsentFields_002', () => {
+    const store = useProvidersStore()
+    const provider = store.createLocalFromPreset({ ...geminiPreset, apiFormat: undefined, apiKeyField: undefined })
+
+    expect(provider.meta).toEqual({ commonConfigEnabled: true })
+  })
+
+  // ANTHROPIC_API_KEY 的空串与 AUTH_TOKEN 一样视为未设置，不得落盘覆盖用户/通用配置的有效值
+  it('Provider_PresetStripsEmptyApiKey_003', () => {
+    const store = useProvidersStore()
+    const provider = store.createLocalFromPreset(geminiPreset)
+
+    expect(provider.settingsConfig.env).toEqual({
+      ANTHROPIC_BASE_URL: 'https://generativelanguage.googleapis.com/v1beta',
+      ANTHROPIC_MODEL: 'gemini-2.5-pro',
+    })
+  })
+
+  // OAuth 类预设（requiresOAuth + providerType）的标记同样保留
+  it('Provider_PresetKeepsOAuthType_004', () => {
+    const store = useProvidersStore()
+    const provider = store.createLocalFromPreset({
+      ...geminiPreset,
+      apiFormat: 'openai_responses',
+      apiKeyField: undefined,
+      providerType: 'codex_oauth',
+      requiresOAuth: true,
+    })
+
+    expect(provider.meta).toEqual({
+      commonConfigEnabled: true,
+      apiFormat: 'openai_responses',
+      providerType: 'codex_oauth',
+    })
   })
 })

@@ -126,6 +126,7 @@ cc-box --quit-broker   → 通过 IPC 退出 Broker（会关闭所有窗口）
   - `member.hello`（v2）：`instanceId` + `broker.secret` + label + `pid` + `windowTitle` + 会话快照；
   - 成员上行 `window.title { title }`：项目切换后更新托盘窗口名；Broker 不广播给手机。
   - `{"type":"admin", ...}`：一次管理操作（GetStatus / SetEnabled / RestartRemote / RefreshPairCode / RotateSecret / SetRelayUrl / SetAutostart / Quit / PrepareForUpdate{keepInstanceId?}），执行后关闭。
+  - Provider 本地代理 / ChatGPT 登录类管理操作（`providerProxyActivate` / `providerProxyRevoke` / `providerProbe` / `codexOauth*`）：Broker 启动后持有唯一的 Provider 本地代理（仅 `127.0.0.1`，端口跨重启稳定，运行文件 `~/.cc-box/provider_proxy_state.json`）与 ChatGPT 登录管理器；各窗口经 IPC 触发，不各起一份。旧版 Broker 遇到这些 op 会断开管理连接，GUI 提示重启 CC-Box。见 [protocol.md](protocol.md)「设备级 Broker IPC」与 [docs/provider-management.md](../../../docs/provider-management.md)「多协议与本地代理」。
 - v2 Broker → 成员 `window.command { action }`：`close`（结束 PTY 退出，5s 超时按 pid 强杀）、`show`（还原/置顶/聚焦）、`openRemote`（显示并打开远程面板）。
 - 远程零窗口：手机通过既有 `rpc.call "spawn_new_instance"` 让 Broker 拉起空窗口（Broker 本地执行，无需成员在线；上限 12 窗口 + 2s 冷却）。
 - 认证失败/版本不匹配/重复 instanceId → `Reject` + 断开；首帧 10s 超时。

@@ -1,9 +1,9 @@
 use serde_json::json;
 use serde_json::Value;
 use crate::providers::{
-    apply_effective_to_settings, deep_merge_json, delete_at_json_pointer, extract_test_params,
+    apply_effective_to_settings, deep_merge_json, delete_at_json_pointer,
     leaf_paths, merge_provider_meta, migrate_config,
-    parse_settings_json, resolve_effective, strip_cc_state_fields, strip_core_env, subtract_equal,
+    parse_settings_json, project_proxy_activation, resolve_effective, strip_cc_state_fields, strip_core_env, subtract_equal,
     CommonConfig, Provider, ProviderMeta, ProvidersConfig, AppliedSettings,
     CURRENT_SCHEMA_VERSION,
 };
@@ -101,106 +101,9 @@ fn DeepMerge_Table_001() {
     }
 }
 
-// ---------- extract_test_params ----------
-
-// 设置 ANTHROPIC_AUTH_TOKEN 时正确提取 api_key
-#[test]
-fn ExtractParams_AuthToken_001() {
-    let config = json!({
-        "env": {
-            "ANTHROPIC_AUTH_TOKEN": "sk-test-123",
-            "ANTHROPIC_BASE_URL": "https://api.example.com",
-            "ANTHROPIC_MODEL": "claude-sonnet-4-6"
-        }
-    });
-    let params = extract_test_params(&config).expect("should extract params");
-    assert_eq!(params.api_key, "sk-test-123");
-    assert_eq!(params.url, "https://api.example.com/v1/messages");
-    assert_eq!(params.model, "claude-sonnet-4-6");
-}
-
-// 设置 ANTHROPIC_API_KEY（无 AUTH_TOKEN）时回退提取 api_key
-#[test]
-fn ExtractParams_ApiKeyFallback_001() {
-    let config = json!({
-        "env": {
-            "ANTHROPIC_API_KEY": "sk-ant-fallback",
-            "ANTHROPIC_BASE_URL": "https://api.anthropic.com"
-        }
-    });
-    let params = extract_test_params(&config).expect("should extract params");
-    assert_eq!(params.api_key, "sk-ant-fallback");
-}
-
-// ANTHROPIC_AUTH_TOKEN 优先于 ANTHROPIC_API_KEY
-#[test]
-fn ExtractParams_TokenPriority_001() {
-    let config = json!({
-        "env": {
-            "ANTHROPIC_AUTH_TOKEN": "token-primary",
-            "ANTHROPIC_API_KEY": "key-secondary"
-        }
-    });
-    let params = extract_test_params(&config).expect("should extract params");
-    assert_eq!(params.api_key, "token-primary");
-}
-
-// env 中无 API Key 字段时返回 None
-#[test]
-fn ExtractParams_NoApiKey_001() {
-    let config = json!({
-        "env": {
-            "ANTHROPIC_BASE_URL": "https://api.anthropic.com"
-        }
-    });
-    assert!(extract_test_params(&config).is_none(), "expected None when no api key");
-}
-
-// env 中 API Key 为空字符串时返回 None
-#[test]
-fn ExtractParams_EmptyApiKey_001() {
-    let config = json!({
-        "env": {
-            "ANTHROPIC_AUTH_TOKEN": ""
-        }
-    });
-    assert!(extract_test_params(&config).is_none(), "expected None when api key is empty");
-}
-
-// 无 ANTHROPIC_BASE_URL / ANTHROPIC_MODEL 时分别取默认 https://api.anthropic.com、claude-sonnet-4-6
-#[test]
-fn ExtractParams_DefaultBaseUrl_001() {
-    let config = json!({
-        "env": {
-            "ANTHROPIC_AUTH_TOKEN": "sk-test"
-        }
-    });
-    let params = extract_test_params(&config).expect("should extract params");
-    assert_eq!(params.url, "https://api.anthropic.com/v1/messages");
-    assert_eq!(params.model, "claude-sonnet-4-6");
-}
-
-// ANTHROPIC_BASE_URL 尾部有斜杠时拼接 URL 正确去除
-#[test]
-fn ExtractParams_TrailingSlash_001() {
-    let config = json!({
-        "env": {
-            "ANTHROPIC_AUTH_TOKEN": "sk-test",
-            "ANTHROPIC_BASE_URL": "https://api.example.com/"
-        }
-    });
-    let params = extract_test_params(&config).expect("should extract params");
-    assert_eq!(params.url, "https://api.example.com/v1/messages");
-}
-
-// settingsConfig 为空对象时返回 None
-#[test]
-fn ExtractParams_EmptyConfig_001() {
-    let config = json!({});
-    assert!(extract_test_params(&config).is_none(), "expected None for empty config");
-}
-
 // ---------- strip_core_env ----------
+// extract_test_params 的 8 个用例随函数一起移除：地址 / 鉴权 / 默认模型的规则现在由
+// provider_protocol（provider_protocol.rs 的 Resolve_* / Generation_* 用例）单一实现并覆盖
 
 // 设置 6 个核心 env 后全部被剥离
 #[test]
@@ -226,6 +129,22 @@ fn StripCoreEnv_AllSix_001() {
     assert!(env.get("ANTHROPIC_DEFAULT_SONNET_MODEL").is_none(), "SONNET should be stripped");
     assert!(env.get("ANTHROPIC_DEFAULT_OPUS_MODEL").is_none(), "OPUS should be stripped");
     assert_eq!(env.get("CLAUDE_CODE_SCROLL_SPEED").unwrap(), "5", "non-core env should remain");
+}
+
+// ANTHROPIC_API_KEY 与 AUTH_TOKEN 同属核心 Provider 字段：导入时同样从通用配置剥离，
+// 否则通用配置里的 Key 会盖掉用 API_KEY 的 Provider（如 Gemini Native 预设）
+#[test]
+fn StripCoreEnv_IncludesApiKey_002() {
+    let common = json!({
+        "env": {
+            "ANTHROPIC_API_KEY": "sk-common",
+            "ANTHROPIC_SMALL_FAST_MODEL": "haiku"
+        }
+    });
+    let result = strip_core_env(&common);
+    let env = result.get("env").unwrap().as_object().unwrap();
+    assert!(env.get("ANTHROPIC_API_KEY").is_none(), "ANTHROPIC_API_KEY should be stripped");
+    assert_eq!(env.len(), 1, "non-core env should remain");
 }
 
 // 设置非核心 env 时全部保留
@@ -477,6 +396,45 @@ fn ConfigMerge_ActivateCleanup_001() {
     assert!(merged["env"].get("OLD").is_none(), "上次托管键必须删除");
     assert_eq!(merged["env"]["NEW"], "2");
     assert_eq!(merged["model"], "prov-model", "Provider 覆盖用户现状");
+}
+
+// 代理 Provider 的激活投影：地址与令牌换成 CC-Box 本地代理的，上游真实地址 / Key 不进 settings.json，
+// 其余键（模型映射、上下文、权限）原样保留；入参不被修改
+#[test]
+fn Provider_ActivationProjection_001() {
+    let effective = json!({
+        "env": {
+            "ANTHROPIC_BASE_URL": "https://api.openai.com/v1",
+            "ANTHROPIC_API_KEY": "sk-upstream-real",
+            "ANTHROPIC_MODEL": "gpt-4o",
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL": "gpt-4o-mini",
+            "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "272000"
+        },
+        "permissions": { "allow": ["Bash(ls)"] }
+    });
+    let route = crate::provider_proxy::ProxyRoute {
+        base_url: "http://127.0.0.1:43123/p/abc".to_string(),
+        local_token: "local-capability-token".to_string(),
+    };
+    let projected = project_proxy_activation(&effective, &route);
+    assert_eq!(
+        projected,
+        json!({
+            "env": {
+                "ANTHROPIC_BASE_URL": "http://127.0.0.1:43123/p/abc",
+                "ANTHROPIC_AUTH_TOKEN": "local-capability-token",
+                "ANTHROPIC_MODEL": "gpt-4o",
+                "ANTHROPIC_DEFAULT_HAIKU_MODEL": "gpt-4o-mini",
+                "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "272000"
+            },
+            "permissions": { "allow": ["Bash(ls)"] }
+        })
+    );
+    // Claude Code 优先用 ANTHROPIC_API_KEY：留着它就会把上游真实 Key 发给本地代理
+    assert!(projected["env"].get("ANTHROPIC_API_KEY").is_none());
+    assert!(!projected.to_string().contains("sk-upstream-real"));
+    assert!(!projected.to_string().contains("api.openai.com"));
+    assert_eq!(effective["env"]["ANTHROPIC_API_KEY"], json!("sk-upstream-real"), "the stored provider config is left untouched");
 }
 
 // 数组路径按整段叶子清理

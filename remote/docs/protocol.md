@@ -167,6 +167,13 @@
 - 帧：4 字节大端长度 + UTF-8 JSON（上限 16 MiB）。
 - 首帧 `member.hello`（v2）：`{ver:2, instanceId, secret, label?, pid, windowTitle?, sessions[]}`；`secret` 来自 `~/.cc-box/broker.secret`（与旧版 `gateway.secret` 分离）。`pid` 用于托盘关闭/重启窗口的强杀兜底；`windowTitle` 是托盘窗口列表展示名。v1 两者缺省。
 - 首帧 `{"type":"admin", "id", "secret", "op": {...}}`：一次管理操作（`getStatus` / `setEnabled` / `restartRemote` / `refreshPairCode` / `rotateSecret` / `removePairedDevice{secret}` / `setRelayUrl` / `setAutostart` / `quit` / `prepareForUpdate{keepInstanceId?}`），执行后关闭。`removePairedDevice` 删除该设备的配对凭证并断开其连接（其他设备不受影响；全部作废用 `rotateSecret`）。
+- Provider 代理与 ChatGPT 登录类管理操作（Broker 内由 `provider_proxy::runtime` 执行，机制见 [docs/provider-management.md](../../../docs/provider-management.md)「多协议与本地代理」）：
+  - `providerProxyActivate{providerId}` → `admin.result.payload = {kind:"providerProxyRoute", baseUrl, localToken}`（localToken 是本机回环代理的一次性能力令牌，不是上游 Key）
+  - `providerProxyRevoke{providerId}`：撤销该 Provider 的全部本地代理路由
+  - `providerProbe{providerId, kind:"models"|"testConnection"}` → `payload = {kind:"models", models}` 或 `{kind:"testConnection", success, code, detail?, latencyMs?}`
+  - `codexOauthStatus` / `codexOauthStart{riskVersion}` / `codexOauthPoll{flowId}` / `codexOauthCancel{flowId}` / `codexOauthLogout` → `payload = {kind:"codexOauth", status, started?{flowId, authorizationUrl, expiresAtMs}}`；status 不含任何令牌
+  - 响应新增可选 `payload` 字段：旧 GUI 忽略。**旧版 Broker 不认识这些 op**：`op` 解码失败后不回响应直接断开；新版 GUI 据此报 `provider.proxy_broker_unsupported`（提示重启 CC-Box），不回退成直连非 Anthropic 上游
+  - 探测类操作要等上游响应，GUI 侧读超时放宽到 45s（其余 15s）
 - 认证/版本/重复 instanceId 失败 → `reject` + 断开；首帧 10s 超时。
 - 旧版 GUI 仍可用 `/internal/gw-ws` v1（`gateway.secret`）注册；Broker 对 v1 只发 v1 消息。
 

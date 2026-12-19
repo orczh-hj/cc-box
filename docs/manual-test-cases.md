@@ -2250,3 +2250,136 @@
 - 鼠标移到 24 小时曲线的某一列：立即出现竖向参考线、数据点、数值，对应小时的刻度标签加粗；移到周图某一列：该柱加深、上方显示数值、星期标签加粗
 - 删除历史会话后再次进入统计，该项目用量相应减少（5 秒后触发增量重扫）
 - 手机端（≤768px 触屏）统计页无横向溢出，项目名过长时省略号截断
+
+## Provider 多协议与 ChatGPT 订阅（本地代理）
+
+> 机制见 [provider-management.md](provider-management.md)「多协议与本地代理」。
+> **公共前置**：先完全退出 CC-Box（托盘 → 退出，确认后台 Broker 也已结束）再启动新版本。旧版后台服务还在跑时，激活非 anthropic 协议会提示「后台服务是旧版本，请重启 CC-Box」——这是设计如此的降级提示，不算 bug。
+
+### Provider_Proxy_OpenAIKey_001 — OpenAI API Key（Responses 协议）
+
+**前置**：已安装新版；有一个 OpenAI API Key。
+
+**步骤**：
+1. 新增 Provider → 选「OpenAI API」预设，填 Key，保存
+2. 点「测试」；点编辑面板里的「拉取模型」
+3. 点「使用」，新开一个 Claude 终端，发一句话；再让它调用一次工具（如读文件）
+4. 多轮：在工具调用之后继续对话两三轮
+
+**预期**：
+- 测试显示连接成功与延迟；模型下拉候选来自上游模型列表，手填的模型不会被列表覆盖
+- 终端正常回复、能完成工具调用与多轮；回复里没有 JSON / 协议残留
+- `~/.claude/settings.json` 的 `env.ANTHROPIC_BASE_URL` 是 `http://127.0.0.1:<端口>/p/<一长串>`，`ANTHROPIC_AUTH_TOKEN` 是一长串本地令牌；**文件里找不到 OpenAI 的真实 Key**；`ANTHROPIC_API_KEY` 不存在
+- 终端输出里若出错，错误信息不含真实 Key
+
+### Provider_Proxy_ChatAndGemini_001 — Chat Completions 与 Gemini Native
+
+**前置**：一个 OpenAI 兼容中转的 Key（或任意 Chat Completions 端点）、一个 Gemini API Key。
+
+**步骤**：
+1. 自定义 Provider：地址填中转、协议选「OpenAI Chat Completions」、填 Key 与模型，保存 → 测试 → 使用 → 新终端对话 + 工具调用
+2. 选「Gemini Native」预设，填 Key（Key 字段显示为 `ANTHROPIC_API_KEY`），保存 → 测试 → 使用 → 新终端对话 + 工具调用 + 多轮
+
+**预期**：同上；卡片上有协议标识（非 anthropic 协议才显示）。
+
+### Provider_Proxy_Isolation_001 — 旧终端不串线、编辑不影响已激活
+
+**步骤**：
+1. 激活 A（任意非 anthropic 协议），开终端 T1 对话一句
+2. 切换激活 B，T1 再对话一句
+3. 编辑 A 改 Key 但不点「使用」，A 对应的旧终端再对话一句
+4. 切回一个 anthropic 协议的 Provider
+
+**预期**：
+- T1 始终走 A（可与上游后台 / 日志核对），不会因为切到 B 而换上游
+- 未重新激活的编辑不影响旧终端；重新「使用」后才生效
+- 切回 anthropic 后 `settings.json` 里的代理地址与本地令牌被清掉
+
+### Provider_Proxy_RestartRecovery_001 — Broker 重启后的旧路由
+
+**步骤**：
+1. 激活一个非 anthropic Provider，开终端 T1
+2. 托盘 → 退出 CC-Box，重新启动（开新窗口即可，T1 会随窗口关闭；这里验证的是设置文件与端口）：查看 `settings.json` 里的端口是否与重启前一致（`netstat -ano | findstr <端口>` 应是 Broker 进程在监听，且只监听 127.0.0.1）
+3. 在 CC-Box 没运行时手工改 `providers.json` 里该 Provider 的 Key，再启动 CC-Box，用旧设置开终端对话
+
+**预期**：
+- 重启后端口不变；无需重新激活即可继续使用
+- 改过配置后旧路由返回「配置已变化，请重新激活」（400），不会悄悄用新 Key；在界面上点一次「使用」后恢复
+
+### Provider_Proxy_PortBusy_001 — 代理端口被占
+
+**步骤**：记下 `~/.cc-box/provider_proxy_state.json` 里的端口；退出 CC-Box；用其他程序占住该端口；启动 CC-Box 后激活非 anthropic Provider。
+
+**预期**：提示端口被占用、释放后重试或重启；不换端口；释放后再点「使用」成功。
+
+### Provider_Proxy_OldBroker_001 — 旧版后台服务
+
+**步骤**（仅升级验证时做）：保留旧版 Broker 在运行，用新版 GUI 激活非 anthropic Provider。
+
+**预期**：提示「后台服务是旧版本，请完全退出并重新启动 CC-Box」；`settings.json` 没有被写入任何非 Anthropic 的直连地址。
+
+### Provider_CodexOauth_Login_001 — ChatGPT 订阅登录（真实账号）
+
+**前置**：ChatGPT Plus/Pro 账号；本机 1455 端口空闲（未在跑 Codex CLI 的登录）。
+
+**步骤**：
+1. 新增 Provider → 选「Codex」预设：编辑面板没有 Key / 地址行，显示「ChatGPT 账号」与风险提示
+2. 不勾选风险确认时「登录 ChatGPT」是禁用的；勾选后点登录
+3. 浏览器打开 OpenAI 授权页，完成登录
+4. 回到 CC-Box：等待状态变成已登录（显示邮箱）；点「拉取模型」、「测试」、「使用」
+5. 新开 Claude 终端：对话、工具调用、多轮；开两个终端同时用
+6. 卡片显示邮箱与协议标识
+
+**预期**：
+- 授权页关闭后几秒内状态更新；期间页面显示「登录进行中」与授权链接
+- 模型列表来自 ChatGPT Codex 后端；终端正常使用
+- `~/.cc-box/codex_oauth_auth.json` 存在、Windows 上仅当前用户可读；`settings.json` 里没有邮箱、令牌
+- 日志（`~/.cc-box/logs/`）里搜不到 access token / refresh token
+
+### Provider_CodexOauth_DenyAndCancel_001 — 拒绝 / 取消 / 超时
+
+**步骤**：
+1. 发起登录后在浏览器点拒绝
+2. 再发起一次，在 CC-Box 点「取消登录」
+3. 再发起一次后放着不管（或立即关掉编辑面板）
+
+**预期**：分别显示「你在授权页面拒绝了授权」/ 流程取消、1455 端口释放（可立刻再次发起）/ 15 分钟后提示超时；三种情况下都没有账号被保存。
+
+### Provider_CodexOauth_PortBusy_001 — 1455 被占
+
+**步骤**：用另一个程序占住本机 1455 端口，发起登录。
+
+**预期**：提示「本机 1455 端口被占用」，不换端口，不弹浏览器。
+
+### Provider_CodexOauth_Refresh_001 — 自动刷新与断网
+
+**步骤**：
+1. 登录后使用一次，退出并重启 CC-Box，再用一次（重启后 access token 重新获取）
+2. 断网后在终端发一句话，恢复网络再发一句
+3. （可选）在 OpenAI 侧撤销授权后在终端发一句话
+
+**预期**：重启后无感可用；断网时请求失败但登录状态保留、联网后恢复；授权被撤销后卡片提示「登录已失效，请重新登录」，重新登录后恢复。
+
+### Provider_CodexOauth_Logout_001 — 退出登录
+
+**步骤**：已登录状态下点「退出登录」，先取消、再确认。
+
+**预期**：取消无变化；确认后卡片显示未登录，编辑面板回到登录入口；其他已打开的 CC-Box 窗口同步更新。
+
+### Provider_CodexOauth_Remote_001 — 远程页面发起登录
+
+**步骤**：在电脑浏览器 / 手机上打开远程页面 → 设置 → Provider → Codex → 登录。
+
+**预期**：页面不自动打开授权页（手机上打开了也没用，回调在宿主机），显示授权链接与「请复制到运行 CC-Box 的电脑上打开」的提示；在宿主机浏览器完成登录后远程页面状态同步为已登录。
+
+### Provider_Edit_ProtocolFields_001 — 编辑面板
+
+**步骤**：编辑任意 Provider：切换协议下拉；切换 Key 字段（AUTH_TOKEN ↔ API_KEY）；打开「完整 URL」。
+
+**预期**：Key 行的变量名跟着字段切换，值搬到新字段、旧字段消失（JSON 里不双存）；anthropic 协议时不显示「完整 URL」开关；未保存的新 Provider「拉取模型」是禁用的并提示先保存。
+
+### Provider_About_Licenses_001 — 第三方许可
+
+**步骤**：设置 → 关于 → 点「第三方许可」。
+
+**预期**：展开显示 cc-switch 的来源说明与 MIT 许可全文（含 `Copyright (c) 2025 Jason Young`）；再点收起。

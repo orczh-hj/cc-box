@@ -7,6 +7,13 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use crate::gateway_proto::{BrokerPayload, ProbeKind};
+use crate::provider_proxy::{
+    build_activation_snapshot, forward::UpstreamClients,
+    probe::{fetch_models, test_connection, ProbeOutcome},
+    runtime,
+};
+
 /// Provider 元数据（完全兼容 cc-switch ProviderMeta，22 个字段）
 /// JSON 存储在 providers.meta 列中
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -353,9 +360,11 @@ pub(crate) fn write_file_atomic(path: &Path, content: &str) -> Result<()> {
     }
 }
 
-/// 从通用配置的 env 中剥离 6 个核心 Provider 字段，防止导入时覆盖各 Provider 独有的配置
+/// 从通用配置的 env 中剥离 7 个核心 Provider 字段，防止导入时覆盖各 Provider 独有的配置
+/// （`ANTHROPIC_API_KEY` 是 Gemini Native 等预设的 Key 字段，与 AUTH_TOKEN 同级）
 const CORE_ENV_KEYS: &[&str] = &[
     "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_API_KEY",
     "ANTHROPIC_BASE_URL",
     "ANTHROPIC_DEFAULT_HAIKU_MODEL",
     "ANTHROPIC_DEFAULT_OPUS_MODEL",
@@ -651,21 +660,50 @@ pub(crate) fn migrate_config(config: &mut ProvidersConfig) -> bool {
     true
 }
 
+/// 代理 Provider 的激活投影：把生效配置里的上游地址 / Key 换成 CC-Box 本地代理的地址与能力令牌。
+/// 真实上游值只留在 providers.json 与 Broker 的激活快照里，不进 settings.json。
+/// `ANTHROPIC_API_KEY` 必须删掉：Claude Code 优先用它，留着就会把上游真实 Key 发给本地代理
+pub(crate) fn project_proxy_activation(effective: &serde_json::Value, route: &crate::provider_proxy::ProxyRoute) -> serde_json::Value {
+    let mut projected = effective.clone();
+    let env = projected
+        .as_object_mut()
+        .map(|root| root.entry("env").or_insert_with(|| serde_json::json!({})));
+    if let Some(env) = env.and_then(serde_json::Value::as_object_mut) {
+        env.insert("ANTHROPIC_BASE_URL".to_string(), serde_json::json!(route.base_url));
+        env.insert("ANTHROPIC_AUTH_TOKEN".to_string(), serde_json::json!(route.local_token));
+        env.remove("ANTHROPIC_API_KEY");
+    }
+    projected
+}
+
 /// 激活 Provider
 /// effective = 通用默认层 + Provider 覆盖层（Provider 优先，状态字段已剥离），
 /// 再 merge 进用户 ~/.claude/settings.json：用户独有键保留，旧托管键按 appliedSettings 清理。
+/// 非 anthropic 协议的 Provider 不直连：先让 Broker 建立激活快照与本地代理路由，
+/// 写进 settings 的是代理投影（`project_proxy_activation`）。
 /// 激活 Provider，返回更新后的 appliedSettings（托管路径清单）——
 /// 发起端用它精确更新本端状态，配合回环抑制免去一次全量刷新
-pub fn activate_provider(provider_id: &str) -> Result<AppliedSettings> {
+pub async fn activate_provider(provider_id: &str) -> Result<AppliedSettings> {
     let config = get_providers_config()?;
 
-    let effective = {
+    let (effective, meta) = {
         let provider = config
             .providers
             .iter()
             .find(|p| p.id == provider_id)
             .context("Provider not found")?;
-        resolve_effective(&config.common_config, provider)
+        (
+            resolve_effective(&config.common_config, provider),
+            provider.meta.clone(),
+        )
+    };
+    // 需要 CC-Box 本地代理做协议转换的 Provider：路由由设备级 Broker 单点持有。
+    // 只按协议判断（官方订阅登录的 anthropic Provider 没有 Key，不能在这里做严格校验）
+    let effective = if crate::provider_protocol::protocol_of(meta.as_ref(), &effective).needs_proxy() {
+        let route = crate::provider_proxy::runtime::request_route(provider_id).await?;
+        project_proxy_activation(&effective, &route)
+    } else {
+        effective
     };
     // 非对象根会把 settings.json 写坏，后续所有激活都被拒绝
     if !effective.is_object() {
@@ -1060,180 +1098,116 @@ pub fn import_from_cc_switch() -> Result<ImportResult> {
     })
 }
 
-/// 测试连接结果
+/// 测连接结果：`code` 是稳定错误码（前端按 locale 渲染，成功为 `"ok"`），
+/// `message` 是给旧前端与日志看的文字
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TestConnectionResult {
     pub success: bool,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
     pub latency_ms: Option<u64>,
 }
 
-/// 测试 Provider 连接参数
-pub(crate) struct TestConnectionParams {
-    pub api_key: String,
-    pub model: String,
-    pub url: String,
-}
-
-/// 从 Provider 的 settingsConfig.env 提取测试连接所需参数
-/// 返回 None 表示 api_key 为空（未配置）
-pub(crate) fn extract_test_params(settings_config: &serde_json::Value) -> Option<TestConnectionParams> {
-    let env = settings_config
-        .get("env")
-        .and_then(|v| v.as_object())?;
-
-    let api_key = env
-        .get("ANTHROPIC_AUTH_TOKEN")
-        .or_else(|| env.get("ANTHROPIC_API_KEY"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-
-    if api_key.is_empty() {
-        return None;
+fn test_result_from(outcome: ProbeOutcome, model: &str) -> TestConnectionResult {
+    TestConnectionResult {
+        success: outcome.success,
+        message: if outcome.success {
+            format!("连接成功（模型: {model}）")
+        } else {
+            format!("{}: {}", outcome.code, outcome.detail.unwrap_or_default())
+        },
+        code: Some(outcome.code),
+        latency_ms: outcome.latency_ms,
     }
-
-    let base_url = env
-        .get("ANTHROPIC_BASE_URL")
-        .and_then(|v| v.as_str())
-        .unwrap_or("https://api.anthropic.com")
-        .to_string();
-
-    let model = env
-        .get("ANTHROPIC_MODEL")
-        .and_then(|v| v.as_str())
-        .unwrap_or("claude-sonnet-4-6")
-        .to_string();
-
-    let url = format!("{}/v1/messages", base_url.trim_end_matches('/'));
-
-    Some(TestConnectionParams {
-        api_key,
-        model,
-        url,
-    })
 }
 
-/// 测试 Provider 连接
-/// 从 provider 的 settingsConfig.env 中提取 AUTH_TOKEN、BASE_URL、MODEL，
-/// 发送一个最小的 Anthropic Messages API 请求（流式），等待第一个 SSE 事件即判定成功。
-pub async fn test_provider_connection(provider_id: &str) -> Result<TestConnectionResult> {
-    use futures_util::StreamExt;
+fn unexpected_probe() -> anyhow::Error {
+    anyhow!("unexpected probe result")
+}
 
+/// 探测的统一出口：请 Broker 代为执行（本地代理路由、ChatGPT 登录都只在 Broker 里）。
+/// Broker 不在线、或是不认识新操作的旧版时，除 ChatGPT 订阅外的协议在本进程里直接探测
+/// （与 Broker 调的是同一份实现）——旧版 Broker 不该让「拉模型列表 / 测连接」整体不可用
+async fn provider_probe(provider_id: &str, kind: ProbeKind) -> Result<BrokerPayload> {
+    let codex_only = {
+        let config = get_providers_config()?;
+        config
+            .providers
+            .iter()
+            .find(|p| p.id == provider_id)
+            .context("Provider not found")?
+            .meta
+            .as_ref()
+            .is_some_and(|meta| crate::provider_protocol::is_codex_oauth(Some(meta)))
+    };
+    match runtime::request_probe(provider_id, kind).await {
+        Ok(payload) => Ok(payload),
+        Err(e) if !codex_only && matches!(e.code, runtime::codes::BROKER_UNSUPPORTED | runtime::codes::BROKER_UNAVAILABLE) => {
+            let snapshot = build_activation_snapshot(&get_providers_config()?, provider_id)?;
+            let clients = UpstreamClients::new();
+            Ok(match kind {
+                ProbeKind::Models => BrokerPayload::Models {
+                    models: fetch_models(&clients, &snapshot.resolved, None).await?,
+                },
+                ProbeKind::TestConnection => {
+                    let outcome = test_connection(&clients, &snapshot, None).await;
+                    BrokerPayload::TestConnection {
+                        success: outcome.success,
+                        code: outcome.code,
+                        detail: outcome.detail,
+                        latency_ms: outcome.latency_ms,
+                    }
+                }
+            })
+        }
+        Err(e) => Err(anyhow::Error::new(e)),
+    }
+}
+
+/// Provider 配置里的默认模型（结果文案用）
+fn provider_model(provider_id: &str) -> Result<String> {
     let config = get_providers_config()?;
     let provider = config
         .providers
         .iter()
         .find(|p| p.id == provider_id)
         .context("Provider not found")?;
-    // 测试连接必须使用合并通用配置后的生效配置（覆盖层优先）
     let effective = resolve_effective(&config.common_config, provider);
+    Ok(crate::provider_protocol::resolve_provider(provider.meta.as_ref(), &effective)
+        .map(|resolved| resolved.model)
+        .unwrap_or_default())
+}
 
-    let params = match extract_test_params(&effective) {
-        Some(p) => p,
-        None => {
-            return Ok(TestConnectionResult {
-                success: false,
-                message: "未配置 API Key（ANTHROPIC_AUTH_TOKEN 或 ANTHROPIC_API_KEY）".to_string(),
-                latency_ms: None,
-            });
-        }
-    };
+/// 拉上游模型列表（四种协议；ChatGPT 订阅打 Codex 后端的模型列表）
+pub async fn fetch_provider_models(provider_id: &str) -> Result<Vec<String>> {
+    match provider_probe(provider_id, ProbeKind::Models).await? {
+        BrokerPayload::Models { models } => Ok(models),
+        _ => Err(unexpected_probe()),
+    }
+}
 
-    let url = params.url;
-    let model = params.model;
-    let api_key = params.api_key;
-
-    let request_body = serde_json::json!({
-        "model": model,
-        "max_tokens": 1,
-        "stream": true,
-        "messages": [
-            {
-                "role": "user",
-                "content": "Hi"
-            }
-        ]
-    });
-
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
-        .build()
-        .context("Failed to build HTTP client")?;
-
-    let start = std::time::Instant::now();
-
-    let response = client
-        .post(&url)
-        .header("x-api-key", &api_key)
-        .header("anthropic-version", "2023-06-01")
-        .header("content-type", "application/json")
-        .json(&request_body)
-        .send()
-        .await;
-
-    match response {
-        Ok(resp) => {
-            let status = resp.status();
-            if !status.is_success() {
-                let body = resp.text().await.unwrap_or_else(|_| "无法读取响应".to_string());
-                return Ok(TestConnectionResult {
-                    success: false,
-                    message: format!("HTTP {}: {}", status, body.chars().take(200).collect::<String>()),
-                    latency_ms: Some(start.elapsed().as_millis() as u64),
-                });
-            }
-
-            // 读取 SSE 流，等待第一个 data 事件
-            let mut stream = resp.bytes_stream();
-            let mut buffer = String::new();
-
-            while let Some(chunk) = stream.next().await {
-                match chunk {
-                    Ok(bytes) => {
-                        buffer.push_str(&String::from_utf8_lossy(&bytes));
-                        // 检查是否收到了 SSE 事件
-                        if buffer.contains("event:") || buffer.contains("data:") {
-                            let elapsed = start.elapsed().as_millis() as u64;
-                            return Ok(TestConnectionResult {
-                                success: true,
-                                message: format!("连接成功（模型: {}）", model),
-                                latency_ms: Some(elapsed),
-                            });
-                        }
-                    }
-                    Err(e) => {
-                        return Ok(TestConnectionResult {
-                            success: false,
-                            message: format!("流读取错误: {}", e),
-                            latency_ms: Some(start.elapsed().as_millis() as u64),
-                        });
-                    }
-                }
-            }
-
-            // 流结束但没有收到 SSE 事件
-            Ok(TestConnectionResult {
-                success: false,
-                message: "连接已建立但未收到有效响应".to_string(),
-                latency_ms: Some(start.elapsed().as_millis() as u64),
-            })
-        }
-        Err(e) => {
-            let msg = if e.is_timeout() {
-                "连接超时（30秒）".to_string()
-            } else if e.is_connect() {
-                format!("连接失败: {}", e)
-            } else {
-                format!("请求错误: {}", e)
-            };
-            Ok(TestConnectionResult {
-                success: false,
-                message: msg,
-                latency_ms: Some(start.elapsed().as_millis() as u64),
-            })
-        }
+/// 测试 Provider 连接：按协议走与真实请求相同的路径
+/// （需要代理的协议经 Broker 的本地代理；anthropic 直连），收到首个事件即判定成功
+pub async fn test_provider_connection(provider_id: &str) -> Result<TestConnectionResult> {
+    let model = provider_model(provider_id)?;
+    match provider_probe(provider_id, ProbeKind::TestConnection).await? {
+        BrokerPayload::TestConnection {
+            success,
+            code,
+            detail,
+            latency_ms,
+        } => Ok(test_result_from(
+            ProbeOutcome {
+                success,
+                code,
+                detail,
+                latency_ms,
+            },
+            &model,
+        )),
+        _ => Err(unexpected_probe()),
     }
 }
 

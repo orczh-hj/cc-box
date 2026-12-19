@@ -8,8 +8,16 @@
       <div class="provider-title-row">
         <span class="provider-name">{{ provider.name }}</span>
         <span class="active-badge" v-if="isActive">{{ t('activeBadge') }}</span>
+        <!-- 非 anthropic 协议：标出协议（请求经 CC-Box 本地代理转换） -->
+        <span
+          v-if="protocol !== 'anthropic'"
+          class="protocol-badge"
+          :title="t('apiFormatHintProxy')"
+        >{{ t('apiFormat_' + protocol) }}</span>
       </div>
       <span class="provider-notes" v-if="provider.notes">{{ provider.notes }}</span>
+      <!-- ChatGPT 订阅：登录状态（不是 API Key） -->
+      <span v-if="codexStatusText" class="provider-notes codex-status">{{ codexStatusText }}</span>
     </div>
     <div class="card-actions">
       <button
@@ -29,13 +37,16 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Provider } from '@/types/provider'
+import { normalizeApiFormat } from '@/config/providerApiFormats'
+import { useCodexOauthStore } from '@/stores/codex-oauth'
 import ProviderIcon from './ProviderIcon.vue'
 
 const { t } = useI18n()
 
-defineProps<{
+const props = defineProps<{
   provider: Provider
   isActive: boolean
   isTesting: boolean
@@ -47,6 +58,18 @@ defineEmits<{
   test: []
   delete: []
 }>()
+
+const protocol = computed(() => normalizeApiFormat(props.provider.meta?.apiFormat))
+const isCodex = computed(() => props.provider.meta?.providerType === 'codex_oauth')
+
+/** ChatGPT 订阅的登录状态文字；其他 Provider 为空（不碰登录 store） */
+const codexStatusText = computed(() => {
+  if (!isCodex.value) return ''
+  const status = useCodexOauthStore().status
+  if (status.needsRelogin) return t('codexOauthNeedsRelogin')
+  if (status.loggedIn) return status.email || t('codexOauthLoggedIn')
+  return t('codexOauthNotLoggedIn')
+})
 </script>
 
 <style scoped>
@@ -186,6 +209,21 @@ defineEmits<{
   color: var(--accent-gold-dark);
   font-weight: 600;
   flex-shrink: 0;
+}
+
+.protocol-badge {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-light);
+  color: var(--text-secondary);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.codex-status {
+  color: var(--text-tertiary);
 }
 
 /* 窄屏内容自适应（与设备能力无关，桌面窄窗同样适用）：

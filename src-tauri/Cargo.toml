@@ -38,6 +38,8 @@ regex = "1"
 sys-locale = "0.3"
 hostname = "0.3"
 base64 = "0.22"
+# 已在依赖锁内（rustls 间接依赖）：OAuth PKCE 挑战、本地代理能力令牌哈希、激活配置摘要
+sha2 = "0.10"
 axum = { version = "0.7", features = ["ws"] }
 tower = "0.5"
 cc-box-remote-protocol = { path = "../remote/protocol" }

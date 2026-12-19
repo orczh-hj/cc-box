@@ -73,6 +73,7 @@
       v-if="editingProvider"
       :key="editingProvider.id"
       :provider="editingProvider"
+      :saved="!isNewProvider"
       :common-config="providersStore.commonConfig"
       @close="handleEditClose"
       @save="handleSaveProvider"
@@ -87,7 +88,7 @@
             {{ testResult.success ? t('connectionSuccess') : t('connectionFailed') }}
           </span>
         </p>
-        <p class="confirm-hint">{{ testResult.message }}</p>
+        <p class="confirm-hint">{{ testResultText }}</p>
         <p v-if="testResult.latencyMs != null" class="confirm-hint">
           {{ t('latency', { ms: testResult.latencyMs }) }}
         </p>
@@ -100,9 +101,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useProvidersStore } from '@/stores/providers'
+import { useCodexOauthStore } from '@/stores/codex-oauth'
+import { providerErrorCode, providerErrorDetail, providerErrorKey, providerErrorText } from '@/utils/provider-errors'
 import ProviderList from '../providers/ProviderList.vue'
 import ProviderPresetPanel from '../providers/ProviderPresetPanel.vue'
 import CommonConfigPanel from '../providers/CommonConfigPanel.vue'
@@ -113,8 +116,14 @@ import { uiConfirm } from '@/composables/useConfirm'
 import { openClaudeUserSettings } from '@/api/provider'
 import { isTauriEnv } from '@/api/platform'
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const providersStore = useProvidersStore()
+
+const hasMessage = (key: string) => typeof te === 'function' && te(key)
+/** 后端错误（`code: detail`）→ 按 locale 渲染；没有文案的显示原文 */
+function providerFailureText(err: unknown): string {
+  return providerErrorText(t, hasMessage, err)
+}
 
 const showPresetPanel = ref(false)
 const showCommonPanel = ref(false)
@@ -126,11 +135,24 @@ const isNewProvider = ref(false)
 const commonPanelInitialSettings = ref<Record<string, any> | null>(null)
 const providerSourceJson = ref<Record<string, any> | null>(null)
 const testingId = ref<string | null>(null)
-const testResult = ref<{ success: boolean; message: string; latencyMs: number | null } | null>(null)
+const testResult = ref<{ success: boolean; message: string; code?: string; latencyMs: number | null } | null>(null)
 const openingUserConfig = ref(false)
+
+/** 测试结果弹层文字：成功用后端的成功文案；失败按稳定错误码渲染（旧后端的自由文本原样显示） */
+const testResultText = computed(() => {
+  const result = testResult.value
+  if (!result) return ''
+  if (result.success) return result.message || t('connectionSuccess')
+  const code = result.code || providerErrorCode(result.message)
+  const key = providerErrorKey(code)
+  if (code && hasMessage(key)) return t(key, { detail: providerErrorDetail(result.message) })
+  return result.message || t('connectionFailed')
+})
 
 onMounted(() => {
   providersStore.loadProvidersConfig()
+  // ChatGPT 订阅的登录状态（卡片与编辑面板展示；失败不打扰 Provider 列表）
+  void useCodexOauthStore().load()
 })
 
 /** 在文件管理器中打开用户级 Claude 配置所在目录并选中文件（~/.claude/settings.json 或 CLAUDE_CONFIG_DIR 下） */
@@ -155,7 +177,7 @@ async function handleActivate(id: string) {
     toast.success(t('providerActivated', { name: name ?? id }), 5000)
   } catch (err) {
     console.error('Activate failed:', err)
-    toast.error(t('providerActivateFailed', { error: String(err) }), 6000)
+    toast.error(t('providerActivateFailed', { error: providerFailureText(err) }), 6000)
   }
 }
 
@@ -188,7 +210,7 @@ function handleTest(provider: Provider) {
       testResult.value = result
     })
     .catch(err => {
-      testResult.value = { success: false, message: t('testFailed', { error: String(err) }), latencyMs: null }
+      testResult.value = { success: false, code: providerErrorCode(err), message: t('testFailed', { error: providerFailureText(err) }), latencyMs: null }
     })
     .finally(() => {
       testingId.value = null

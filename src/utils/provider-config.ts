@@ -17,9 +17,11 @@ export const CC_STATE_KEYS = [
   'hooks',
 ] as const
 
-/** Provider 专属的核心 env：空字符串视为「未设置」，不得覆盖下层/用户现有值 */
+/** Provider 专属的核心 env：空字符串视为「未设置」，不得覆盖下层/用户现有值
+ *  （ANTHROPIC_API_KEY 是 Gemini Native 等预设的 Key 字段，与 AUTH_TOKEN 同级） */
 export const CORE_ENV_KEYS = [
   'ANTHROPIC_AUTH_TOKEN',
+  'ANTHROPIC_API_KEY',
   'ANTHROPIC_BASE_URL',
   'ANTHROPIC_DEFAULT_HAIKU_MODEL',
   'ANTHROPIC_DEFAULT_OPUS_MODEL',

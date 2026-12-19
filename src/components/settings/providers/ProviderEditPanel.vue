@@ -26,9 +26,89 @@
         </div>
       </div>
 
+      <!-- 接口协议：anthropic 直连；其余三种由 CC-Box 本地代理转换（配置仍在下方 JSON） -->
+      <div class="config-section">
+        <h3 class="section-title">{{ t('protocolSettings') }}</h3>
+        <div class="form-row">
+          <label class="form-label">{{ t('apiFormatLabel') }}</label>
+          <select class="form-input protocol-select" v-model="apiFormat" :disabled="isCodex">
+            <option v-for="format in PROVIDER_API_FORMATS" :key="format" :value="format">
+              {{ t('apiFormat_' + format) }}
+            </option>
+          </select>
+        </div>
+        <p class="json-hint">{{ apiFormat === 'anthropic' ? t('apiFormatHintDirect') : t('apiFormatHintProxy') }}</p>
+        <div class="form-row" v-if="!isCodex">
+          <label class="form-label">{{ t('apiKeyFieldLabel') }}</label>
+          <select class="form-input key-field-select" v-model="apiKeyField">
+            <option value="ANTHROPIC_AUTH_TOKEN">ANTHROPIC_AUTH_TOKEN</option>
+            <option value="ANTHROPIC_API_KEY">ANTHROPIC_API_KEY</option>
+          </select>
+        </div>
+        <label class="toggle-row" v-if="!isCodex && apiFormat !== 'anthropic'">
+          <input type="checkbox" v-model="isFullUrl" class="toggle-checkbox full-url-toggle" />
+          <span class="toggle-label">{{ t('fullUrlToggle') }}</span>
+        </label>
+      </div>
+
+      <!-- ChatGPT 订阅：不用 API Key，登录状态由 Broker 管理 -->
+      <div v-if="isCodex" class="config-section codex-section">
+        <h3 class="section-title">{{ t('codexOauthTitle') }}</h3>
+        <p class="json-hint">{{ t('codexOauthDesc') }}</p>
+        <template v-if="codex?.status.loggedIn">
+          <div class="form-row">
+            <label class="form-label">{{ t('codexOauthAccount') }}</label>
+            <div class="url-row">
+              <span class="url-text">{{ codex?.status.email || codex?.status.workspaceId || t('codexOauthLoggedIn') }}</span>
+              <button class="btn-link logout-btn" @click="codex?.logout()">{{ t('codexOauthLogout') }}</button>
+            </div>
+          </div>
+          <p v-if="codex?.status.needsRelogin" class="json-hint hint-warn">{{ t('codexOauthNeedsRelogin') }}</p>
+        </template>
+        <template v-else-if="codex?.status.flow || codex?.flowUrl">
+          <p class="json-hint">{{ t('codexOauthFlowPending') }}</p>
+          <div v-if="codex?.flowUrl" class="url-row">
+            <a class="url-text auth-link" :href="codex?.flowUrl" target="_blank" rel="noopener noreferrer">{{ t('codexOauthOpenLink') }}</a>
+          </div>
+          <p v-if="!isTauriEnv" class="json-hint hint-warn">{{ t('codexOauthRemoteHint') }}</p>
+          <button class="btn-secondary-sm" @click="codex?.cancel()">{{ t('codexOauthCancelFlow') }}</button>
+        </template>
+        <template v-else>
+          <div class="risk-notice">{{ t('codexOauthRiskNotice') }}</div>
+          <label class="toggle-row">
+            <input type="checkbox" v-model="riskAccepted" class="toggle-checkbox risk-accept" />
+            <span class="toggle-label">{{ t('codexOauthRiskAccept') }}</span>
+          </label>
+          <button
+            class="btn-secondary-sm login-btn"
+            :disabled="!riskAccepted || codex?.starting"
+            @click="handleLogin"
+          >
+            {{ codex?.starting ? t('codexOauthStarting') : t('codexOauthLogin') }}
+          </button>
+        </template>
+        <p v-if="codex?.error" class="json-hint hint-warn">{{ codexErrorText }}</p>
+      </div>
+
       <!-- 环境变量（从 JSON 中的 env 提取，双向同步） -->
       <div class="config-section">
-        <h3 class="section-title">{{ t('envVariables') }}</h3>
+        <div class="section-header">
+          <h3 class="section-title">{{ t('envVariables') }}</h3>
+          <div class="section-actions">
+            <span v-if="fetchError" class="fetch-error">{{ fetchError }}</span>
+            <button
+              class="btn-secondary-sm fetch-models"
+              :disabled="!isSaved || fetchingModels"
+              :title="isSaved ? '' : t('fetchModelsSaveFirst')"
+              @click="fetchModelList"
+            >
+              {{ fetchingModels ? t('fetchingModels') : t('fetchModels') }}
+            </button>
+          </div>
+        </div>
+        <datalist :id="modelListId">
+          <option v-for="model in modelOptions" :key="model" :value="model" />
+        </datalist>
         <div class="env-list">
           <div v-for="key in requiredEnvKeys" :key="key" class="env-row">
             <label class="env-key" :title="key">
@@ -42,6 +122,9 @@
                 :value="getEnvValue(key)"
                 @input="setEnvValue(key, ($event.target as HTMLInputElement).value)"
                 :placeholder="getPlaceholder(key)"
+                :list="isModelKey(key) ? modelListId : undefined"
+                autocomplete="off"
+                spellcheck="false"
               />
               <button
                 v-if="isSensitive(key)"
@@ -160,6 +243,12 @@ import { oneDark } from '@codemirror/theme-one-dark'
 import { linter } from '@codemirror/lint'
 import { EditorView } from '@codemirror/view'
 import { useAppStore } from '@/stores/app'
+import { useCodexOauthStore } from '@/stores/codex-oauth'
+import { fetchProviderModels } from '@/api/provider'
+import { isTauriEnv } from '@/api/platform'
+import { PROVIDER_API_FORMATS, normalizeApiFormat } from '@/config/providerApiFormats'
+import { CODEX_OAUTH_RISK_VERSION } from '@/config/codexOauth'
+import { providerErrorKey, providerErrorText } from '@/utils/provider-errors'
 import type { Provider, CommonConfig } from '@/types/provider'
 import {
   resolveEffective,
@@ -170,13 +259,18 @@ import {
   stripEmptyCoreEnv,
 } from '@/utils/provider-config'
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const appStore = useAppStore()
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   provider: Provider
+  /** 是否已保存到后端：拉模型列表按已保存的配置请求，未保存的新 Provider 不能拉 */
+  saved?: boolean
   commonConfig?: CommonConfig
-}>()
+}>(), {
+  // 布尔 prop 未传时 Vue 会转成 false，默认值必须在这里声明
+  saved: true,
+})
 
 const emit = defineEmits<{
   close: []
@@ -184,15 +278,40 @@ const emit = defineEmits<{
   openCommonConfig: [currentJson: Record<string, any>]
 }>()
 
-// 必需的环境变量，不可删除；模型四项按能力低→高排列（model/haiku/sonnet/opus）
-const REQUIRED_ENV_KEYS = [
-  'ANTHROPIC_AUTH_TOKEN',
-  'ANTHROPIC_BASE_URL',
+// 表单固定展示的变量：Key 字段（见 apiKeyField）+ 地址 + 模型四项（按能力低→高排列）
+const KEY_FIELDS = ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY'] as const
+type KeyField = (typeof KEY_FIELDS)[number]
+const BASE_URL_KEY = 'ANTHROPIC_BASE_URL'
+const MODEL_KEYS = [
   'ANTHROPIC_MODEL',
   'ANTHROPIC_DEFAULT_HAIKU_MODEL',
   'ANTHROPIC_DEFAULT_SONNET_MODEL',
   'ANTHROPIC_DEFAULT_OPUS_MODEL',
 ]
+
+// ---- 接口协议（meta.apiFormat 是唯一开关：anthropic 直连，其余经 CC-Box 本地代理）----
+const apiFormat = ref(normalizeApiFormat(props.provider.meta?.apiFormat))
+const isCodex = computed(() => props.provider.meta?.providerType === 'codex_oauth')
+const apiKeyField = ref<KeyField>(props.provider.meta?.apiKeyField === 'ANTHROPIC_API_KEY' ? 'ANTHROPIC_API_KEY' : 'ANTHROPIC_AUTH_TOKEN')
+const isFullUrl = ref(props.provider.meta?.isFullUrl ?? false)
+
+// 必需的环境变量，不可删除。ChatGPT 订阅不用 Key、地址固定：这两行不展示
+const requiredEnvKeys = computed(() => {
+  const keys: string[] = []
+  if (!isCodex.value) keys.push(apiKeyField.value, BASE_URL_KEY)
+  keys.push(...MODEL_KEYS)
+  return keys
+})
+
+// 切换 Key 字段：值搬到新字段、旧字段删除（不双存；两个都留着会让 Claude Code 优先用 API_KEY）
+watch(apiKeyField, (now, prev) => {
+  const config = parsedConfig.value
+  if (!config?.env || typeof config.env !== 'object') return
+  const value = config.env[prev]
+  delete config.env[prev]
+  if (value !== undefined) config.env[now] = value
+  jsonContent.value = JSON.stringify(config, null, 2)
+})
 
 // 不再使用 DEFAULT_CONFIG 兜底：schema v2 中 `settingsConfig: {}` 是合法且有意义的
 // 「完全继承通用配置」，用模板替换会凭空产生空 token 覆盖通用配置。
@@ -336,6 +455,8 @@ onMounted(() => {
   initialEffective = effectiveFrom(stored)
   setJsonContent(pretty(initialEffective))
   dirty.value = false
+  // ChatGPT 订阅：进入面板时取一次登录状态（其他窗口可能刚登录 / 登出）
+  if (isCodex.value) void codex.value?.load()
 })
 
 // 从缓存中读取 env 值
@@ -355,13 +476,20 @@ function setEnvValue(key: string, value: string) {
 
 // 必需项始终展示（缺失时输入框为空，但不会写入 JSON）；
 // 若按 `k in env` 过滤，{env:{}} 的预设会连输入行都消失
-const requiredEnvKeys = computed(() => [...REQUIRED_ENV_KEYS])
+// 另一个 Key 字段不算必需：历史残留会在「自定义变量」里露出来，可手动删除
+
+// ChatGPT 订阅不使用的变量也不进自定义变量（后端会忽略，留着只会误导）
+const ignoredEnvKeys = computed(() => (isCodex.value ? [...KEY_FIELDS, BASE_URL_KEY] : []))
 
 const customEnvKeys = computed(() => {
   const env = parsedConfig.value?.env
   if (!env || typeof env !== 'object') return []
-  return Object.keys(env).filter(k => !REQUIRED_ENV_KEYS.includes(k))
+  return Object.keys(env).filter(k => !requiredEnvKeys.value.includes(k) && !ignoredEnvKeys.value.includes(k))
 })
+
+function isModelKey(key: string): boolean {
+  return MODEL_KEYS.includes(key)
+}
 
 function isSensitive(key: string): boolean {
   return /TOKEN|KEY|SECRET|PASSWORD/i.test(key)
@@ -412,7 +540,7 @@ function cancelAddEnv() {
 }
 
 function removeEnvVar(key: string) {
-  if (REQUIRED_ENV_KEYS.includes(key)) return
+  if (requiredEnvKeys.value.includes(key)) return
   const config = parsedConfig.value
   if (!config?.env) return
   delete config.env[key]
@@ -457,6 +585,56 @@ function openWebsite() {
   }
 }
 
+// ---- 模型列表：按钮按已保存的配置向后端拉（四种协议；ChatGPT 订阅打 Codex 后端），
+// 结果进 datalist 供四个模型输入框选用；拉不到不影响手填 ----
+const fetchedModels = ref<string[]>([])
+const fetchingModels = ref(false)
+const fetchError = ref('')
+const isSaved = computed(() => props.saved)
+const modelListId = `provider-models-${props.provider.id}`
+
+/** 拉到的模型在前，已填的模型值在后（已保存但列表里没有的模型不会从选项里消失） */
+const modelOptions = computed(() => {
+  const current = MODEL_KEYS.map((key) => getEnvValue(key)).filter(Boolean)
+  return [...new Set([...fetchedModels.value, ...current])]
+})
+
+async function fetchModelList() {
+  if (!isSaved.value || fetchingModels.value) return
+  fetchingModels.value = true
+  fetchError.value = ''
+  try {
+    fetchedModels.value = [...(await fetchProviderModels(props.provider.id))].sort()
+  } catch (err) {
+    fetchedModels.value = []
+    fetchError.value = providerErrorText(t, (key) => typeof te === 'function' && te(key), err)
+  } finally {
+    fetchingModels.value = false
+  }
+}
+
+// ---- ChatGPT 订阅：登录状态在 store 里（Broker 单点执行）；非 ChatGPT 的 Provider 不碰这个 store ----
+const codex = computed(() => (isCodex.value ? useCodexOauthStore() : null))
+const riskAccepted = ref(false)
+const codexErrorText = computed(() => {
+  const code = codex.value?.error
+  if (!code) return ''
+  const key = providerErrorKey(code)
+  return typeof te === 'function' && te(key) ? t(key) : code
+})
+
+/** 启动登录并拿到授权链接：桌面端直接在浏览器打开；远程页面只展示链接（回调是宿主机的 localhost） */
+async function handleLogin() {
+  const store = codex.value
+  if (!store || !riskAccepted.value) return
+  try {
+    const url = await store.start(CODEX_OAUTH_RISK_VERSION)
+    if (isTauriEnv) window.open(url, '_blank', 'noopener,noreferrer')
+  } catch {
+    // 错误码已在 store 里，模板按码渲染
+  }
+}
+
 function handleSave() {
   if (jsonError.value) return
   try {
@@ -491,16 +669,29 @@ function handleSave() {
     // 空字符串核心 env 视为未设置，避免覆盖用户/通用配置的有效值
     settingsConfig = stripEmptyCoreEnv(settingsConfig)
 
+    // 协议字段进 meta：没设置过、也没改过（仍是 anthropic）的不凭空写
+    const meta: NonNullable<Provider['meta']> = {
+      ...props.provider.meta,
+      commonConfigEnabled: applyCommonConfig.value,
+      commonConfigRemoved,
+    }
+    const formatTouched = apiFormat.value !== normalizeApiFormat(props.provider.meta?.apiFormat)
+    if (formatTouched || apiFormat.value !== 'anthropic') meta.apiFormat = apiFormat.value
+    if (!isCodex.value) {
+      // Key 字段同理：没切换过、又是默认值的 AUTH_TOKEN 不凭空写
+      const initialKeyField: KeyField = props.provider.meta?.apiKeyField === 'ANTHROPIC_API_KEY' ? 'ANTHROPIC_API_KEY' : 'ANTHROPIC_AUTH_TOKEN'
+      if (apiKeyField.value !== initialKeyField || apiKeyField.value !== 'ANTHROPIC_AUTH_TOKEN') {
+        meta.apiKeyField = apiKeyField.value
+      }
+      if (apiFormat.value !== 'anthropic') meta.isFullUrl = isFullUrl.value
+    }
+
     const updatedProvider: Provider = {
       ...props.provider,
       name: editName.value,
       notes: editNotes.value,
       settingsConfig,
-      meta: {
-        ...props.provider.meta,
-        commonConfigEnabled: applyCommonConfig.value,
-        commonConfigRemoved,
-      }
+      meta,
     }
     // dirty 由父组件保存成功/面板关闭决定；这里不清，避免保存失败后丢失保护
     emit('save', updatedProvider)
@@ -555,6 +746,29 @@ function handleSave() {
 }
 
 .config-section { margin-bottom: 20px; }
+
+.risk-notice {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  margin: 0 0 10px 0;
+}
+
+.fetch-error {
+  font-size: 12px;
+  color: var(--status-error, #ef4444);
+  max-width: 360px;
+}
+
+.auth-link {
+  color: var(--accent-color);
+  text-decoration: underline;
+  word-break: break-all;
+}
 .section-title {
   font-size: 13px;
   font-weight: 600;

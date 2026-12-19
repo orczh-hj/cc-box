@@ -3,7 +3,10 @@
  * 封装 Tauri invoke 调用（经 transport 统一层，浏览器远程模式走 rpc.call）
  */
 import { transport } from './transport'
-import type { Provider, ProvidersConfig, ImportResult, ProviderMeta, TestConnectionResult, AppliedSettings } from '@/types/provider'
+import type {
+  Provider, ProvidersConfig, ImportResult, ProviderMeta, TestConnectionResult, AppliedSettings,
+  CodexOAuthPublicStatus, CodexOauthStarted,
+} from '@/types/provider'
 
 const invoke = <T,>(cmd: string, args?: Record<string, unknown>): Promise<T> =>
   transport.invoke<T>(cmd, args);
@@ -94,7 +97,40 @@ export async function importFromCcSwitch(): Promise<ImportResult> {
   return invoke('import_from_cc_switch')
 }
 
-/** 测试 Provider 连接 */
+/** 测试 Provider 连接（按协议：代理协议经 Broker 的本地代理，anthropic 直连） */
 export async function testProviderConnection(providerId: string): Promise<TestConnectionResult> {
   return invoke('test_provider_connection', { providerId })
+}
+
+/** 拉上游模型列表（四种协议；ChatGPT 订阅打 Codex 后端的模型列表）。只返回模型 ID */
+export async function fetchProviderModels(providerId: string): Promise<string[]> {
+  return invoke('fetch_provider_models', { providerId })
+}
+
+/** ChatGPT 登录状态（不含令牌） */
+export async function codexOauthGetStatus(): Promise<CodexOAuthPublicStatus> {
+  return invoke('codex_oauth_get_status')
+}
+
+/**
+ * 启动 ChatGPT 登录：只返回授权链接，后端不开浏览器。
+ * `riskVersion` 是用户确认过的风险提示版本，与后端当前版本不一致时后端拒绝启动
+ */
+export async function codexOauthStart(riskVersion: number): Promise<CodexOauthStarted> {
+  return invoke('codex_oauth_start', { riskVersion })
+}
+
+/** 轮询登录流程（状态变化时后端会广播 state-changed(providers)） */
+export async function codexOauthPoll(flowId: string): Promise<CodexOAuthPublicStatus> {
+  return invoke('codex_oauth_poll', { flowId })
+}
+
+/** 取消登录流程（释放 1455 回调端口） */
+export async function codexOauthCancel(flowId: string): Promise<CodexOAuthPublicStatus> {
+  return invoke('codex_oauth_cancel', { flowId })
+}
+
+/** 退出 ChatGPT 登录（清掉本机保存的令牌；调用前须经 uiConfirm） */
+export async function codexOauthLogout(): Promise<CodexOAuthPublicStatus> {
+  return invoke('codex_oauth_logout')
 }

@@ -54,6 +54,14 @@
 
 ## 开发新功能
 
+- **CC-Box 只管 Claude Code；别的模型靠本地代理中转，不做多 CLI**（2026-12 用户定调：「ccbox不一样，它针对claude code设计，只处理它。只是对于别的apikey，想使用的话，需要中转」）。非 anthropic 协议的 Provider 由 Broker 持有的 loopback 代理做协议转换，用户操作不变；不写 `~/.codex/`、不依赖 Codex CLI、不做多应用类型。机制见 [docs/provider-management.md](provider-management.md)「多协议与本地代理」。
+- **路由绑定激活快照，不绑定「当前激活的是谁」**：Claude settings 是全局文件、旧终端不会重读，所以代理请求按 route + 令牌找激活当时的配置快照——切换 Provider、编辑但没重新激活都不影响已在跑的终端；配置变了旧路由明确失败（`provider.route_stale`），不悄悄切到新配置。端口跨重启稳定：换端口 = 所有已写进 settings 的地址失效。
+- **「需要代理」只按协议判断，严格校验放到建快照时**：官方订阅登录的 anthropic Provider 没有 Key，在激活入口调严格校验会把它拦掉。
+- **Vue 未传的布尔 prop 会被转成 `false`**：`props.saved ?? true` 对未传的 `saved?: boolean` 永远走不到默认值；默认值要用 `withDefaults` 声明。
+- **`concat!` 只接受字面量**：`include_str!` 可以直接放进 `concat!`，但 `const` 名不行；嵌入路径相对当前源文件（`src-tauri/src/` 下是 `../../`）。
+- **axum 0.7（http 1.x）与 reqwest 0.11（http 0.2）的头类型不通用**：`axum::http::StatusCode` ≠ `reqwest::StatusCode`，跨界按名字 / `as_u16()` 传，不要互相比较。
+- **测试里别用 `vi.stubGlobal('window', {...})` 整体替换 window**：展开拷贝丢了事件构造器，`trigger('click')` 直接报 `SupportedEventInterface is not a constructor`；只替换需要的属性（`window.open = fn`）。
+- **第三方数据文件的导入执行要先看清链路**：用项目的 `sync:presets --dir` 同步 cc-switch 预设会执行上游的 TS 数据模块（项目既有流程）；先 grep 确认它只导入类型/枚举、没有 IO，再跑。上游新版可能已经自带你以为要自己加的条目（OpenAI API 预设），先看生成结果再决定要不要加自有预设。
 - **优先复用 CLI，不自己造环节**：「不要自己额外引入环节，做多错多」。插件安装进度最终是把 CLI 的 PTY 输出实时推到前端，而不是自己做阶段通知。
 - **不建第二份状态**：会话名唯一源 = transcript JSONL；编辑直接写 Claude 原生文件；不修改用户 `settings.json`（statusline 功能因此整体 git 撤回）。
 - **兼容旧版 Claude Code**：大量用户仍在旧 CLI，mods/userConfig 等新特性暂缓。

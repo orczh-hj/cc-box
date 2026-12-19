@@ -37,6 +37,11 @@ vi.mock('@/stores/providers', () => ({
   useProvidersStore: () => storeMock,
 }))
 
+// ChatGPT 登录状态：设置区挂载时取一次；这里隔离掉（不依赖 Pinia）
+vi.mock('@/stores/codex-oauth', () => ({
+  useCodexOauthStore: () => ({ load: vi.fn() }),
+}))
+
 // 子面板（虽被 stub）模块仍会被加载，避免其 app store 拉入真实 i18n
 vi.mock('@/stores/app', () => ({
   useAppStore: () => ({ theme: 'dark' }),

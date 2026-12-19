@@ -138,6 +138,12 @@ pub async fn run_headless_with(on_ready: Option<Box<dyn FnOnce() + Send>>) {
         cb();
     }
 
+    // Provider 本地代理：恢复上次的端口与路由（老终端里的 Claude 会话重启后照常可用）。
+    // 失败不致命：GUI 下次激活需要代理的 Provider 时会重试
+    if let Err(e) = crate::provider_proxy::runtime::ensure_started().await {
+        log::error!("[broker] provider proxy failed to start: {}: {}", e.code, e.detail);
+    }
+
     if remote_enabled() {
         start_remote_service().await;
     }
@@ -315,6 +321,24 @@ fn spawn_status_sync() {
 
 /// 管理操作唯一实现（GUI 经 IPC 转发；Broker 内 RPC 直达）
 pub async fn control(op: BrokerOp) -> Result<Option<BrokerStatus>, String> {
+    control_with_payload(op).await.map(|(status, _)| status)
+}
+
+/// 同 `control`，并带回操作结果（代理路由 / 模型列表 / 测连接 / ChatGPT 登录）。
+/// Provider 代理与 ChatGPT 登录类操作由 `provider_proxy::runtime` 在本进程里执行
+pub async fn control_with_payload(
+    op: BrokerOp,
+) -> Result<(Option<BrokerStatus>, Option<crate::gateway_proto::BrokerPayload>), String> {
+    if crate::provider_proxy::runtime::handles(&op) {
+        let payload = crate::provider_proxy::runtime::control(op)
+            .await
+            .map_err(|e| e.to_string())?;
+        return Ok((status_snapshot(), payload));
+    }
+    Ok((control_status(op).await?, None))
+}
+
+async fn control_status(op: BrokerOp) -> Result<Option<BrokerStatus>, String> {
     match op {
         BrokerOp::GetStatus => {
             // 配对码缺失/过期且中继在线：按需重申（非阻塞，结果经广播镜像）
@@ -394,6 +418,8 @@ pub async fn control(op: BrokerOp) -> Result<Option<BrokerStatus>, String> {
             // 同 Quit：先让 admin 响应写出，再退出
             Ok(None)
         }
+        // 代理 / ChatGPT 登录类操作在 control_with_payload 里分流，不会走到这里
+        _ => Err("unsupported broker operation".to_string()),
     }
 }
 

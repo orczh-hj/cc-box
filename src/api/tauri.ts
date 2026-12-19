@@ -974,3 +974,6 @@ export const killClaudeProcesses = (): Promise<void> =>
 // 右键菜单打开目录
 export const onOpenDirectory = (callback: (dir: string) => void): Promise<Unlisten> =>
   listen<string>('open-directory', callback);
+
+// 第三方许可声明（编译期嵌入后端的只读文本；设置 → 关于）
+export const getThirdPartyNotices = (): Promise<string> => invoke<string>('get_third_party_notices');

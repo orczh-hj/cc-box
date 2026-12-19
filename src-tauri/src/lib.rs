@@ -3,6 +3,7 @@ mod transcript;
 mod pty;
 mod pty_decoder;
 mod commands;
+mod codex_oauth;
 mod store;
 mod store_edit;
 mod checks;
@@ -13,6 +14,8 @@ mod hook_server;
 mod hook_config;
 mod installer;
 mod providers;
+mod provider_protocol;
+mod provider_proxy;
 mod platform;
 mod file_lock;
 mod remote_state;
@@ -26,6 +29,7 @@ mod file_transfer;
 mod rpc_dispatch;
 mod stats;
 mod events;
+mod third_party_notices;
 #[cfg(test)]
 mod tests;
 
@@ -519,6 +523,13 @@ pub fn run(initial_dir: Option<String>, new_window: bool) {
             commands::check_cc_switch_db_exists,
             commands::import_from_cc_switch,
             commands::test_provider_connection,
+            commands::fetch_provider_models,
+            commands::codex_oauth_get_status,
+            commands::codex_oauth_start,
+            commands::codex_oauth_poll,
+            commands::codex_oauth_cancel,
+            commands::codex_oauth_logout,
+            commands::get_third_party_notices,
             // Remote Commands
             commands::get_remote_status,
             commands::set_remote_enabled,

@@ -186,10 +186,10 @@ ProviderEditPanel 的 `jsonContent` 持有当前展示内容：
 | `commonConfigEnabled` | bool? | 是否应用通用配置（默认 true） |
 | `commonConfigRemoved` | string[]? | 显式屏蔽的通用配置继承路径（JSON Pointer，如 `/env/FOO`） |
 | `endpointAutoSelect` | bool? | 自动选择最佳端点 |
-| `apiFormat` | string? | API 格式：anthropic / openai_chat / openai_responses / gemini_native |
-| `apiKeyField` | string? | API Key 字段名 |
-| `isFullUrl` | bool? | 是否完整 URL |
-| `providerType` | string? | 供应商类型（如 github_copilot） |
+| `apiFormat` | string? | API 格式：anthropic / openai_chat / openai_responses / gemini_native（决定直连还是走本地代理，见「多协议与本地代理」） |
+| `apiKeyField` | string? | API Key 字段名（`ANTHROPIC_AUTH_TOKEN` / `ANTHROPIC_API_KEY`；anthropic 协议据此决定 x-api-key 还是 Bearer） |
+| `isFullUrl` | bool? | 是否完整 URL（原样使用） |
+| `providerType` | string? | 供应商类型；`codex_oauth` = ChatGPT 订阅（强制 Responses 协议 + 登录，不需要 Key） |
 | `costMultiplier` | string? | 成本倍率 |
 | `pricingModelSource` | string? | 计价来源（request / response） |
 | `limitDailyUsd` | string? | 日限额 |
@@ -200,7 +200,7 @@ ProviderEditPanel 的 `jsonContent` 持有当前展示内容：
 | `usageScript` | object? | 用量查询脚本配置 |
 | `authBinding` | object? | 认证绑定配置 |
 | `promptCacheKey` | string? | Prompt Cache key |
-| `codexFastMode` | bool? | Codex OAuth 快速模式 |
+| `codexFastMode` | bool? | ChatGPT 订阅 FAST 模式（请求带 `service_tier: "priority"`） |
 | `liveConfigManaged` | bool? | 是否由管理器控制 live 配置 |
 | `githubAccountId` | string? | GitHub Copilot 账号 ID |
 | `customEndpoints` | object? | 自定义端点列表 |
@@ -214,6 +214,8 @@ ProviderEditPanel 的 `jsonContent` 持有当前展示内容：
   → Rust activate_provider(provider_id)
       ├── 1) 读取 providers.json（legacy 在内存中按 v2 解释；落盘迁移在应用启动时完成）
       ├── 2) effective = resolve_effective(common, provider)   // Provider 优先
+      ├── 2.5) 非 anthropic 协议：向 Broker 申请本地代理路由，effective 改写为代理投影
+      │        （见下方「多协议与本地代理 → 激活投影」）
       ├── 3) 读取 CLAUDE_CONFIG_DIR 下的 settings.json（不存在视为 {}）
       │      └── 坏 JSON / 非对象根节点 → 报错退出，不覆盖
       ├── 4) 备份 settings.json → settings.json.cc-box.bak
@@ -228,6 +230,81 @@ ProviderEditPanel 的 `jsonContent` 持有当前展示内容：
 - 状态字段（`enabledPlugins` 等）不会被 Provider 快照覆盖，避免回滚 CLI 修改
 - `appliedSettings` 只记录上次由 cc-box 写入的叶子路径，清理时不误删用户自己加的键
 - 新启动的终端会话使用新配置；已运行终端不受影响
+
+## 多协议与本地代理（openai_chat / openai_responses / gemini_native / ChatGPT 订阅）
+
+**定位**：CC-Box 只管 Claude Code。Claude Code 只会说 Anthropic Messages，所以非 anthropic 协议的 Provider 由 CC-Box 的**本地代理**做协议转换——用户操作不变（填 Key 或登录 → 使用）。机制正本在本节；踩坑经验在 [docs/lessons.md](lessons.md)。
+
+### 协议矩阵
+
+| `meta.apiFormat` | 上游请求 | 鉴权头 | 经代理 | 模型列表 |
+|---|---|---|---|---|
+| `anthropic`（缺省 / 未知值回退） | `POST {base}/v1/messages` | `x-api-key` 或 `Authorization: Bearer`（按 Key 字段：`ANTHROPIC_API_KEY` → x-api-key，其余 Bearer） | 否，直连 | `GET {base}/v1/models` |
+| `openai_chat` | `POST {base}/v1/chat/completions` | Bearer | 是 | `GET {base}/v1/models` |
+| `openai_responses` | `POST {base}/v1/responses` | Bearer | 是 | `GET {base}/v1/models` |
+| `gemini_native` | `POST {base}/v1beta/models/{model}:streamGenerateContent?alt=sse` | `x-goog-api-key` | 是 | `GET {base}/v1beta/models` |
+| `providerType=codex_oauth`（强制 Responses） | `POST https://chatgpt.com/backend-api/codex/responses` | Bearer access token + `chatgpt-account-id` + `originator: codex_cli_rs` + `version: 0.177.3` | 是 | `GET …/codex/models?client_version=0.177.3` |
+
+- 解析与地址规则的单一实现：`src-tauri/src/provider_protocol.rs`（`protocol_of` / `resolve_provider` / `generation_url` / `models_url` / `auth_headers` / `parse_model_list`）。纯函数、不做网络 IO，前后端语义一致（前端 `src/config/providerApiFormats.ts` 的 `normalizeApiFormat`）。
+- 协议优先级：`providerType=codex_oauth` 强制 Responses → `meta.apiFormat` → 旧数据 `settingsConfig.api_format` → anthropic。强制是因为可编辑的 apiFormat 不能把 Messages 请求体发给只认 Responses 的上游。
+- `isFullUrl=true`：地址原样使用；模型列表地址从端点推导（`…/responses`、`…/chat/completions` → `…/models`），推不出报 `provider.models_url_unavailable`。base 误粘了完整端点而没开开关时自动剥离再拼接，`/v1/v1` 去重。
+- 上游地址只收 http(s)，拒绝 userinfo / fragment；非完整 URL 模式还拒绝 query。私网 / loopback 地址允许（Ollama、LM Studio）。
+
+### 激活投影
+
+- `activate_provider` 里 `protocol_of(meta, effective).needs_proxy()` 为真 → 经 Broker IPC `providerProxyActivate` 拿到 `{baseUrl, localToken}` → `project_proxy_activation` 改写 effective 的 env：
+  - `ANTHROPIC_BASE_URL = http://127.0.0.1:<port>/p/<route_id>`、`ANTHROPIC_AUTH_TOKEN = <local_token>`、**删除 `ANTHROPIC_API_KEY`**（Claude Code 优先用它，留着就会把上游真实 Key 发给本地代理）
+  - 然后走原有「合并用户 settings.json + 清残留」流程；`appliedSettings.paths` 记的是投影后的路径，切回 anthropic 时代理地址与令牌作为残留被清掉
+- providers.json 不变：真实上游地址 / Key 只在 providers.json 与 Broker 的激活快照里；settings.json 只出现回环地址与本机能力令牌
+- **是否走代理只按协议判断**，激活时不校验 Key（官方订阅登录的 anthropic Provider 没有 Key）；严格校验在 Broker 建快照时做，失败返回稳定错误码
+
+### 路由 = 激活快照（`src-tauri/src/provider_proxy/routes.rs`）
+
+- 每次 `providerProxyActivate` 生成新的 `route_id`（64 hex）与能力令牌（64 hex），绑定当时的不可变快照（地址 / Key / 协议 / 配置摘要）。请求按 route + 令牌找快照，**不看当前激活的是谁** → 切换 Provider、编辑但没重新激活，都不影响已在跑的终端
+- 请求必须同时满足：route 存在、令牌的 SHA-256 与记录一致（常量时间比较）、`POST /p/<route>/v1/messages`；其余一律 401 / 404 / 405。请求体上限 32 MiB
+- 每个 Provider 保留最近 3 个版本，第 4 次激活淘汰最旧；删除 Provider → `providerProxyRevoke` 立即撤销它的全部路由
+- 运行文件 `~/.cc-box/provider_proxy_state.json`：只存端口、route、Provider ID、令牌哈希、配置摘要（`config_digest` = 与上游请求相关的 meta + effective 的 SHA-256），**不含任何明文秘密**
+
+### 代理归属与重启恢复
+
+- 代理（和 ChatGPT 登录管理器）只由**设备级 Broker** 持有，一台电脑一个：多窗口 / 远程端都只是经 IPC 触发，不会各起一份去抢端口和全局 Claude settings
+- Broker 启动时 `provider_proxy::runtime::ensure_started()`：读运行文件 → 重绑上次端口 → 对每条路由用 providers.json 重建快照：
+  - 配置摘要一致 → 路由可用（旧终端里的地址与令牌照常有效）
+  - 摘要不一致（Broker 没运行时 Provider 被改过）→ 路由保留但**失效**：请求返回 400 `provider.route_stale`，提示重新激活，不会悄悄切到新配置
+  - Provider 已不存在 → 路由丢弃
+- 端口被别的程序占：3 秒内重试，仍失败则代理不启动并记 error，之后任何需要代理的操作会再试。**不换端口**（换端口 = Claude settings 里的地址全部失效）
+- 旧版 Broker 不认识新 op：解码失败后直接断开管理连接，GUI 归类为 `provider.proxy_broker_unsupported`（提示重启 CC-Box），绝不回退成直连非 Anthropic 上游
+
+### 请求转发与协议转换（`provider_proxy/forward.rs`、`provider_proxy/transform/`）
+
+- 一个函数 `forward(clients, snapshot, codex, body)`：按协议转请求体 → 发上游 → 把响应流转回 Anthropic SSE。错误一律按 Anthropic `{type:"error", error:{type, message}}` 返回，message 以 `[code]` 结尾；上游 Key / access token 在错误信息里被替换成 `[redacted]`，不回显上游地址
+- 只支持流式请求（`stream:true` 或缺省），`stream:false` 返回 400；上游无视 stream 返回完整 JSON 时聚合成一次性事件流
+- 上游客户端不跟随重定向；loopback / 私网地址直连，公网地址走系统代理（与 mcp.rs 同一取舍）
+- 转换层是三条「请求纯函数 + 推送式流状态机」：`chat.rs`、`responses.rs` + `responses_stream.rs`、`gemini.rs`；共享 `reasoning_bridge.rs`（OpenAI reasoning 项 ↔ thinking 签名信封，前缀 `ccbox-openai-reasoning-v1:`）与 `mod.rs`（SSE 行式切分、计费头剥离、effort、schema 清理）
+- Responses 部分精简移植自 cc-switch v4.0.58（MIT，Copyright (c) 2025 Jason Young）：对应关系见 `third_party/cc-switch/NOTICE.md`，全文经「设置 → 关于 → 第三方许可」展示（编译期嵌入，守卫测试 `third_party_notices`）
+- 转换要点：工具显式 `strict:false`；`max_tokens` 1..15 抬到 16（Responses 下限）；Codex 契约 `store:false`、`include` 含 `reasoning.encrypted_content`、`instructions` / `tools` / `parallel_tool_calls` 必填、不发 `max_output_tokens` / `temperature` / `top_p`；thinking 块的 `content_block_stop` 等 `output_item.done`；usage 的缓存命中从输入里扣出来；EOF 时悬空的 tool / thinking 块报 `upstream.stream_truncated`，不伪成功
+- 未移植：托管 WebSearch / 引用桥接（第一版不做）、`tool_media`、Gemini 会话级 shadow store。Gemini 不给 tool id 时按本次响应内顺序合成 `ccbox_gemini_N`
+
+### 探测：模型列表与测连接（`provider_proxy/probe.rs`）
+
+- `fetch_models` / `test_connection` 是唯一实现。GUI 侧 `provider_probe` 优先请 Broker 代为执行（`providerProbe{kind: models | testConnection}`）；Broker 不在线或是旧版时，除 ChatGPT 订阅外的协议在本进程直接探测（同一份实现，ChatGPT 的 access token 只在 Broker）
+- 测连接走与真实请求完全相同的 `forward`（代理协议）或直连 `POST /v1/messages`（anthropic），收到 `message_start` 即成功
+- 结果 `{success, code, latencyMs}`：`code` 是稳定错误码（成功 `ok`），前端按 `providerError_<code 点换下划线>` 渲染，没有文案的错误码或旧后端的自由文本原样显示（`src/utils/provider-errors.ts`）
+
+### ChatGPT 订阅（Codex）登录（`src-tauri/src/codex_oauth/`）
+
+- 浏览器授权码 + PKCE（S256）+ 固定回调 `http://localhost:1455/auth/callback`，与官方 Codex 客户端同一流程；**不依赖 Codex CLI**，不读写 `~/.codex/`
+- 单账号。管理器只在 Broker 进程里；GUI 经 IPC `codexOauthStatus` / `codexOauthStart{riskVersion}` / `codexOauthPoll{flowId}` / `codexOauthCancel{flowId}` / `codexOauthLogout`，命令同名（`codex_oauth_*`）。登录状态变化时广播 `state-changed(providers)`，各端重新拉取
+- 启动前必须确认风险提示：前端回传 `riskVersion`，与后端 `CODEX_OAUTH_RISK_VERSION` 不一致拒绝（`codex_oauth.risk_not_confirmed`）。文案有实质变化时两端一起递增（`src/config/codexOauth.ts` 与 Rust 常量）
+- 后端不打开浏览器，只返回授权链接：桌面端前端 `window.open`；远程 Web UI 只展示链接并提示在**宿主机**浏览器打开（回调是宿主机的 localhost）
+- 1455 被占 → `codex_oauth.callback_port_busy`，不换端口；流程 15 分钟过期；回调严格校验 state、只消费一次；用户拒绝 → `codex_oauth.denied`
+- 落盘 `~/.cc-box/codex_oauth_auth.json`（Unix 0600）：本地账号 UUID、工作区 ID、邮箱、refresh token、id token、`protection: "plain"`；**access token 只在内存**。退出登录清令牌、保留账号 UUID
+- 刷新：距过期不足 60 秒刷新，持锁单飞；只有 HTTP 401 / `invalid_grant` / `refresh_token_expired` / `refresh_token_reused` / `refresh_token_invalidated` 标 `needs_relogin`，429 / 5xx / 网络错误保留登录
+- 任何令牌、授权码、PKCE verifier 都不进公开状态、IPC、事件、日志与错误详情
+
+### 第一版不做
+
+多账号与账号切换、额度查询与保护、Device Code 登录、DPAPI / Keychain 加密、Codex CLI 配置互操作（`~/.codex/auth.json`）、托管 WebSearch 完整桥接、任意 URL 的通用代理。
 
 ### 与用户 settings.json 的合并规则
 
@@ -469,11 +546,12 @@ interface ImportResult {
 ```
 ProvidersSection.vue          # 主面板容器
 ├── ProviderList.vue          # Provider 列表（useDraggable 排序）
-│   └── ProviderCard.vue      # 单个卡片（图标 + 名称 + 备注 + 操作按钮）
+│   └── ProviderCard.vue      # 单个卡片（图标 + 名称 + 备注 + 操作按钮；非 anthropic 协议带协议标识，ChatGPT 订阅显示登录状态）
 ├── ProviderPresetPanel.vue   # 预设选择面板（分类筛选 + 网格布局）
 ├── ProviderEditPanel.vue     # 全屏编辑面板
 │   ├── 基本信息表单           # 名称、备注、官网
-│   ├── 环境变量编辑器         # 6 必需 + 自定义（折叠）
+│   ├── 接口协议              # 协议下拉 / Key 字段 / 完整 URL 开关（ChatGPT 订阅：协议固定、显示登录区块）
+│   ├── 环境变量编辑器         # Key 字段 + 地址 + 模型四项（必需）+ 自定义（折叠）；「拉取模型」进 datalist
 │   └── JSON 编辑器           # CodeMirror (vue-codemirror)
 ├── CommonConfigPanel.vue     # 通用配置编辑面板（z-index: 200）
 │   └── JSON 编辑器           # CodeMirror
@@ -503,6 +581,8 @@ ProvidersSection.vue          # 主面板容器
 }
 ```
 
+编辑面板的协议字段直接进 `meta`（`apiFormat` / `apiKeyField` / `isFullUrl`）；没设置过也没改过的不凭空写。切换 Key 字段时值搬到新字段、旧字段删除（不双存）。ChatGPT 登录状态在独立的 `src/stores/codex-oauth.ts`（只存公开状态与本窗口发起的授权链接，不接触令牌）。
+
 ## Tauri IPC 命令
 
 | 命令 | 参数 | 返回 | 说明 |
@@ -518,6 +598,16 @@ ProvidersSection.vue          # 主面板容器
 | `open_claude_user_settings` | — | void | 桌面端在文件管理器中定位用户 settings.json（打开所在目录并选中；尊重 CLAUDE_CONFIG_DIR；远程不可调用） |
 | `check_cc_switch_db_exists` | — | bool | 检测 cc-switch 数据库 |
 | `import_from_cc_switch` | — | ImportResult | 从 cc-switch 导入 |
+| `test_provider_connection` | providerId | TestConnectionResult{success, message, code?, latencyMs} | 按协议测连接；`code` 为稳定错误码 |
+| `fetch_provider_models` | providerId | string[] | 拉上游模型列表（四协议），只返回模型 ID |
+| `codex_oauth_get_status` | — | CodexOAuthPublicStatus | ChatGPT 登录状态（不含令牌） |
+| `codex_oauth_start` | riskVersion | CodexOauthStarted{flowId, authorizationUrl, expiresAtMs} | 启动登录，返回授权链接（不开浏览器） |
+| `codex_oauth_poll` | flowId | CodexOAuthPublicStatus | 轮询登录流程 |
+| `codex_oauth_cancel` | flowId | CodexOAuthPublicStatus | 取消登录流程 |
+| `codex_oauth_logout` | — | CodexOAuthPublicStatus | 退出登录（写命令，广播 providers） |
+| `get_third_party_notices` | — | string | 第三方许可声明（编译期嵌入） |
+
+Broker IPC（`BrokerOp`）新增：`providerProxyActivate{providerId}`（返回 `providerProxyRoute{baseUrl, localToken}`）、`providerProxyRevoke{providerId}`、`providerProbe{providerId, kind}`、`codexOauthStatus` / `codexOauthStart` / `codexOauthPoll` / `codexOauthCancel` / `codexOauthLogout`；管理响应新增可选 `payload` 字段（旧 GUI 忽略）。
 
 ## 预设配置
 
@@ -565,7 +655,13 @@ ProvidersSection.vue          # 主面板容器
 | `src/assets/icons/providers/` | 厂商图标资产（同步脚本复制，74 个） |
 | `src/api/provider.ts` | Tauri invoke 封装 |
 | `src/stores/providers.ts` | Pinia Store（状态 + 操作） |
-| `src-tauri/src/providers.rs` | Rust 后端（存储 + 合并 + 导入） |
+| `src-tauri/src/providers.rs` | Rust 后端（存储 + 合并 + 导入 + 激活投影 + 探测出口） |
+| `src-tauri/src/provider_protocol.rs` | 协议解析 / 地址 / 鉴权 / 模型列表解析（纯函数，单一实现） |
+| `src-tauri/src/provider_proxy/` | 本地代理：`routes`（激活快照与路由）、`forward`（转发）、`server`（loopback 服务）、`probe`（模型列表 / 测连接）、`runtime`（Broker 单例 + IPC 操作）、`transform/`（协议转换） |
+| `src-tauri/src/codex_oauth/` | ChatGPT 订阅登录：`browser`（授权 / 回调）、`token`（换 / 刷新 / 失效判定）、`store`（落盘） |
+| `src/utils/provider-errors.ts` | 稳定错误码解析与 i18n 映射 |
+| `src/stores/codex-oauth.ts` | ChatGPT 登录状态 Store（轮询节奏；不接触令牌） |
+| `third_party/cc-switch/` | cc-switch 的 MIT 许可与来源说明 |
 | `src/components/settings/sections/ProvidersSection.vue` | 主面板 |
 | `src/components/settings/providers/ProviderList.vue` | 列表（useDraggable） |
 | `src/components/settings/providers/ProviderCard.vue` | 卡片组件 |

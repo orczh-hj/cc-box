@@ -1,0 +1,310 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { mount } from '@vue/test-utils'
+import { defineComponent, h, nextTick, reactive } from 'vue'
+import type { Provider } from '@/types/provider'
+
+const mocks = vi.hoisted(() => ({
+  fetchModels: vi.fn(),
+  isTauriEnv: true,
+  open: vi.fn(),
+}))
+
+// ChatGPT 登录 store 的替身：面板只读 status / flowUrl / starting / error，调用 start / cancel / logout / load
+const codexState = reactive({
+  status: {
+    loggedIn: false,
+    needsRelogin: false,
+    accountId: null,
+    workspaceId: null,
+    email: null as string | null,
+    authenticatedAtMs: null,
+    flow: null as { id: string; expiresAtMs: number } | null,
+  },
+  flowUrl: null as string | null,
+  starting: false,
+  error: '',
+  isPolling: false,
+  load: vi.fn(),
+  start: vi.fn(),
+  cancel: vi.fn(),
+  logout: vi.fn(),
+})
+
+vi.mock('vue-i18n', () => ({
+  useI18n: () => ({ t: (key: string) => key, te: () => true }),
+}))
+
+vi.mock('@/stores/app', () => ({
+  useAppStore: () => ({ theme: 'dark' }),
+}))
+
+vi.mock('vue-codemirror', () => ({
+  Codemirror: defineComponent({
+    name: 'Codemirror',
+    props: { modelValue: { type: String, default: '' } },
+    emits: ['update:modelValue', 'change'],
+    setup(props) {
+      return () => h('textarea', { class: 'cm-stub', value: props.modelValue })
+    },
+  }),
+}))
+
+vi.mock('@/api/provider', () => ({
+  fetchProviderModels: mocks.fetchModels,
+}))
+
+vi.mock('@/stores/codex-oauth', () => ({
+  useCodexOauthStore: () => codexState,
+}))
+
+vi.mock('@/api/platform', () => ({
+  get isTauriEnv() {
+    return mocks.isTauriEnv
+  },
+}))
+
+import ProviderEditPanel from '@/components/settings/providers/ProviderEditPanel.vue'
+
+const BASE_ENV = {
+  ANTHROPIC_BASE_URL: 'https://api.example.com',
+  ANTHROPIC_MODEL: 'model-a',
+  ANTHROPIC_DEFAULT_HAIKU_MODEL: 'haiku',
+  ANTHROPIC_DEFAULT_SONNET_MODEL: 'sonnet',
+  ANTHROPIC_DEFAULT_OPUS_MODEL: 'opus',
+}
+
+const commonConfig = { enabled: false, settings: {} }
+
+function makeProvider(over: Partial<Provider> = {}): Provider {
+  return {
+    id: 'p1',
+    name: 'P1',
+    settingsConfig: { env: { ANTHROPIC_AUTH_TOKEN: 'sk-1', ...BASE_ENV } },
+    inFailoverQueue: false,
+    ...over,
+  }
+}
+
+async function mountPanel(provider = makeProvider(), saved = true) {
+  const wrapper = mount(ProviderEditPanel, { props: { provider, saved, commonConfig } })
+  await nextTick()
+  return wrapper
+}
+
+function envLabels(wrapper: ReturnType<typeof mount>): string[] {
+  return wrapper.findAll('.env-key').map((node) => node.text().replace('*', '').trim())
+}
+
+function editorValue(wrapper: ReturnType<typeof mount>): Record<string, any> {
+  return JSON.parse((wrapper.find('textarea.cm-stub').element as HTMLTextAreaElement).value)
+}
+
+async function select(wrapper: ReturnType<typeof mount>, selector: string, value: string) {
+  const select = wrapper.find(selector)
+  ;(select.element as HTMLSelectElement).value = value
+  await select.trigger('change')
+  await nextTick()
+}
+
+async function save(wrapper: ReturnType<typeof mount>): Promise<Provider> {
+  await wrapper.find('.btn-save').trigger('click')
+  const event = wrapper.emitted('save')
+  expect(event, 'save event emitted').toBeTruthy()
+  return event![event!.length - 1][0] as Provider
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  mocks.isTauriEnv = true
+  mocks.fetchModels.mockReset()
+  codexState.status = { loggedIn: false, needsRelogin: false, accountId: null, workspaceId: null, email: null, authenticatedAtMs: null, flow: null }
+  codexState.flowUrl = null
+  codexState.starting = false
+  codexState.error = ''
+  codexState.start.mockReset()
+  codexState.cancel.mockReset()
+  codexState.logout.mockReset()
+  codexState.load.mockReset()
+  mocks.open.mockReset()
+  window.open = mocks.open as unknown as typeof window.open
+})
+
+// 非 anthropic 协议 + Key 字段是 ANTHROPIC_API_KEY：Key 行显示该字段、不出现 AUTH_TOKEN 行；
+// 保存时协议与 Key 字段原样进 meta
+describe('ProviderEditPanel 协议字段', () => {
+  it('ProviderEditPanel_ProtocolFields_001', async () => {
+    const provider = makeProvider({
+      settingsConfig: { env: { ANTHROPIC_API_KEY: 'gk-1', ...BASE_ENV } },
+      meta: { apiFormat: 'gemini_native', apiKeyField: 'ANTHROPIC_API_KEY' },
+    })
+    const wrapper = await mountPanel(provider)
+
+    expect(envLabels(wrapper)).toEqual(['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL'])
+    expect((wrapper.find('.protocol-select').element as HTMLSelectElement).value).toBe('gemini_native')
+    expect((wrapper.find('.key-field-select').element as HTMLSelectElement).value).toBe('ANTHROPIC_API_KEY')
+    // Key 行是密码输入框，值是真实 Key
+    const keyInput = wrapper.find('.env-row input.env-input')
+    expect(keyInput.attributes('type')).toBe('password')
+    expect((keyInput.element as HTMLInputElement).value).toBe('gk-1')
+
+    const saved = await save(wrapper)
+    expect(saved.meta?.apiFormat).toBe('gemini_native')
+    expect(saved.meta?.apiKeyField).toBe('ANTHROPIC_API_KEY')
+    expect(saved.settingsConfig.env.ANTHROPIC_API_KEY).toBe('gk-1')
+    expect(saved.settingsConfig.env.ANTHROPIC_AUTH_TOKEN).toBeUndefined()
+  })
+
+  // 没有协议字段的旧 Provider：默认 anthropic + AUTH_TOKEN；保存不凭空写协议字段
+  it('ProviderEditPanel_DefaultProtocol_002', async () => {
+    const wrapper = await mountPanel()
+    expect(envLabels(wrapper)).toEqual(['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL'])
+    expect((wrapper.find('.protocol-select').element as HTMLSelectElement).value).toBe('anthropic')
+    const saved = await save(wrapper)
+    expect(saved.meta?.apiFormat).toBeUndefined()
+    expect(saved.meta?.apiKeyField).toBeUndefined()
+  })
+
+  // 切换 Key 字段：值搬到新字段、旧字段删除（不双存）
+  it('ProviderEditPanel_SwitchKeyField_003', async () => {
+    const wrapper = await mountPanel()
+    await select(wrapper, '.key-field-select', 'ANTHROPIC_API_KEY')
+    let env = editorValue(wrapper).env
+    expect(env.ANTHROPIC_API_KEY).toBe('sk-1')
+    expect(env.ANTHROPIC_AUTH_TOKEN).toBeUndefined()
+    expect(envLabels(wrapper)[0]).toBe('ANTHROPIC_API_KEY')
+
+    const saved = await save(wrapper)
+    expect(saved.meta?.apiKeyField).toBe('ANTHROPIC_API_KEY')
+    expect(saved.settingsConfig.env.ANTHROPIC_API_KEY).toBe('sk-1')
+    expect(saved.settingsConfig.env.ANTHROPIC_AUTH_TOKEN).toBeUndefined()
+  })
+
+  // 改协议 / 开「完整 URL」：保存进 meta；anthropic 协议不显示完整 URL 开关
+  it('ProviderEditPanel_ProtocolChange_004', async () => {
+    const wrapper = await mountPanel()
+    expect(wrapper.find('.full-url-toggle').exists()).toBe(false)
+    await select(wrapper, '.protocol-select', 'openai_chat')
+    const toggle = wrapper.find('.full-url-toggle')
+    ;(toggle.element as HTMLInputElement).checked = true
+    await toggle.trigger('change')
+    const saved = await save(wrapper)
+    expect(saved.meta?.apiFormat).toBe('openai_chat')
+    expect(saved.meta?.isFullUrl).toBe(true)
+  })
+})
+
+// ChatGPT 订阅：没有 Key / 地址行，协议固定；登录必须先勾选风险确认；
+// 桌面端登录成功后直接在浏览器打开授权链接，已登录显示账号并可退出
+describe('ProviderEditPanel ChatGPT 登录', () => {
+  const codexProvider = () =>
+    makeProvider({
+      settingsConfig: { env: { ...BASE_ENV } },
+      meta: { apiFormat: 'openai_responses', providerType: 'codex_oauth' },
+    })
+
+  it('ProviderEditPanel_CodexOAuth_001', async () => {
+    codexState.start.mockImplementation(async () => {
+      codexState.flowUrl = 'https://auth.openai.com/oauth/authorize?state=s'
+      return codexState.flowUrl
+    })
+    const wrapper = await mountPanel(codexProvider())
+    expect(codexState.load).toHaveBeenCalled()
+
+    const labels = envLabels(wrapper)
+    expect(labels).not.toContain('ANTHROPIC_AUTH_TOKEN')
+    expect(labels).not.toContain('ANTHROPIC_API_KEY')
+    expect(labels).not.toContain('ANTHROPIC_BASE_URL')
+    expect(labels).toContain('ANTHROPIC_MODEL')
+    expect((wrapper.find('.protocol-select').element as HTMLSelectElement).disabled).toBe(true)
+    expect(wrapper.find('.codex-section').text()).toContain('codexOauthRiskNotice')
+
+    const login = wrapper.find('.login-btn')
+    expect((login.element as HTMLButtonElement).disabled).toBe(true)
+    const accept = wrapper.find('.risk-accept')
+    ;(accept.element as HTMLInputElement).checked = true
+    await accept.trigger('change')
+    expect((wrapper.find('.login-btn').element as HTMLButtonElement).disabled).toBe(false)
+
+    await wrapper.find('.login-btn').trigger('click')
+    await nextTick()
+    expect(codexState.start).toHaveBeenCalledWith(1)
+    await nextTick()
+    expect(mocks.open).toHaveBeenCalledWith('https://auth.openai.com/oauth/authorize?state=s', '_blank', 'noopener,noreferrer')
+  })
+
+  // 远程 Web UI：不在当前（手机）浏览器打开授权链接——回调是宿主机的 localhost；显示链接与提示
+  it('ProviderEditPanel_CodexOAuthRemote_002', async () => {
+    mocks.isTauriEnv = false
+    codexState.start.mockImplementation(async () => {
+      codexState.flowUrl = 'https://auth.openai.com/oauth/authorize?state=s'
+      return codexState.flowUrl
+    })
+    const wrapper = await mountPanel(codexProvider())
+    ;(wrapper.find('.risk-accept').element as HTMLInputElement).checked = true
+    await wrapper.find('.risk-accept').trigger('change')
+    await wrapper.find('.login-btn').trigger('click')
+    await nextTick()
+    await nextTick()
+    expect(mocks.open).not.toHaveBeenCalled()
+    const link = wrapper.find('.auth-link')
+    expect(link.exists()).toBe(true)
+    expect(link.attributes('href')).toBe('https://auth.openai.com/oauth/authorize?state=s')
+    expect(wrapper.find('.codex-section').text()).toContain('codexOauthRemoteHint')
+  })
+
+  // 已登录：显示邮箱与退出按钮；点击退出走 store（确认框在 store 里）
+  it('ProviderEditPanel_CodexOAuthLoggedIn_003', async () => {
+    codexState.status.loggedIn = true
+    codexState.status.email = 'me@example.com'
+    const wrapper = await mountPanel(codexProvider())
+    expect(wrapper.find('.codex-section').text()).toContain('me@example.com')
+    expect(wrapper.find('.login-btn').exists()).toBe(false)
+    await wrapper.find('.logout-btn').trigger('click')
+    expect(codexState.logout).toHaveBeenCalled()
+  })
+
+  // 登录出错：显示稳定错误码对应的文案
+  it('ProviderEditPanel_CodexOAuthError_004', async () => {
+    codexState.error = 'codex_oauth.callback_port_busy'
+    const wrapper = await mountPanel(codexProvider())
+    expect(wrapper.find('.codex-section').text()).toContain('providerError_codex_oauth_callback_port_busy')
+  })
+})
+
+// 拉模型列表：拉到的模型进 datalist（与已填的模型合并）；失败时输入框照常可手填并显示错误；
+// 未保存的新 Provider 不能拉（后端按已保存的配置请求）
+describe('ProviderEditPanel 模型列表', () => {
+  it('ProviderEditPanel_FetchModels_001', async () => {
+    mocks.fetchModels.mockResolvedValue(['m-b', 'm-a'])
+    const wrapper = await mountPanel()
+    const button = wrapper.find('.fetch-models')
+    expect(button.exists(), 'fetch button rendered').toBe(true)
+    expect(button.attributes('disabled'), 'fetch button enabled for a saved provider').toBeUndefined()
+    await button.trigger('click')
+    await nextTick()
+    await nextTick()
+    expect(mocks.fetchModels).toHaveBeenCalledWith('p1')
+    const options = wrapper.findAll('datalist option').map((node) => node.attributes('value'))
+    expect(options).toEqual(['m-a', 'm-b', 'model-a', 'haiku', 'sonnet', 'opus'])
+    expect(wrapper.find('.fetch-error').exists()).toBe(false)
+  })
+
+  it('ProviderEditPanel_FetchModelsError_002', async () => {
+    mocks.fetchModels.mockRejectedValue('upstream.http_error: HTTP 401')
+    const wrapper = await mountPanel()
+    await wrapper.find('.fetch-models').trigger('click')
+    await nextTick()
+    await nextTick()
+    expect(wrapper.find('.fetch-error').text()).toContain('providerError_upstream_http_error')
+    expect(wrapper.findAll('input.env-input').length).toBeGreaterThan(0)
+    // 拉取失败：选项里只剩已填的模型值，输入框照常可手填
+    expect(wrapper.findAll('datalist option').map((node) => node.attributes('value'))).toEqual(['model-a', 'haiku', 'sonnet', 'opus'])
+  })
+
+  it('ProviderEditPanel_FetchModelsUnsaved_003', async () => {
+    const wrapper = await mountPanel(makeProvider({ id: 'unsaved-id' }), false)
+    const button = wrapper.find('.fetch-models')
+    expect((button.element as HTMLButtonElement).disabled).toBe(true)
+    expect(button.attributes('title')).toContain('fetchModelsSaveFirst')
+  })
+})

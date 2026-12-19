@@ -266,6 +266,18 @@ registry! {
     "check_cc_switch_db_exists" => read() => | | crate::commands::check_cc_switch_db_exists,
     "import_from_cc_switch" => write(Providers) => | | crate::commands::import_from_cc_switch,
     "test_provider_connection" => read() => |provider_id: String| crate::commands::test_provider_connection,
+    // ==== Provider 多协议 / ChatGPT 登录 ====
+    // 拉模型列表：只读探测，可远程（只返回模型 ID，不带凭据）
+    "fetch_provider_models" => read() => |provider_id: String| crate::commands::fetch_provider_models,
+    // ChatGPT 登录：全部经 Broker 单点执行；公开状态不含令牌，可下发远程 Web UI。
+    // start 只返回授权链接、不开浏览器；logout 清本机令牌 → 写操作（前端 uiConfirm）
+    "codex_oauth_get_status" => read() => | | crate::commands::codex_oauth_get_status,
+    "codex_oauth_start" => write(None) => |risk_version: u32| crate::commands::codex_oauth_start,
+    "codex_oauth_poll" => read() => |flow_id: String| crate::commands::codex_oauth_poll,
+    "codex_oauth_cancel" => write(None) => |flow_id: String| crate::commands::codex_oauth_cancel,
+    "codex_oauth_logout" => write(Providers) => | | crate::commands::codex_oauth_logout,
+    // 第三方许可声明（编译期嵌入的只读文本）
+    "get_third_party_notices" => read() => | | crate::commands::get_third_party_notices,
 
     // ==== 窗口管理 ====
     // 远程在零窗口时拉起新的 GUI 窗口（Broker 本地执行，无需成员在线）。

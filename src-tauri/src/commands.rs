@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
 use crate::checks::CheckResult;
+use crate::codex_oauth::CodexOAuthPublicStatus;
+use crate::gateway_proto::BrokerPayload;
 use crate::pty::get_pty_manager;
 use crate::store::{
     AgentInfo, AppConfig, HomeData, McpServerInfo, PluginInfo, Project, ProjectConfig,
@@ -1417,6 +1419,12 @@ pub async fn close_instance(instance_id: String) -> Result<(), String> {
     crate::broker::windows::close_one_window(&instance_id, std::time::Duration::from_secs(5)).await
 }
 
+/// 第三方许可声明（编译期嵌入；设置 → 关于 → 第三方许可）
+#[tauri::command]
+pub async fn get_third_party_notices() -> Result<&'static str, String> {
+    Ok(crate::third_party_notices::TEXT)
+}
+
 // ==================== Provider Commands ====================
 
 /// 获取 Provider 配置
@@ -1459,7 +1467,7 @@ pub async fn save_providers_config(config: ProvidersConfig) -> Result<(), String
 pub async fn activate_provider(
     provider_id: String,
 ) -> Result<crate::providers::AppliedSettings, String> {
-    crate::providers::activate_provider(&provider_id).map_err(|e| e.to_string())
+    crate::providers::activate_provider(&provider_id).await.map_err(|e| e.to_string())
 }
 
 /// 创建 Provider（state-changed 广播：providers section，#[cc_command] 自动）
@@ -1496,7 +1504,10 @@ pub async fn update_provider(
 #[cc_command(write = "providers")]
 #[tauri::command]
 pub async fn delete_provider(id: String) -> Result<(), String> {
-    crate::providers::delete_provider(&id).map_err(|e| e.to_string())
+    crate::providers::delete_provider(&id).map_err(|e| e.to_string())?;
+    // 它的本地代理路由立即失效；Broker 不在线时由重启恢复兜底（Provider 已不存在 → 路由丢弃）
+    crate::provider_proxy::runtime::revoke_route(&id).await;
+    Ok(())
 }
 
 /// 更新 Provider 排序（state-changed 广播：providers section，#[cc_command] 自动）
@@ -1527,10 +1538,109 @@ pub async fn import_from_cc_switch() -> Result<ImportResult, String> {
     crate::providers::import_from_cc_switch().map_err(|e| e.to_string())
 }
 
-/// 测试 Provider 连接
+/// 测试 Provider 连接：按协议走与真实请求相同的路径
+/// （需要代理的协议经 Broker 的本地代理；anthropic 直连）。`code` 是稳定错误码，前端按 locale 渲染
 #[tauri::command]
 pub async fn test_provider_connection(provider_id: String) -> Result<TestConnectionResult, String> {
     crate::providers::test_provider_connection(&provider_id)
         .await
         .map_err(|e| e.to_string())
+}
+
+/// 拉上游模型列表（四种协议；ChatGPT 订阅打 Codex 后端的模型列表）。只返回模型 ID，不带任何凭据
+#[tauri::command]
+pub async fn fetch_provider_models(provider_id: String) -> Result<Vec<String>, String> {
+    crate::providers::fetch_provider_models(&provider_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// ChatGPT（Codex）登录状态：不含任何令牌，可下发到远程 Web UI
+#[tauri::command]
+pub async fn codex_oauth_get_status() -> Result<CodexOAuthPublicStatus, String> {
+    let payload = crate::provider_proxy::runtime::request_codex(crate::gateway_proto::BrokerOp::CodexOauthStatus)
+        .await
+        .map_err(|e| e.to_string())?;
+    match payload {
+        BrokerPayload::CodexOauth { status, .. } => Ok(status),
+        _ => Err("unexpected broker response".to_string()),
+    }
+}
+
+/// 启动 ChatGPT 登录。后端不打开浏览器：只返回授权链接，由前端决定在哪里打开
+/// （远程 Web UI 必须提示在宿主机浏览器打开，回调是宿主机的 localhost:1455）。
+/// `risk_version` 是用户确认过的风险提示版本，与后端当前版本不一致时拒绝启动
+#[cc_command(write)]
+#[tauri::command]
+pub async fn codex_oauth_start(risk_version: u32) -> Result<crate::gateway_proto::CodexOauthStarted, String> {
+    let payload = crate::provider_proxy::runtime::request_codex(crate::gateway_proto::BrokerOp::CodexOauthStart { risk_version })
+        .await
+        .map_err(|e| e.to_string())?;
+    match payload {
+        BrokerPayload::CodexOauth { status, started: Some(started) } => {
+            notify_codex_status_changed(&status);
+            Ok(started)
+        }
+        _ => Err("unexpected broker response".to_string()),
+    }
+}
+
+/// 轮询 ChatGPT 登录流程。状态与上次通知不同时广播 `state-changed(providers)`：
+/// 其余窗口 / 远程端据此重新拉取登录状态（登录进行中不重复广播）
+#[tauri::command]
+pub async fn codex_oauth_poll(flow_id: String) -> Result<CodexOAuthPublicStatus, String> {
+    let payload = crate::provider_proxy::runtime::request_codex(crate::gateway_proto::BrokerOp::CodexOauthPoll { flow_id })
+        .await
+        .map_err(|e| e.to_string())?;
+    match payload {
+        BrokerPayload::CodexOauth { status, .. } => {
+            notify_codex_status_changed(&status);
+            Ok(status)
+        }
+        _ => Err("unexpected broker response".to_string()),
+    }
+}
+
+/// 取消 ChatGPT 登录流程（释放 1455 回调端口）
+#[cc_command(write)]
+#[tauri::command]
+pub async fn codex_oauth_cancel(flow_id: String) -> Result<CodexOAuthPublicStatus, String> {
+    let payload = crate::provider_proxy::runtime::request_codex(crate::gateway_proto::BrokerOp::CodexOauthCancel { flow_id })
+        .await
+        .map_err(|e| e.to_string())?;
+    match payload {
+        BrokerPayload::CodexOauth { status, .. } => {
+            notify_codex_status_changed(&status);
+            Ok(status)
+        }
+        _ => Err("unexpected broker response".to_string()),
+    }
+}
+
+/// 退出 ChatGPT 登录：清掉本机保存的令牌（前端先经 uiConfirm 二次确认）。
+/// 成功后广播 state-changed(providers)（#[cc_command] 自动）
+#[cc_command(write = "providers")]
+#[tauri::command]
+pub async fn codex_oauth_logout() -> Result<CodexOAuthPublicStatus, String> {
+    let payload = crate::provider_proxy::runtime::request_codex(crate::gateway_proto::BrokerOp::CodexOauthLogout)
+        .await
+        .map_err(|e| e.to_string())?;
+    match payload {
+        BrokerPayload::CodexOauth { status, .. } => Ok(status),
+        _ => Err("unexpected broker response".to_string()),
+    }
+}
+
+/// 本进程最近一次通知过的 ChatGPT 登录状态（poll 每秒调用，只在状态变化时才让各端重拉）
+static LAST_NOTIFIED_CODEX_STATUS: std::sync::LazyLock<std::sync::Mutex<Option<CodexOAuthPublicStatus>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(None));
+
+fn notify_codex_status_changed(status: &CodexOAuthPublicStatus) {
+    let mut last = LAST_NOTIFIED_CODEX_STATUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if last.as_ref() == Some(status) {
+        return;
+    }
+    *last = Some(status.clone());
+    drop(last);
+    crate::remote_state::emit_state_changed(crate::rpc_dispatch::StateSection::Providers);
 }
