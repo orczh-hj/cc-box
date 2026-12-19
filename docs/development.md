@@ -100,6 +100,21 @@ UI 已浏览器化（一套 UI 走桌面 Tauri / 宽屏浏览器 / 手机浏览�
 
 **发布注意**：前端产物修复后 `npm run build` + `scp -r dist/* root@orczh.top:/opt/cc-box/web/`（生产已磁盘分离，免重编/免重启）；仅 relay 二进制改动才需 `npm run deploy:relay`。手机端强刷获取新 bundle。
 
+## xterm 字体串前导空格（微信里终端字形缩成 10px）
+
+**症状**（2026-12-15）：远程 WebUI 在安卓微信内置浏览器里，终端格子大小正常、里面的字极小（10px 系统无衬线体的观感）；字号设置生效（格子随设置变化）；其他浏览器（含同一台手机的夸克）正常；当天才出现。
+
+**根因**：微信 XWeb 内核（UA `Chrome/156 … XWEB/1560063`，当天热更）对以空白开头的 `ctx.font` 赋值**静默拒绝**——不报错，上下文保持原字体。`@xterm/addon-webgl` 拼字体串的写法是 `${fontStyle} ${fontWeight} ${size * dpr}px ${fontFamily}`，非斜体时 `fontStyle` 为空串，字符串以空格开头 → 字形图集栅格化落在 canvas 默认字体 `10px sans-serif`。格子尺寸来自 `measureText`（字体串无前导空格），不受影响。Chromium 144/159 与 XWeb 旧版都接受该写法，所以只在微信、且热更之后出现。同形态共两处：`TextureAtlas`（图集栅格化）、`BaseRenderLayer._getFont`（真彩色单元格填充）；xterm 核心包的 `WidthCache` 对同一模板串本就 `.trim()`，是 addon 漏了。
+
+**修复**：`scripts/lib/patch-xterm-font.ts`，Vite `enforce:'pre'` 插件（仅 build），给两处模板串补 `.trim()`，对接受该写法的内核是等价改写。回归测试 `tests/scripts/xterm-font-leading-space.test.ts`：夹具断言实际赋给 `ctx.font` 的字符串首尾无空白；真实依赖断言**恰好命中 2 处**——压缩后样式段可能是条件表达式（`c?"italic":""`）而非标识符，正则按「不含花括号的表达式」匹配，第一版只认标识符、漏了第二处。xterm 升级后命中数变化时测试失败，复核后调整或移除补丁。
+
+**排查要点**（「只有某个内置浏览器出问题」的渲染类问题）：
+
+- 只在一个 App 的内置浏览器出现、某天突然出现 → 先看 UA 里的内核版本，怀疑内核静默热更；不要先从自身代码的近期改动找起（这次连错三轮：字体缩放、字号来源，都不是）。
+- 非法 `ctx.font` 不抛错。判定某个写法是否被接受：先置 `ctx.font = '8px serif'`，赋值后回读是否变化。
+- 桌面复现不了就做**同机对照**：同一页面在同一台手机的另一个浏览器里跑同一个探针，差的那一行就是线索。探针要读出问题链路上的真实对象（这次是 `WebglAddon.textureAtlas` 里已栅格化字形的尺寸），自己另建的小 canvas 走的是另一条路径，测不出来。
+- 排查用的临时浮层（`?termdiag=1`）已随修复删除。手测条目见 [docs/manual-test-cases.md](manual-test-cases.md) `TerminalRender_WeChatGlyphSize_001`。
+
 ## 依赖自动安装（installer.rs）防重入与可观测性（2026-11-10 修复）
 
 **症状**（Win10 新用户，日志 2026-11-10）：Auto Install 进度条反复横跳；Git 便携版下载 4 次、解压 4 次无一成功且 error.log 无任何解压错误；最终用户手动装 Git 才进入应用。

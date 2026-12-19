@@ -3,12 +3,15 @@ import vue from '@vitejs/plugin-vue'
 import { resolve } from 'path'
 import pkg from './package.json'
 import { patchXtermDeadEnumPlugin } from './scripts/lib/patch-xterm-enum'
+import { patchXtermFontLeadingSpacePlugin } from './scripts/lib/patch-xterm-font'
 
 // https://vitejs.dev/config/
 export default defineConfig({
   // patchXtermDeadEnumPlugin：修复 esbuild 压缩 xterm 死枚举 IIFE 时
   // 产出未声明变量赋值、导致终端写队列永久卡死的问题（见插件注释）
-  plugins: [patchXtermDeadEnumPlugin(), vue()],
+  // patchXtermFontLeadingSpacePlugin：去掉 xterm 字体串的前导空格，
+  // 微信 XWeb 内核拒绝该写法、终端字形缩成 10px（见插件注释）
+  plugins: [patchXtermDeadEnumPlugin(), patchXtermFontLeadingSpacePlugin(), vue()],
   resolve: {
     alias: {
       '@': resolve(__dirname, 'src')
