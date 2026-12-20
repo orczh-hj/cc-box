@@ -768,6 +768,7 @@
   customProvider: 'Custom Provider',
   customProviderDesc: 'Configure any API endpoint with full flexibility',
   customProviderSub: 'Custom',
+  categoryFeatured: 'Featured',
   categoryAll: 'All',
   categoryOfficial: 'Official',
   categoryCn: 'CN',

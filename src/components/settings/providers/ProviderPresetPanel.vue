@@ -38,7 +38,7 @@
           </div>
           <div class="preset-info">
             <span class="preset-name">{{ preset.name }}</span>
-            <span class="preset-category">{{ getCategoryLabel(preset.category) }}</span>
+            <span v-if="categoryLabelKey(preset.category)" class="preset-category">{{ t(categoryLabelKey(preset.category)) }}</span>
           </div>
         </div>
       </div>
@@ -50,8 +50,13 @@
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { providerPresets } from '@/config/providerPresets'
-import { getCategoryLabel } from '@/config/providerCategories'
-import type { ProviderPreset } from '@/types/provider'
+import {
+  FEATURED_CATEGORY,
+  categoryLabelKey,
+  featuredPresets,
+  filterPresetsByCategory,
+} from '@/config/providerCategories'
+import type { ProviderCategory, ProviderPreset } from '@/types/provider'
 import ProviderIcon from './ProviderIcon.vue'
 
 const emit = defineEmits<{
@@ -67,7 +72,9 @@ const customPreset = computed(() =>
   presets.value.find(p => p.category === 'custom')
 )
 
+// 「常用」在最前且默认选中：打开先看到常用的，其余去「全部」或各分类找
 const categories = computed(() => [
+  { value: FEATURED_CATEGORY, label: t('categoryFeatured') },
   { value: '', label: t('categoryAll') },
   { value: 'official', label: t('categoryOfficial') },
   { value: 'cn_official', label: t('categoryCn') },
@@ -77,13 +84,11 @@ const categories = computed(() => [
   { value: 'local', label: t('categoryLocal') },
 ])
 
-const selectedCategory = ref<string>('')
+const selectedCategory = ref<string>(FEATURED_CATEGORY)
 
 const filteredPresets = computed(() => {
-  if (!selectedCategory.value) {
-    return presets.value.filter(p => !p.hidden && p.category !== 'custom')
-  }
-  return presets.value.filter(p => p.category === selectedCategory.value && !p.hidden && p.category !== 'custom')
+  if (selectedCategory.value === FEATURED_CATEGORY) return featuredPresets(presets.value)
+  return filterPresetsByCategory(presets.value, selectedCategory.value as ProviderCategory | undefined)
 })
 
 function handleSelectCustom() {

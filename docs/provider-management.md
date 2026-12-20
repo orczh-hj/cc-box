@@ -612,7 +612,7 @@ Broker IPC（`BrokerOp`）新增：`providerProxyActivate{providerId}`（返回 
 
 ## 预设配置
 
-预设定义在 `src/config/providerPresets.ts`（**生成物，勿手改**），由 `scripts/sync-provider-presets.mts` 从 cc-switch 上游生成，当前 133 个厂商模板。
+预设定义在 `src/config/providerPresets.ts`（**生成物，勿手改**），由 `scripts/sync-provider-presets.mts` 从 cc-switch 上游生成，当前 149 个条目（面板可见 148 个，另有 1 个自定义入口）。
 
 > **如何更新预设及图标（一句话）**：从 https://github.com/farion1231/cc-switch 下载 main 分支 zip，然后 `npm run sync:presets -- --zip <zip路径>`（自动生成预设 + 复制图标，转换策略见 `scripts/lib/transform-presets.ts`）。
 
@@ -622,6 +622,14 @@ Broker IPC（`BrokerOp`）新增：`providerProxyActivate{providerId}`（返回 
 - **剥离全部推广跟踪码**：URL 查询参数黑名单（track_id/aff/utm_*/ic/from/code/source/ac/rc 等）+ 路径推广段（/invite/XX、/i/XX）
 - **不引入** cc-switch 赞助体系（isPartner/partnerPromotionKey/primePartner）与预设族折叠（family/planKey/regionKey/theme/nameKey）
 - CC-Box 自有 `Custom Provider` 恒在尾部；排序按分类（official→cn_official→cloud_provider→aggregator→third_party→local）+ 组内名称
+
+### 面板的分类与「常用」（手写，不进生成物）
+
+都在 `src/config/providerCategories.ts`，改常用名单或分类修正只动这个文件，不用重新同步预设：
+
+- **「常用」**：`FEATURED_PRESETS` 数组即内容和顺序，面板里排在分类最前且默认选中；增删直接改数组。名单里的名称必须和预设一致，`tests/config/providerPresets.test.ts` 守卫（上游改名 / 下架会红，不让条目悄悄消失）。
+- **分类修正**：`CATEGORY_OVERRIDES` 在运行时改类，覆盖上游归错的条目（国际厂商的官方接口被上游归到国内 / 第三方）；`filterPresetsByCategory` 返回的预设带修正后的 `category`，面板与测试都按它判断。
+- 不做搜索框、不折叠预设族（用户确认：148 个条目靠「常用」+ 分类已经够找）。
 - 图标从上游 `src/icons/extracted/` 三级匹配（精确 stem → 归一化 → 唯一前缀）复制到 `src/assets/icons/providers/` 并重命名为 icon 名；上游无资产的（34 个小众中转/本机工具）前端回退字母头像
 - 生成物 + `providerPresets.meta.json`（条目数/缺失清单）由守卫测试 `tests/config/providerPresets.guard.test.ts` 锚定
 
@@ -650,7 +658,7 @@ Broker IPC（`BrokerOp`）新增：`providerProxyActivate{providerId}`（返回 
 |------|------|
 | `src/types/provider.ts` | TypeScript 类型定义 |
 | `src/config/providerPresets.ts` | 预设模板（**生成物**，sync:presets 产出） |
-| `src/config/providerCategories.ts` | 分类标签/筛选（手写，从生成物迁出） |
+| `src/config/providerCategories.ts` | 「常用」名单、分类修正、分类筛选（手写，从生成物迁出） |
 | `scripts/sync-provider-presets.mts` | 预设+图标同步脚本（--zip/--dir/--file） |
 | `scripts/lib/transform-presets.ts` | 转换纯函数（剥离策略，可单测） |
 | `src/assets/icons/providers/` | 厂商图标资产（同步脚本复制，74 个） |
