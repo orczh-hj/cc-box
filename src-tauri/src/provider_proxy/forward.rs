@@ -19,8 +19,9 @@ use super::transform::{
 use crate::codex_oauth::CodexOAuthManager;
 use crate::provider_protocol::{auth_headers, generation_url, AuthStyle, ProviderError, ProviderProtocol, ResolvedProvider};
 
-/// 建连上限；整体上限放宽到 30 分钟（长输出流不该被掐）
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+/// 经系统代理那条路的建连上限。被墙的地址在系统代理没生效时（客户端是启动时按当时设置建的）
+/// 会卡到这个上限才触发「重建客户端再试」，所以不宜太长；代理本机建连很快，10 秒足够
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const TOTAL_TIMEOUT: Duration = Duration::from_secs(1800);
 /// 直连的建连上限：公网地址先试直连，被墙的地址在这个时间内连不上就改走系统代理
 const DIRECT_CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
@@ -95,16 +96,16 @@ pub(crate) fn route_order(known: Option<Route>) -> [Route; 2] {
     }
 }
 
-/// 这些主机国内直连不通、必须走代理：不探测，直接当「上次走得通的路是代理」
-/// （否则每次清空记录后的第一笔都要先等直连超时）
-const ALWAYS_PROXY_HOSTS: [&str; 1] = ["chatgpt.com"];
+/// 这些主机国内直连不通、必须走代理：没记过时只走代理——不用先等直连超时，
+/// 代理连不上时回退直连也只会白等（系统代理没配时这条「代理」路本身就是直连，照样能通）
+const ALWAYS_PROXY_HOSTS: [&str; 2] = ["chatgpt.com", "auth.openai.com"];
 
 fn is_always_proxy(host: &str) -> bool {
     ALWAYS_PROXY_HOSTS.iter().any(|known| host.eq_ignore_ascii_case(known))
 }
 
-/// 一个公网主机的尝试顺序：记过就先走记住的那条、另一条留作回退；没记过的先直连
-/// （国内端点直连才通）；必须走代理的主机没记过时只试代理
+/// 一个公网主机的尝试顺序：先走上次走得通的那条、另一条留作回退；没记过的先直连
+/// （国内端点直连才通），必须走代理的主机没记过时只走代理
 pub(crate) fn plan_routes(known: Option<Route>, host: &str) -> Vec<Route> {
     match known {
         Some(route) => route_order(Some(route)).to_vec(),

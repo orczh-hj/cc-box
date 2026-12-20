@@ -70,11 +70,12 @@ pub struct AccountIdentity {
     pub subject: Option<String>,
 }
 
-/// 两套 HTTP 客户端：直连优先，传输层失败再走系统代理兜底
-/// （OpenAI 端点在部分网络必须走代理；loopback / mock 不该被代理拦）
+/// token 端点的 HTTP 客户端：走 provider 代理同一套选路（先走上次走得通的路，连不上换一条，
+/// 系统代理连不上就重建客户端）——`auth.openai.com` 固定当「走代理」。
+/// 历史 bug：这里自己建两个客户端、系统代理只在启动时读一次，CC-Box 运行中打开代理后
+/// 刷新令牌一直直连 `auth.openai.com` 超时，每笔对话要等一分钟以上才报 `codex_oauth.network_error`
 pub struct HttpClients {
-    direct: reqwest::Client,
-    via_system_proxy: reqwest::Client,
+    upstream: crate::provider_proxy::forward::UpstreamClients,
 }
 
 impl Default for HttpClients {
@@ -85,34 +86,22 @@ impl Default for HttpClients {
 
 impl HttpClients {
     pub fn new() -> Self {
-        let build = |proxy: bool| {
-            let mut builder = reqwest::Client::builder().timeout(HTTP_TIMEOUT);
-            if !proxy {
-                builder = builder.no_proxy();
-            }
-            builder.build().unwrap_or_else(|_| reqwest::Client::new())
-        };
         Self {
-            direct: build(false),
-            via_system_proxy: build(true),
+            upstream: crate::provider_proxy::forward::UpstreamClients::new(),
         }
     }
 
     async fn post_form(&self, url: &str, form: &[(&str, &str)]) -> Result<reqwest::Response, HttpFailure> {
-        let send = |client: &reqwest::Client| {
-            client
-                .post(url)
-                .header("User-Agent", USER_AGENT)
-                .form(form)
-                .send()
-        };
-        match send(&self.direct).await {
-            Ok(response) => Ok(response),
-            Err(direct_err) => match send(&self.via_system_proxy).await {
-                Ok(response) => Ok(response),
-                Err(_) => Err(HttpFailure::Transport(if direct_err.is_timeout() { "timed out" } else { "connection failed" })),
-            },
-        }
+        self.upstream
+            .send(url, |client| {
+                client
+                    .post(url)
+                    .timeout(HTTP_TIMEOUT)
+                    .header("User-Agent", USER_AGENT)
+                    .form(form)
+            })
+            .await
+            .map_err(|e| HttpFailure::Transport(if e.is_timeout() { "timed out" } else { "connection failed" }))
     }
 }
 

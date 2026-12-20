@@ -616,13 +616,17 @@ fn UpstreamRoute_CorruptFile_003() {
     assert_eq!(plan_routes(None, "open.bigmodel.cn"), vec![Route::Direct, Route::Proxy]);
 }
 
-// 必须走代理的主机（ChatGPT 后端）没记过时只试代理：不用先等直连超时；记过则仍以记录为准
+// 必须走代理的主机（ChatGPT 后端、OpenAI 登录 / 刷新令牌）没记过时只走代理：
+// 不用先等直连超时；记过则仍以记录为准；其他主机没记过仍先直连
 #[test]
 fn UpstreamRoute_AlwaysProxy_005() {
     assert_eq!(plan_routes(None, "chatgpt.com"), vec![Route::Proxy]);
     assert_eq!(plan_routes(None, "CHATGPT.COM"), vec![Route::Proxy]);
+    assert_eq!(plan_routes(None, "auth.openai.com"), vec![Route::Proxy]);
     assert_eq!(plan_routes(Some(Route::Direct), "chatgpt.com"), vec![Route::Direct, Route::Proxy]);
+    assert_eq!(plan_routes(Some(Route::Proxy), "chatgpt.com"), vec![Route::Proxy, Route::Direct]);
     assert_eq!(plan_routes(None, "api.openai.com"), vec![Route::Direct, Route::Proxy]);
+    assert_eq!(plan_routes(None, "open.bigmodel.cn"), vec![Route::Direct, Route::Proxy]);
 }
 
 // 系统代理客户端只在构建时读一次设置：重建会重新调用构建办法；节流窗口内不重复重建
