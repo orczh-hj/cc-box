@@ -91,7 +91,6 @@
         <!-- 拉取结果直接列出来：先选中下面某个模型框，再点列表里的模型，模型名填进那个框 -->
         <div v-if="fetchedModels.length" class="model-list">
           <span class="model-list-title">{{ t('availableModels', { count: fetchedModels.length }) }}</span>
-          <span class="model-list-hint">{{ t('pickModelHint') }}</span>
           <button
             v-for="model in fetchedModels"
             :key="model"
@@ -1001,11 +1000,6 @@ function handleSave() {
 }
 .model-chip:hover { border-color: var(--accent-color); color: var(--accent-color); }
 .model-chip.current { color: var(--accent-primary); border-color: var(--accent-primary); }
-.model-list-hint {
-  font-size: 12px;
-  color: var(--text-tertiary, #999);
-  margin-right: 6px;
-}
 
 /* 窄屏（手机、桌面拉窄的窗口）：环境变量行的标签列固定 270px，和输入框并排放不下，
    标签独占一行、输入框换到下一行占满 */

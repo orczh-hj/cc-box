@@ -291,7 +291,9 @@ ProviderEditPanel 的 `jsonContent` 持有当前展示内容：
 - 窄屏（≤768px，手机或桌面拉窄的窗口）：环境变量行的标签列固定 270px 放不下，改为标签独占一行、输入框换行占满（`.env-row` 的媒体查询）；`.env-input-wrap` / `.env-input` 带 `min-width: 0`，否则 flex 子项按内容宽撑出屏幕（历史 bug：手机上面板横向滚到 571px，输入框只露一半）
 - **是否按事件流桥接不看 `Content-Type`**：ChatGPT Codex 后端的流式响应是 200、无 `Content-Type`、正文 `event: response.created`（mac 真机取证）。只认 `text/event-stream` 会把它当 JSON 整体读，等流结束才报 502 `upstream.invalid_response`，Claude Code 表现为一直 `API error · Retrying`。规则与 cc-switch 一致：上游没有明确标 JSON（`application/json` / `+json`）就按事件流处理；守卫测试 `ProxyServer_SseWithoutContentType_012`
 - 2xx 但既非事件流也非 JSON 时记 warn（状态、类型、开头 200 字，凭据打码）——这条失败路径原来没有日志，排查时先补的
-- 上游客户端不跟随重定向；loopback / 私网地址直连，公网地址走系统代理（与 mcp.rs 同一取舍）
+- 上游客户端不跟随重定向。**选路**（`forward::UpstreamClients::send`，拉模型、测试连接、对话转发共用）：loopback / 私网地址直连；公网地址按「上次走得通的路」走，连不上再换另一条，走得通的按主机记到 `~/.cc-box/provider_proxy_routes.json`（跨重启保留）。没记过的先直连（建连 6 秒不通就换），必须走代理的主机（`chatgpt.com`）没记过时只试代理。「连不上」只认建连被拒与超时，请求已发出才失败的错误原样返回、不重发
+- **系统代理设置只在客户端构建时读一次**（reqwest 的行为）：开关系统代理、代理换端口后，旧客户端还往旧端口连。所以经代理那条路连不上时，会重建一次系统代理客户端（重新读当前设置）再试，节流 2 秒；不用重启 CC-Box。历史 bug：mac 上关掉系统代理后智谱拉模型仍 `connection failed`，重启 CC-Box 才好
+- **公网地址不能一律走系统代理**：开着系统代理的国内机器上，代理常把智谱这类国内端点路由到坏节点（真机：直连 25ms 返回 200，经代理 SSL 握手失败）。守卫测试 `UpstreamRoute_*`
 - 转换层是三条「请求纯函数 + 推送式流状态机」：`chat.rs`、`responses.rs` + `responses_stream.rs`、`gemini.rs`；共享 `reasoning_bridge.rs`（OpenAI reasoning 项 ↔ thinking 签名信封，前缀 `ccbox-openai-reasoning-v1:`）与 `mod.rs`（SSE 行式切分、计费头剥离、effort、schema 清理）
 - Responses 部分精简移植自 cc-switch v4.0.58（MIT，Copyright (c) 2025 Jason Young）：对应关系见 `third_party/cc-switch/NOTICE.md`，全文经「设置 → 关于 → 第三方许可」展示（编译期嵌入，守卫测试 `third_party_notices`）
 - 转换要点：工具显式 `strict:false`；`max_tokens` 1..15 抬到 16（Responses 下限）；Codex 契约 `store:false`、`include` 含 `reasoning.encrypted_content`、`instructions` / `tools` / `parallel_tool_calls` 必填、不发 `max_output_tokens` / `temperature` / `top_p`；thinking 块的 `content_block_stop` 等 `output_item.done`；usage 的缓存命中从输入里扣出来；EOF 时悬空的 tool / thinking 块报 `upstream.stream_truncated`，不伪成功

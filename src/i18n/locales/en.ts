@@ -709,7 +709,6 @@
   fetchingModels: 'Fetching…',
   fetchModelsSaveFirst: 'Save the provider before fetching its model list',
   availableModels: 'Available models ({count})',
-  pickModelHint: 'Select a model field first, then click a model to fill it in',
   codexOauthTitle: 'ChatGPT account',
   codexOauthAccount: 'Signed in',
   codexOauthLoggedIn: 'Signed in to ChatGPT',
