@@ -13,8 +13,8 @@ use serde_json::{json, Value};
 
 use super::routes::ActivationSnapshot;
 use super::transform::{
-    anthropic_to_responses, chat_request, gemini_request, bridge_to_stream, ChatStreamBridge, GeminiStreamBridge,
-    ResponsesOptions, ResponsesStreamBridge, StreamBridge,
+    aggregate_message_events, anthropic_to_responses, chat_request, gemini_request, bridge_to_stream, ChatStreamBridge,
+    GeminiStreamBridge, ResponsesOptions, ResponsesStreamBridge, StreamBridge,
 };
 use crate::codex_oauth::CodexOAuthManager;
 use crate::provider_protocol::{auth_headers, generation_url, AuthStyle, ProviderError, ProviderProtocol, ResolvedProvider};
@@ -195,12 +195,9 @@ pub async fn forward(
         .unwrap_or(&resolved.model)
         .to_string();
 
-    if !wants_stream(&body) {
-        return anthropic_error_response(
-            StatusCode::BAD_REQUEST,
-            "CC-Box provider proxy only supports streaming requests (stream: true).",
-        );
-    }
+    // 客户端要流式还是一次性 JSON。非流式不能拒绝：Claude Code 的模型验证（`/model <名字>`）发
+    // `stream: false`、`max_tokens: 1`，并直接读 `usage.input_tokens`
+    let streaming = wants_stream(&body);
 
     // Codex 订阅：每个请求现取有效 access token
     let mut codex_access: Option<(String, String)> = None;
@@ -278,16 +275,38 @@ pub async fn forward(
     let mut bridge = make_bridge(resolved.protocol, &model);
     // 是否按事件流处理不能只看 Content-Type：ChatGPT Codex 后端的流式响应不标类型（真机：200、
     // content-type 空、正文 `event: response.created`），当成 JSON 整体读会等到流结束才报错。
-    // 与 cc-switch 同一规则：能到这里的都是流式请求，上游没有明确标 JSON 就按事件流桥接
+    // 与 cc-switch 同一规则：上游没有明确标 JSON 就按事件流桥接
     let explicit_json = content_type.contains("application/json") || content_type.ends_with("+json");
     if !explicit_json {
-        let stream = bridge_to_stream(response.bytes_stream(), bridge);
-        return Response::builder()
-            .status(StatusCode::OK)
-            .header(header::CONTENT_TYPE, "text/event-stream; charset=utf-8")
-            .header(header::CACHE_CONTROL, "no-cache")
-            .body(Body::from_stream(stream))
-            .expect("static response parts");
+        if streaming {
+            let stream = bridge_to_stream(response.bytes_stream(), bridge);
+            return Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, "text/event-stream; charset=utf-8")
+                .header(header::CACHE_CONTROL, "no-cache")
+                .body(Body::from_stream(stream))
+                .expect("static response parts");
+        }
+        // 非流式客户端：读完上游事件流，聚合成一条 Messages JSON
+        let mut text = String::new();
+        let mut upstream = response.bytes_stream();
+        while let Some(chunk) = upstream.next().await {
+            let chunk = match chunk {
+                Ok(chunk) => chunk,
+                Err(e) => {
+                    log::warn!("[provider-proxy] upstream stream read failed: {e}");
+                    return anthropic_error_response(StatusCode::BAD_GATEWAY, "Upstream stream could not be read.");
+                }
+            };
+            let out = bridge.push(&chunk);
+            text.push_str(&out.text);
+            if out.error.is_some() {
+                break;
+            }
+        }
+        let out = bridge.finish();
+        text.push_str(&out.text);
+        return aggregated_response(&text);
     }
 
     // 上游没按 SSE 返回：读完整个 JSON 再聚合
@@ -327,7 +346,30 @@ pub async fn forward(
     if let Some(error) = &out.error {
         log::warn!("[provider-proxy] upstream response rejected by the bridge: {}", error.code);
     }
-    sse_response(out.text)
+    if streaming {
+        sse_response(out.text)
+    } else {
+        aggregated_response(&out.text)
+    }
+}
+
+/// 非流式客户端：一整段 Anthropic 事件流 → 一条 Messages JSON；流里带 `error` 事件则原样作为错误体（502）
+fn aggregated_response(text: &str) -> Response {
+    match aggregate_message_events(text) {
+        Ok(message) => Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(message.to_string()))
+            .expect("static response parts"),
+        Err(error) => {
+            let message = error
+                .pointer("/error/message")
+                .and_then(Value::as_str)
+                .unwrap_or("Upstream stream failed.");
+            log::warn!("[provider-proxy] non-streaming request hit a stream error: {message}");
+            anthropic_error_response(StatusCode::BAD_GATEWAY, message)
+        }
+    }
 }
 
 /// `Ok(None)` = 超过上限

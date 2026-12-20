@@ -585,3 +585,91 @@ fn ResponsesStream_StopsAfterError_001() {
     assert!(text.is_empty());
     assert!(error.is_none());
 }
+
+// ---------- 非流式聚合：Anthropic 事件流 → 一条 Messages JSON ----------
+
+use crate::provider_proxy::transform::aggregate_message_events;
+
+fn event(name: &str, data: Value) -> String {
+    format!("event: {name}\ndata: {data}\n\n")
+}
+
+// 文本 + 思考 + 工具调用：参数分片拼成一个对象；usage 以收尾事件为准；
+// 形状按 Anthropic Messages 响应（type / role / content / stop_reason / stop_sequence / usage）
+#[test]
+fn Aggregate_TextThinkingTool_001() {
+    let text = [
+        event("message_start", json!({ "type": "message_start", "message": { "id": "msg_9", "type": "message", "role": "assistant", "model": "m", "usage": { "input_tokens": 0, "output_tokens": 0 } } })),
+        event("content_block_start", json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "thinking", "thinking": "" } })),
+        event("content_block_delta", json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "thinking_delta", "thinking": "let me " } })),
+        event("content_block_delta", json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "thinking_delta", "thinking": "think" } })),
+        event("content_block_delta", json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "signature_delta", "signature": "sig" } })),
+        event("content_block_stop", json!({ "type": "content_block_stop", "index": 0 })),
+        event("content_block_start", json!({ "type": "content_block_start", "index": 1, "content_block": { "type": "text", "text": "" } })),
+        event("content_block_delta", json!({ "type": "content_block_delta", "index": 1, "delta": { "type": "text_delta", "text": "Hello " } })),
+        event("content_block_delta", json!({ "type": "content_block_delta", "index": 1, "delta": { "type": "text_delta", "text": "world" } })),
+        event("content_block_stop", json!({ "type": "content_block_stop", "index": 1 })),
+        event("content_block_start", json!({ "type": "content_block_start", "index": 2, "content_block": { "type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {} } })),
+        event("content_block_delta", json!({ "type": "content_block_delta", "index": 2, "delta": { "type": "input_json_delta", "partial_json": "{\"command\":" } })),
+        event("content_block_delta", json!({ "type": "content_block_delta", "index": 2, "delta": { "type": "input_json_delta", "partial_json": "\"ls\"}" } })),
+        event("content_block_stop", json!({ "type": "content_block_stop", "index": 2 })),
+        event("message_delta", json!({ "type": "message_delta", "delta": { "stop_reason": "tool_use", "stop_sequence": null }, "usage": { "input_tokens": 12, "output_tokens": 7, "cache_read_input_tokens": 4 } })),
+        event("message_stop", json!({ "type": "message_stop" })),
+    ]
+    .concat();
+
+    let message = aggregate_message_events(&text).expect("clean stream");
+    assert_eq!(
+        message,
+        json!({
+            "id": "msg_9",
+            "type": "message",
+            "role": "assistant",
+            "model": "m",
+            "content": [
+                { "type": "thinking", "thinking": "let me think", "signature": "sig" },
+                { "type": "text", "text": "Hello world" },
+                { "type": "tool_use", "id": "toolu_1", "name": "Bash", "input": { "command": "ls" } }
+            ],
+            "stop_reason": "tool_use",
+            "stop_sequence": null,
+            "usage": { "input_tokens": 12, "output_tokens": 7, "cache_read_input_tokens": 4 }
+        })
+    );
+}
+
+// 模型验证那种请求：max_tokens 被截断、没有任何内容块 → 仍是一条合法 Message（一个空文本块），usage 在
+#[test]
+fn Aggregate_NoContent_002() {
+    let text = [
+        event("message_start", json!({ "type": "message_start", "message": { "id": "msg_1", "type": "message", "role": "assistant", "model": "m", "usage": { "input_tokens": 0, "output_tokens": 0 } } })),
+        event("message_delta", json!({ "type": "message_delta", "delta": { "stop_reason": "max_tokens", "stop_sequence": null }, "usage": { "input_tokens": 9, "output_tokens": 1 } })),
+        event("message_stop", json!({ "type": "message_stop" })),
+    ]
+    .concat();
+    let message = aggregate_message_events(&text).expect("clean stream");
+    assert_eq!(message["content"], json!([{ "type": "text", "text": "" }]));
+    assert_eq!(message["stop_reason"], json!("max_tokens"));
+    assert_eq!(message["usage"], json!({ "input_tokens": 9, "output_tokens": 1 }));
+}
+
+// 工具参数分片拼起来不是合法 JSON（上游截断）：input 退成空对象，不把整条消息弄丢
+#[test]
+fn Aggregate_BrokenToolInput_003() {
+    let text = [
+        event("content_block_start", json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {} } })),
+        event("content_block_delta", json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "input_json_delta", "partial_json": "{\"command\":" } })),
+        event("content_block_stop", json!({ "type": "content_block_stop", "index": 0 })),
+    ]
+    .concat();
+    let message = aggregate_message_events(&text).expect("no error event");
+    assert_eq!(message["content"][0]["input"], json!({}));
+}
+
+// 流里有 error 事件：返回该错误体，调用方据此回错误响应而不是一条像成功的 Message
+#[test]
+fn Aggregate_ErrorEvent_004() {
+    let error = json!({ "type": "error", "error": { "type": "api_error", "message": "upstream.invalid_response: boom" } });
+    let text = [event("message_start", json!({ "type": "message_start", "message": { "id": "msg_1" } })), event("error", error.clone())].concat();
+    assert_eq!(aggregate_message_events(&text), Err(error));
+}

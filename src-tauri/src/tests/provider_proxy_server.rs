@@ -245,12 +245,7 @@ async fn ProxyServer_AuthAndLimits_002() {
     let (status, _, _) = post_messages(&unknown_route, Some(&route.local_token), client_request("gpt-4o")).await;
     assert_eq!(status, 401);
 
-    let mut non_stream = client_request("gpt-4o");
-    non_stream["stream"] = json!(false);
-    let (status, _, text) = post_messages(&route.base_url, Some(&route.local_token), non_stream).await;
-    assert_eq!(status, 400);
-    let parsed: Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(parsed["error"]["type"], json!("invalid_request_error"));
+    // （非流式请求不再被拒绝：Claude Code 的模型验证需要它，见 ProxyServer_NonStreamRequest_013）
 
     let raw = http_client()
         .post(format!("{}/v1/messages", route.base_url))
@@ -541,5 +536,36 @@ async fn ProxyServer_SseWithoutContentType_012() {
     assert!(content_type.starts_with("text/event-stream"), "{content_type}");
     assert_eq!(names(&text), LIFECYCLE.to_vec(), "{text}");
     assert!(events(&text).iter().any(|(_, data)| data["delta"]["text"] == json!("Hi")), "{text}");
+    proxy.shutdown().await;
+}
+
+const RESPONSES_SSE_HI: &str = "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"model\":\"gpt-5.6-sol\"}}\n\nevent: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[]}}\n\nevent: response.content_part.added\ndata: {\"type\":\"response.content_part.added\",\"item_id\":\"msg_1\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"text\":\"\"}}\n\nevent: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"output_index\":0,\"content_index\":0,\"delta\":\"Hi\"}\n\nevent: response.output_text.done\ndata: {\"type\":\"response.output_text.done\",\"item_id\":\"msg_1\",\"output_index\":0,\"content_index\":0,\"text\":\"Hi\"}\n\nevent: response.content_part.done\ndata: {\"type\":\"response.content_part.done\",\"item_id\":\"msg_1\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"text\":\"Hi\"}}\n\nevent: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Hi\"}]}}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":5,\"output_tokens\":1}}}\n\n";
+
+// 客户端要非流式 JSON（Claude Code 的模型验证就是这种请求：`max_tokens: 1`、`stream: false`，
+// 并直接读 `usage.input_tokens`）：上游仍按流式请求，代理把事件流聚合成一条 Anthropic Messages 响应。
+// 历史 bug：非流式请求一律 400，CLI 报 `Unable to validate model: undefined is not an object
+// (evaluating 'uo.usage.input_tokens')`，`/model <名字>` 切不过去
+#[tokio::test]
+async fn ProxyServer_NonStreamRequest_013() {
+    let dir = tempfile::tempdir().unwrap();
+    let (responses, _) = spawn_upstream(Box::new(move |_| (200, "", RESPONSES_SSE_HI.to_string()))).await;
+    let proxy = start(dir.path(), 1 << 20, no_rebuild()).await;
+    let route = proxy.activate(snapshot("resp", ProviderProtocol::OpenAiResponses, &responses, "sk-resp", "d2")).await.unwrap();
+
+    let mut request = client_request("gpt-5.6-sol");
+    request["stream"] = json!(false);
+    request["max_tokens"] = json!(1);
+    let (status, content_type, text) = post_messages(&route.base_url, Some(&route.local_token), request).await;
+    assert_eq!(status, 200, "{text}");
+    assert!(content_type.starts_with("application/json"), "{content_type}");
+    let body: Value = serde_json::from_str(&text).expect("a single JSON object");
+    assert_eq!(body["type"], json!("message"));
+    assert_eq!(body["role"], json!("assistant"));
+    assert_eq!(body["model"], json!("gpt-5.6-sol"));
+    assert_eq!(body["content"], json!([{ "type": "text", "text": "Hi" }]));
+    assert_eq!(body["stop_reason"], json!("end_turn"));
+    assert_eq!(body["stop_sequence"], Value::Null);
+    assert_eq!(body["usage"]["input_tokens"], json!(5), "{text}");
+    assert_eq!(body["usage"]["output_tokens"], json!(1), "{text}");
     proxy.shutdown().await;
 }

@@ -266,6 +266,129 @@ pub(crate) fn anthropic_event(event: &str, data: &serde_json::Value) -> String {
     format!("event: {event}\ndata: {data}\n\n")
 }
 
+/// 非流式客户端用：把桥接出的一整段 Anthropic 事件流聚合成一条 Messages 响应
+/// （`id` / `model` / `role` / `content` / `stop_reason` / `stop_sequence` / `usage`）。
+/// 流里有 `error` 事件时返回 `Err(该事件的 data)`，调用方按错误响应返回。
+/// 用途：Claude Code 的模型验证发 `stream: false`、`max_tokens: 1`，并直接读 `usage.input_tokens`
+pub fn aggregate_message_events(text: &str) -> Result<serde_json::Value, serde_json::Value> {
+    use serde_json::{json, Value};
+    use std::collections::BTreeMap;
+
+    let mut splitter = SseSplitter::default();
+    let mut events = splitter.push(text.as_bytes());
+    events.extend(splitter.finish());
+
+    let mut message = json!({
+        "id": Value::Null,
+        "type": "message",
+        "role": "assistant",
+        "model": Value::Null,
+        "content": [],
+        "stop_reason": Value::Null,
+        "stop_sequence": Value::Null,
+        "usage": { "input_tokens": 0, "output_tokens": 0 },
+    });
+    // 块按 `index` 归位；`tool_use` 的参数分片按 `index` 累积，关块时再解析
+    let mut blocks: BTreeMap<u64, Value> = BTreeMap::new();
+    let mut partial_json: BTreeMap<u64, String> = BTreeMap::new();
+    let merge_usage = |usage: &mut Value, patch: &Value| {
+        if let (Some(target), Some(source)) = (usage.as_object_mut(), patch.as_object()) {
+            for (key, value) in source {
+                target.insert(key.clone(), value.clone());
+            }
+        }
+    };
+
+    for event in events {
+        let data: Value = match serde_json::from_str(&event.data) {
+            Ok(data) => data,
+            Err(_) => continue,
+        };
+        let kind = event
+            .event
+            .clone()
+            .or_else(|| data.get("type").and_then(Value::as_str).map(str::to_string))
+            .unwrap_or_default();
+        let index = data.get("index").and_then(Value::as_u64).unwrap_or(0);
+        match kind.as_str() {
+            "error" => return Err(data),
+            "message_start" => {
+                if let Some(start) = data.get("message") {
+                    for key in ["id", "model", "role"] {
+                        if let Some(value) = start.get(key) {
+                            message[key] = value.clone();
+                        }
+                    }
+                    if let Some(usage) = start.get("usage") {
+                        merge_usage(&mut message["usage"], usage);
+                    }
+                }
+            }
+            "content_block_start" => {
+                if let Some(block) = data.get("content_block") {
+                    blocks.insert(index, block.clone());
+                }
+            }
+            "content_block_delta" => {
+                let Some(delta) = data.get("delta") else { continue };
+                let Some(block) = blocks.get_mut(&index) else { continue };
+                match delta.get("type").and_then(Value::as_str).unwrap_or_default() {
+                    "text_delta" => append(block, "text", delta.get("text")),
+                    "thinking_delta" => append(block, "thinking", delta.get("thinking")),
+                    "signature_delta" => block["signature"] = delta.get("signature").cloned().unwrap_or(Value::Null),
+                    "input_json_delta" => {
+                        if let Some(part) = delta.get("partial_json").and_then(Value::as_str) {
+                            partial_json.entry(index).or_default().push_str(part);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            "content_block_stop" => {
+                let is_tool = blocks.get(&index).and_then(|b| b.get("type")).and_then(Value::as_str) == Some("tool_use");
+                if is_tool {
+                    let parsed = partial_json
+                        .remove(&index)
+                        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                        .filter(Value::is_object)
+                        .unwrap_or_else(|| json!({}));
+                    if let Some(block) = blocks.get_mut(&index) {
+                        block["input"] = parsed;
+                    }
+                }
+            }
+            "message_delta" => {
+                if let Some(delta) = data.get("delta") {
+                    for key in ["stop_reason", "stop_sequence"] {
+                        if let Some(value) = delta.get(key) {
+                            message[key] = value.clone();
+                        }
+                    }
+                }
+                if let Some(usage) = data.get("usage") {
+                    merge_usage(&mut message["usage"], usage);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut content: Vec<Value> = blocks.into_values().collect();
+    // Anthropic 的响应至少有一个内容块；上游什么都没输出（验证请求的 max_tokens 被截断）时给空文本块
+    if content.is_empty() {
+        content.push(json!({ "type": "text", "text": "" }));
+    }
+    message["content"] = Value::Array(content);
+    Ok(message)
+}
+
+/// 把一段增量追加到块里的字符串字段（字段不存在时从空串开始）
+fn append(block: &mut serde_json::Value, field: &str, part: Option<&serde_json::Value>) {
+    let part = part.and_then(serde_json::Value::as_str).unwrap_or_default();
+    let current = block.get(field).and_then(serde_json::Value::as_str).unwrap_or_default().to_string();
+    block[field] = serde_json::Value::String(format!("{current}{part}"));
+}
+
 /// 剥掉 system 文本开头的 Claude Code 计费头：`cch=` 值每次请求都变，
 /// 带进上游会让前缀缓存失效。只剥开头一行，正文里再出现的不动。
 pub(crate) fn strip_leading_anthropic_billing_header(text: &str) -> &str {
