@@ -279,7 +279,9 @@ ProviderEditPanel 的 `jsonContent` 持有当前展示内容：
 ### 请求转发与协议转换（`provider_proxy/forward.rs`、`provider_proxy/transform/`）
 
 - 一个函数 `forward(clients, snapshot, codex, body)`：按协议转请求体 → 发上游 → 把响应流转回 Anthropic SSE。错误一律按 Anthropic `{type:"error", error:{type, message}}` 返回，message 以 `[code]` 结尾；上游 Key / access token 在错误信息里被替换成 `[redacted]`，不回显上游地址
-- 只支持流式请求（`stream:true` 或缺省），`stream:false` 返回 400；上游无视 stream 返回完整 JSON 时聚合成一次性事件流
+- 客户端要流式还是一次性 JSON（`forward` 的 `wants_stream`）：`stream` 写了听它的；没写看 `Accept`（含 `text/event-stream` 才算流式）；再没有按非流式。**缺省不能当流式**——Anthropic SDK 发非流式请求时请求体里没有 `stream` 字段，Claude Code 的模型验证（`/model <名字>`，`max_tokens: 1`）就是这种，回事件流会让 SDK 报 `undefined is not an object (evaluating 'uo.usage.input_tokens')`。规则与 cc-switch 一致；守卫测试 `ProxyServer_StreamOmittedFollowsAccept_014`
+- 非流式请求不拒绝：上游仍按流式拿，代理把事件流聚合成一条 Messages JSON（`aggregate_message_events`：`id` / `model` / `content` / `stop_reason` / `usage`，thinking 与 tool_use 分片归位；没有内容块时补一个空文本块）；流内 `error` 事件转成 502 错误体。守卫测试 `ProxyServer_NonStreamRequest_013`、`Aggregate_*`
+- 上游无视 stream 返回完整 JSON 时聚合成一次性事件流
 - **是否按事件流桥接不看 `Content-Type`**：ChatGPT Codex 后端的流式响应是 200、无 `Content-Type`、正文 `event: response.created`（mac 真机取证）。只认 `text/event-stream` 会把它当 JSON 整体读，等流结束才报 502 `upstream.invalid_response`，Claude Code 表现为一直 `API error · Retrying`。规则与 cc-switch 一致：上游没有明确标 JSON（`application/json` / `+json`）就按事件流处理；守卫测试 `ProxyServer_SseWithoutContentType_012`
 - 2xx 但既非事件流也非 JSON 时记 warn（状态、类型、开头 200 字，凭据打码）——这条失败路径原来没有日志，排查时先补的
 - 上游客户端不跟随重定向；loopback / 私网地址直连，公网地址走系统代理（与 mcp.rs 同一取舍）
