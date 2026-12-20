@@ -300,9 +300,19 @@ pub async fn forward(
             return anthropic_error_response(StatusCode::BAD_GATEWAY, "Upstream response could not be read.");
         }
     };
+    let mut secrets: Vec<&str> = vec![resolved.api_key.as_str()];
+    if let Some((access, _)) = codex_access.as_ref() {
+        secrets.push(access.as_str());
+    }
     let parsed: Value = match serde_json::from_slice(&bytes) {
         Ok(value) => value,
         Err(_) => {
+            // 2xx 但不是 SSE 也不是 JSON：多半是网关 / CDN 的 HTML 页，把状态、类型和开头记下来才能定位
+            let preview: String = redact(&String::from_utf8_lossy(&bytes), &secrets).chars().take(200).collect();
+            log::warn!(
+                "[provider-proxy] upstream {status} returned a non-JSON body (content-type: {content_type}, {} bytes): {preview}",
+                bytes.len()
+            );
             return anthropic_error_response(
                 StatusCode::BAD_GATEWAY,
                 "Upstream returned a response that is neither an event stream nor JSON. [upstream.invalid_response]",
