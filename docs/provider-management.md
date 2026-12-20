@@ -280,6 +280,8 @@ ProviderEditPanel 的 `jsonContent` 持有当前展示内容：
 
 - 一个函数 `forward(clients, snapshot, codex, body)`：按协议转请求体 → 发上游 → 把响应流转回 Anthropic SSE。错误一律按 Anthropic `{type:"error", error:{type, message}}` 返回，message 以 `[code]` 结尾；上游 Key / access token 在错误信息里被替换成 `[redacted]`，不回显上游地址
 - 只支持流式请求（`stream:true` 或缺省），`stream:false` 返回 400；上游无视 stream 返回完整 JSON 时聚合成一次性事件流
+- **是否按事件流桥接不看 `Content-Type`**：ChatGPT Codex 后端的流式响应是 200、无 `Content-Type`、正文 `event: response.created`（mac 真机取证）。只认 `text/event-stream` 会把它当 JSON 整体读，等流结束才报 502 `upstream.invalid_response`，Claude Code 表现为一直 `API error · Retrying`。规则与 cc-switch 一致：上游没有明确标 JSON（`application/json` / `+json`）就按事件流处理；守卫测试 `ProxyServer_SseWithoutContentType_012`
+- 2xx 但既非事件流也非 JSON 时记 warn（状态、类型、开头 200 字，凭据打码）——这条失败路径原来没有日志，排查时先补的
 - 上游客户端不跟随重定向；loopback / 私网地址直连，公网地址走系统代理（与 mcp.rs 同一取舍）
 - 转换层是三条「请求纯函数 + 推送式流状态机」：`chat.rs`、`responses.rs` + `responses_stream.rs`、`gemini.rs`；共享 `reasoning_bridge.rs`（OpenAI reasoning 项 ↔ thinking 签名信封，前缀 `ccbox-openai-reasoning-v1:`）与 `mod.rs`（SSE 行式切分、计费头剥离、effort、schema 清理）
 - Responses 部分精简移植自 cc-switch v4.0.58（MIT，Copyright (c) 2025 Jason Young）：对应关系见 `third_party/cc-switch/NOTICE.md`，全文经「设置 → 关于 → 第三方许可」展示（编译期嵌入，守卫测试 `third_party_notices`）

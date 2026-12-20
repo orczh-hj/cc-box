@@ -8,6 +8,7 @@
 
 - **先建可复现环境再修**：修不了的问题（终端乱码拖了一个月）是在 `../xterm-webgl-repro` 建对照组（纯 WebGL / 10s refresh / 1s refresh）后才定位到 glyph atlas。没有复现手段就先造复现手段。
 - **用户报障优先看日志或直接上测试机**：用户会发 `~/.cc-box/logs/*.log` 路径；有测试机就 ssh 过去看真实状态，不靠猜。
+- **在测试机上用「和客户端完全相同的方式」重放一次，把链路逐段对半切**（2026-12，ChatGPT 登录后 `API error · Retrying`）：先核对落盘状态（登录凭据、激活的 Provider、`settings.json` 指向的代理地址与端口归属），再用 Python 按 Claude CLI 的请求形状直接打本地代理——1.7 秒拿到 `502 [upstream.invalid_response]`，一次就把问题从「登录 / 激活 / 终端」切到了「代理 → 上游」。失败路径原来不写日志，先补一行诊断（状态、类型、正文开头）再构建取证，日志显示「200、`content-type` 空、正文 `event: response.created`」才坐实：ChatGPT Codex 后端的流式响应不标类型，代理只看 `Content-Type` 判流式就中招。根因在 cc-switch 源码里有同样的注释和规则（「Codex OAuth 强制 SSE，但可能不标 Content-Type」），同类功能的坑先读它的实现能直接找到。对照实验要用时间戳逐行记（首字节 35 秒那次是偶发，重放两次都是 1.1–1.5 秒），别拿一次读数下结论。
 - **「验证通过」要说得出现在哪一步的证据**：阅读器翻页中断那次，调试脚本只打印了「翻到 hasMore=false 就结束」，没核对是否真的到了开头，于是把后端误判成正常、去改前端。调试输出要带上「结束原因 + 结束位置」，排除一个环节前先确认它真的被排除了。
 - **Claude Code 行为不确定就读源码**（`D:\orczh\Documents\office\claude-code-cli-master`）或官网文档 `website/content/claude-code-docs`。会话名解析就是复现 CLI `listSessionsImpl` 同路径解决的。
 - **不逐个修，找共性**：用户明确要求「杜绝此类问题，而不是逐个修复」。Windows cmd 黑窗 → 统一 `platform::new_command` + 守卫测试；`claude_command` 找不到 `.cmd`、8747 端口占用、多实例远程失效，都是收敛成统一封装。
