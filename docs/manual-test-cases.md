@@ -638,7 +638,7 @@
 
 ### ClaudeCli_OssNoProxy_001 — 系统代理残留时 OSS 请求仍直连
 
-**目标**：验证代理工具退出后系统代理设置残留指向已死端口时，OSS 请求（版本列表/检查更新/下载）不受影响（installer.rs 的 oss_client 强制 no_proxy）
+**目标**：验证代理工具退出后系统代理设置残留指向已死端口时，OSS 请求（版本列表/检查更新/下载）不受影响（OSS 经出站网关默认先直连，见 docs/network.md）
 
 **前置条件**：Windows 系统；开启 Clash Verge 等代理工具后将其退出（注册表 `ProxyServer` 残留 `127.0.0.1:33210`，`ProxyEnable` 可能为 1）；无法自动化（依赖真实系统代理状态）
 
@@ -2250,6 +2250,42 @@
 - 鼠标移到 24 小时曲线的某一列：立即出现竖向参考线、数据点、数值，对应小时的刻度标签加粗；移到周图某一列：该柱加深、上方显示数值、星期标签加粗
 - 删除历史会话后再次进入统计，该项目用量相应减少（5 秒后触发增量重扫）
 - 手机端（≤768px 触屏）统计页无横向溢出，项目名过长时省略号截断
+
+## 出站网关（对外 HTTP 的选路）
+
+> 机制见 [network.md](network.md)。全部依赖真实的系统代理状态与真实上游，无法自动化。
+> **公共前置**：mac 测试机，Clash Verge 可用；完全退出 CC-Box（含后台 Broker）后装新版再启动。日志看 `~/.cc-box/logs/` 里最新文件，搜 `[net]`。
+
+### Net_Gateway_ProxyToggle_001 — 运行中开关系统代理，各出口不用重启
+
+**前置**：系统代理关闭；已配置智谱 GLM Provider 与 ChatGPT 订阅（Codex）Provider。
+
+**步骤**：
+1. 系统代理关：智谱 Provider 点「拉取模型」
+2. 系统代理关：切到 Codex Provider，新开终端发一句话（预期走不通，观察报错耗时）
+3. 打开 Clash Verge 系统代理，**不重启 CC-Box**：再发一句话
+4. 系统代理开：切回智谱，点「拉取模型」
+5. 关闭系统代理，**不重启 CC-Box**：智谱再「拉取模型」，Codex 再发一句话
+
+**预期**：
+- 步骤 1 成功列出模型（直连）
+- 步骤 2 报 `codex_oauth.network_error` 或连接失败，属于网络不通、设计如此；耗时应在十几秒内，不是一分钟以上
+- 步骤 3 正常回复；日志有 `[net] auth.openai.com: Proxy unreachable` 与 `retrying via system proxy after a rebuild (rebuilt=true)`
+- 步骤 4 成功：智谱仍走直连（日志里智谱主机没有换到代理），不出现之前的 SSL 握手失败
+- 步骤 5 两者都成功或按网络如实报错，不需要重启 CC-Box
+
+### Net_Gateway_McpAndMarket_001 — MCP 详情与推荐市场
+
+**步骤**：
+1. 扩展 → MCP，添加一个远程 HTTP MCP 服务器（国内或 GitHub 上的都行），点刷新详情
+2. 插件 → 市场：打开推荐市场列表（启动后首次加载）
+3. 开着系统代理重复步骤 1、2
+
+**预期**：都能加载；关闭系统代理后系统代理设置残留死端口时也不受影响（直连优先）。
+
+### Net_Gateway_OssNoProxy_001 — 系统代理残留时 OSS 请求仍直连
+
+见下方 `ClaudeCli_OssNoProxy_001`（步骤不变）。
 
 ## Provider 多协议与 ChatGPT 订阅（本地代理）
 

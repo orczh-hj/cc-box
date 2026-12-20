@@ -16,6 +16,7 @@ mod installer;
 mod providers;
 mod provider_protocol;
 mod provider_proxy;
+mod net;
 mod platform;
 mod file_lock;
 mod remote_state;

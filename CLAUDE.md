@@ -53,6 +53,7 @@ cc-box/
 │   │   ├── provider_proxy/     # Provider 本地代理（Broker 持有；协议转换 / 激活路由 / 转发 / 探测）
 │   │   ├── codex_oauth/        # ChatGPT 订阅（Codex）登录：授权回调、token 刷新、落盘
 │   │   ├── mcp.rs              # MCP 协议客户端（HTTP/SSE + stdio）
+│   │   ├── net.rs              # 出站网关（对外 HTTP 的唯一出口：直连 / 系统代理选路）
 │   │   ├── hook_events.rs      # Hook 事件数据结构与提取
 │   │   ├── hook_server.rs      # Hook HTTP 服务器（接收 Claude 运行时事件）
 │   │   ├── hook_config.rs      # Hook Plugin 文件管理
@@ -141,6 +142,7 @@ npm run dev:relay          # 本地中继全链路（relay + tauri dev，改远�
 | [docs/env-injection.md](docs/env-injection.md)               | **环境变量注入**：PTY 启动时注入环境变量、注入顺序、扩展方式       |
 | [docs/startup-checks.md](docs/startup-checks.md)             | 启动先决条件检查、路径检测与自动保存、检查文案双语                            |
 | [docs/logging.md](docs/logging.md)                           | 日志文件路径、级别策略、轮转与清理机制                                   |
+| [docs/network.md](docs/network.md)                           | **出站网关**：对外 HTTP 的唯一出口、直连 / 系统代理选路规则、调用方式、踩坑         |
 | [docs/release-process.md](docs/release-process.md)           | 版本号管理、自动化发布、远程组件发布清单、Claude CLI 版本存档、OSS、故障恢复          |
 | [docs/website.md](docs/website.md)                           | **产品官网正本**：渲染/虚拟模块/排序/SEO/全文搜索/手机适配、部署命令与安全红线        |
 | [remote/README.md](remote/README.md)                         | **远程连接设计文档**：双模式架构、统一管理、消息协议、中继部署、实施阶段 |
@@ -189,6 +191,7 @@ npm run dev:relay          # 本地中继全链路（relay + tauri dev，改远�
 - **同一逻辑只留一份**（如 `spawn_pty_core`、`apply_hook_event`、`platform::cli_target()`、`pty::build_claude_args`）；两端各自需要的状态靠事件同步，不靠复制代码
 - **离散操作必广播**：用户离散操作（建/关/重命名会话等）经 Rust 广播事件让对端走同一个原生函数；写命令走 `#[cc_command]` 宏出口广播 state-changed，刷新回调链不得包含写操作
 - **不对 Claude Code 新版本特性做开发**：以旧版 CLI 能力为兼容基线（大量用户仍在旧版）
+- **对外 HTTP 一律经出站网关 `net::global()`**（`send` / `send_blocking`），不新建 `reqwest::Client`；选路规则、必须走代理清单只有一份 → [docs/network.md](docs/network.md)
 - **子进程一律经 `platform::new_command` 统一封装**（Windows 永不弹 cmd 黑窗）；不在用户项目根目录落任何锁/临时文件（锁集中 `~/.cc-box/locks/`）→ [docs/development.md](docs/development.md)
 - **面向用户的后端文案走稳定 code**：Rust 返回结论码/i18n 键，前端按 locale 渲染 → [docs/startup-checks.md](docs/startup-checks.md)「检查文案与双语」
 - **确认框统一走 `uiConfirm`**，禁止 `window.confirm`；破坏性操作先二次确认

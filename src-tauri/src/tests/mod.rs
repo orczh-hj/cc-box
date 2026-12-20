@@ -91,6 +91,8 @@ mod transcript;
 mod stats;
 #[cfg(test)]
 mod third_party_notices;
+#[cfg(test)]
+mod net;
 
 /// EVENT_HOOK 全局单例的测试互斥锁：整体 set/clear hook 的测试（remote_state
 /// 的 rename 半链、state_broadcast 的宏出口锚定）必须串行执行——并行时互相

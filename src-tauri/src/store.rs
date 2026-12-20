@@ -6050,34 +6050,17 @@ pub(crate) fn short_hash(s: &str) -> String {
     format!("{:016x}", h)
 }
 
-/// HTTP 拉取 marketplace.json（直连优先，失败走系统代理兜底；与 MCP 详情同策略）
+/// HTTP 拉取 marketplace.json（选路见 `crate::net`，与 MCP 详情同一套）
 fn http_get_market_json(url: &str) -> Result<String> {
-    let fetch = |client: reqwest::blocking::Client| -> Result<String> {
-        let resp = client
-            .get(url)
-            .timeout(std::time::Duration::from_secs(20))
-            .send()
-            .with_context(|| format!("请求失败: {}", url))?;
-        let status = resp.status();
-        let text = resp.text().with_context(|| "读取响应失败")?;
-        if !status.is_success() {
-            bail!("HTTP {} for {}", status, url);
-        }
-        Ok(text)
-    };
-    let direct = reqwest::blocking::Client::builder()
-        .no_proxy()
-        .build()
-        .context("构建 HTTP 客户端失败")?;
-    match fetch(direct) {
-        Ok(t) => Ok(t),
-        Err(e) => {
-            let via_proxy = reqwest::blocking::Client::builder()
-                .build()
-                .context("构建 HTTP 客户端失败")?;
-            fetch(via_proxy).with_context(|| format!("直连失败（{}），系统代理亦失败", e))
-        }
+    let resp = crate::net::global()
+        .send_blocking(url, |client| client.get(url).timeout(std::time::Duration::from_secs(20)))
+        .with_context(|| format!("请求失败: {}", url))?;
+    let status = resp.status();
+    let text = resp.text().with_context(|| "读取响应失败")?;
+    if !status.is_success() {
+        bail!("HTTP {} for {}", status, url);
     }
+    Ok(text)
 }
 
 /// git clone --depth 1（120s 超时树杀，与 plugin CLI 同一超时策略）。
@@ -6535,14 +6518,8 @@ fn preset_cache_file() -> Option<PathBuf> {
 }
 
 fn fetch_and_cache_presets() -> Result<Vec<MarketPreset>> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(PRESET_FETCH_TIMEOUT)
-        .no_proxy()
-        .build()
-        .context("Failed to build HTTP client")?;
-    let resp = client
-        .get(MARKET_PRESETS_URL)
-        .send()
+    let resp = crate::net::global()
+        .send_blocking(MARKET_PRESETS_URL, |client| client.get(MARKET_PRESETS_URL).timeout(PRESET_FETCH_TIMEOUT))
         .context("Failed to fetch plugin markets")?;
     if !resp.status().is_success() {
         bail!("plugin markets returned HTTP {}", resp.status());

@@ -19,12 +19,7 @@ use super::transform::{
 use crate::codex_oauth::CodexOAuthManager;
 use crate::provider_protocol::{auth_headers, generation_url, AuthStyle, ProviderError, ProviderProtocol, ResolvedProvider};
 
-/// 经系统代理那条路的建连上限。被墙的地址在系统代理没生效时（客户端是启动时按当时设置建的）
-/// 会卡到这个上限才触发「重建客户端再试」，所以不宜太长；代理本机建连很快，10 秒足够
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const TOTAL_TIMEOUT: Duration = Duration::from_secs(1800);
-/// 直连的建连上限：公网地址先试直连，被墙的地址在这个时间内连不上就改走系统代理
-const DIRECT_CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
 /// 上游错误体最多读这么多（只取错误信息）
 const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
 /// 上游无视 stream 返回完整 JSON 时的体积上限
@@ -38,125 +33,11 @@ pub mod codes {
     pub const UPSTREAM_BODY_TOO_LARGE: &str = "upstream.body_too_large";
 }
 
-/// 一个上游主机走哪条路出去
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Route {
-    /// 不经任何代理直连
-    Direct,
-    /// 经系统代理（系统设置或 `HTTPS_PROXY` 一类环境变量）
-    Proxy,
-}
-
-/// 每个上游主机上次走得通的那条路，落在配置目录里跨重启保留。
-/// 背景：开了系统代理的国内机器上，代理常把国内端点（智谱、DeepSeek 等）路由到坏节点，
-/// 直连才通；OpenAI / ChatGPT 则必须走代理。公网地址不能一律走代理，也不能一律直连
-#[derive(Debug, Default)]
-pub(crate) struct RouteMemory {
-    known: std::collections::HashMap<String, Route>,
-    path: Option<std::path::PathBuf>,
-}
-
-impl RouteMemory {
-    pub(crate) fn load(path: Option<std::path::PathBuf>) -> Self {
-        let known = path
-            .as_ref()
-            .and_then(|path| std::fs::read(path).ok())
-            .and_then(|bytes| serde_json::from_slice::<std::collections::HashMap<String, Route>>(&bytes).ok())
-            .unwrap_or_default();
-        Self { known, path }
-    }
-
-    pub(crate) fn get(&self, host: &str) -> Option<Route> {
-        self.known.get(host).copied()
-    }
-
-    /// 记住一条走得通的路；与已记的不同才落盘（best effort，写不了也只用内存）
-    pub(crate) fn remember(&mut self, host: &str, route: Route) {
-        if self.known.get(host) == Some(&route) {
-            return;
-        }
-        self.known.insert(host.to_string(), route);
-        let Some(path) = &self.path else { return };
-        let body = match serde_json::to_vec_pretty(&self.known) {
-            Ok(body) => body,
-            Err(_) => return,
-        };
-        if let Err(e) = std::fs::write(path, body) {
-            log::warn!("[provider-proxy] could not save upstream routes to {}: {e}", path.display());
-        }
-    }
-}
-
-/// 尝试顺序：没记过的先直连（国内端点直连才通），记过就先走记住的那条，另一条留作回退
-pub(crate) fn route_order(known: Option<Route>) -> [Route; 2] {
-    match known {
-        Some(Route::Proxy) => [Route::Proxy, Route::Direct],
-        Some(Route::Direct) | None => [Route::Direct, Route::Proxy],
-    }
-}
-
-/// 这些主机国内直连不通、必须走代理：没记过时只走代理——不用先等直连超时，
-/// 代理连不上时回退直连也只会白等（系统代理没配时这条「代理」路本身就是直连，照样能通）
-const ALWAYS_PROXY_HOSTS: [&str; 2] = ["chatgpt.com", "auth.openai.com"];
-
-fn is_always_proxy(host: &str) -> bool {
-    ALWAYS_PROXY_HOSTS.iter().any(|known| host.eq_ignore_ascii_case(known))
-}
-
-/// 一个公网主机的尝试顺序：先走上次走得通的那条、另一条留作回退；没记过的先直连
-/// （国内端点直连才通），必须走代理的主机没记过时只走代理
-pub(crate) fn plan_routes(known: Option<Route>, host: &str) -> Vec<Route> {
-    match known {
-        Some(route) => route_order(Some(route)).to_vec(),
-        None if is_always_proxy(host) => vec![Route::Proxy],
-        None => route_order(None).to_vec(),
-    }
-}
-
-/// 两次重建之间至少隔这么久：同时失败的一批请求只触发一次重建
-const REBUILD_INTERVAL: Duration = Duration::from_secs(2);
-
-/// 经系统代理的客户端。系统代理设置只在构建时读一次（reqwest 的行为），所以设置变了
-/// （开关系统代理、代理换了端口）之后旧客户端还会往旧端口连；连不上时重建一个，让它重读当前设置
-pub(crate) struct ProxyClientPool {
-    client: reqwest::Client,
-    rebuilt_at: Option<std::time::Instant>,
-    rebuild: Box<dyn Fn() -> reqwest::Client + Send>,
-}
-
-impl ProxyClientPool {
-    pub(crate) fn new(rebuild: impl Fn() -> reqwest::Client + Send + 'static) -> Self {
-        Self {
-            client: rebuild(),
-            rebuilt_at: None,
-            rebuild: Box::new(rebuild),
-        }
-    }
-
-    fn get(&self) -> reqwest::Client {
-        self.client.clone()
-    }
-
-    /// 重建客户端；刚重建过（节流窗口内）不重复。返回是否真的重建了
-    pub(crate) fn rebuild(&mut self) -> bool {
-        if self.rebuilt_at.is_some_and(|at| at.elapsed() < REBUILD_INTERVAL) {
-            return false;
-        }
-        self.client = (self.rebuild)();
-        self.rebuilt_at = Some(std::time::Instant::now());
-        true
-    }
-}
-
-/// 上游 HTTP 客户端：不跟随重定向；私网 / loopback 地址直连，公网地址按「上次走得通的路」选，
-/// 发送统一经 [`UpstreamClients::send`]（与 mcp.rs、store.rs 同一取舍：直连优先，系统代理兜底）
+/// Provider 上游的发送入口。选路、按主机记录、系统代理客户端的重建都在出站网关（`crate::net`）里，
+/// 全项目的对外 HTTP 共用那一套；这里只多一件事——测试用：把 Codex 的固定后端整体改指向 mock
 pub struct UpstreamClients {
-    direct: reqwest::Client,
-    proxy: std::sync::Mutex<ProxyClientPool>,
-    /// 测试用：把 Codex 的固定后端整体改指向 mock；生产为 None
+    gateway: std::sync::Arc<crate::net::Gateway>,
     codex_backend: Option<String>,
-    routes: std::sync::Mutex<RouteMemory>,
 }
 
 impl Default for UpstreamClients {
@@ -166,27 +47,26 @@ impl Default for UpstreamClients {
 }
 
 impl UpstreamClients {
+    /// 生产入口：用全局网关（与刷新令牌、MCP、市场列表共用选路记录和系统代理客户端）
     pub fn new() -> Self {
-        Self::with_options(None, None)
+        Self::shared(None)
     }
 
-    /// `codex_backend`：测试用，把 Codex 的固定后端整体改指向 mock；
-    /// `routes_path`：上游选路记录的落盘位置（测试传 `None`，只留内存）
-    pub(crate) fn with_options(codex_backend: Option<String>, routes_path: Option<std::path::PathBuf>) -> Self {
-        Self::with_proxy_factory(codex_backend, routes_path, || build_client(true, CONNECT_TIMEOUT))
-    }
-
-    /// `proxy_factory`：构建「经系统代理」客户端的办法；每次重建都重新调用，让它重读当前系统代理设置
-    pub(crate) fn with_proxy_factory(
-        codex_backend: Option<String>,
-        routes_path: Option<std::path::PathBuf>,
-        proxy_factory: impl Fn() -> reqwest::Client + Send + 'static,
-    ) -> Self {
+    pub(crate) fn shared(codex_backend: Option<String>) -> Self {
         Self {
-            direct: build_client(false, DIRECT_CONNECT_TIMEOUT),
-            proxy: std::sync::Mutex::new(ProxyClientPool::new(proxy_factory)),
+            gateway: crate::net::global(),
             codex_backend,
-            routes: std::sync::Mutex::new(RouteMemory::load(routes_path)),
+        }
+    }
+
+    /// 测试用：自己的网关，不碰全局那份。
+    /// `codex_backend`：把 Codex 的固定后端整体改指向 mock；
+    /// `routes_path`：选路记录的落盘位置（传 `None` 只留内存）
+    #[cfg(test)]
+    pub(crate) fn with_options(codex_backend: Option<String>, routes_path: Option<std::path::PathBuf>) -> Self {
+        Self {
+            gateway: std::sync::Arc::new(crate::net::Gateway::new(routes_path, None)),
+            codex_backend,
         }
     }
 
@@ -200,101 +80,14 @@ impl UpstreamClients {
         }
     }
 
-    fn host_of(url: &str) -> String {
-        reqwest::Url::parse(url)
-            .ok()
-            .and_then(|u| u.host_str().map(str::to_string))
-            .unwrap_or_default()
-    }
-
-    /// 那条路对应的客户端（克隆的是句柄，不占锁去发请求）；代理池的锁坏了就退成直连
-    fn client_for(&self, route: Route) -> reqwest::Client {
-        match route {
-            Route::Direct => self.direct.clone(),
-            Route::Proxy => self.proxy.lock().map(|pool| pool.get()).unwrap_or_else(|_| self.direct.clone()),
-        }
-    }
-
-    fn remember(&self, host: &str, route: Route) {
-        if let Ok(mut routes) = self.routes.lock() {
-            routes.remember(host, route);
-        }
-    }
-
-    /// 按地址选路并发送一个请求。私网地址直连；公网地址先走上次走得通的路，
-    /// 连不上（建连被拒 / 超时）再试另一条，走得通的那条记下来。
-    /// 只在「连不上」时换路：请求已经发出去才失败的错误原样返回，不重发。
-    /// 经代理那条路连不上时，最后重建一次系统代理客户端再试——开关系统代理、代理换端口后不用重启
+    /// 发一个请求；选路与重试见 `crate::net`
     pub(crate) async fn send(
         &self,
         url: &str,
         build: impl Fn(&reqwest::Client) -> reqwest::RequestBuilder,
     ) -> Result<reqwest::Response, reqwest::Error> {
-        let host = Self::host_of(url);
-        if is_private_host(&host) {
-            return build(&self.direct).send().await;
-        }
-        let known = self.routes.lock().ok().and_then(|routes| routes.get(&host));
-        let order = plan_routes(known, &host);
-        let mut last_error = None;
-        let mut proxy_failed = false;
-        for (attempt, route) in order.iter().enumerate() {
-            let failed = match build(&self.client_for(*route)).send().await {
-                Ok(response) => {
-                    self.remember(&host, *route);
-                    return Ok(response);
-                }
-                Err(e) => e,
-            };
-            if !(failed.is_connect() || failed.is_timeout()) {
-                return Err(failed);
-            }
-            log::warn!("[provider-proxy] {host} unreachable via {:?} ({failed}), trying the other way", route);
-            if *route == Route::Proxy {
-                proxy_failed = true;
-            }
-            last_error = Some(failed);
-            if attempt == order.len() - 1 {
-                break;
-            }
-        }
-        // 系统代理设置可能变了：重读一次、重建客户端，只用它再试（直连的结果不会因此改变）
-        if proxy_failed {
-            let rebuilt = self.proxy.lock().map(|mut pool| pool.rebuild()).unwrap_or(false);
-            let retry = self.client_for(Route::Proxy);
-            log::warn!("[provider-proxy] {host}: retrying via a rebuilt system-proxy client (rebuilt={rebuilt})");
-            match build(&retry).send().await {
-                Ok(response) => {
-                    self.remember(&host, Route::Proxy);
-                    return Ok(response);
-                }
-                Err(e) => last_error = Some(e),
-            }
-        }
-        Err(last_error.expect("every failed attempt records its error"))
+        self.gateway.send(url, build).await
     }
-}
-
-fn build_client(proxy: bool, connect_timeout: Duration) -> reqwest::Client {
-    let mut builder = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(connect_timeout);
-    if !proxy {
-        builder = builder.no_proxy();
-    }
-    builder.build().unwrap_or_else(|_| reqwest::Client::new())
-}
-
-fn is_private_host(host: &str) -> bool {
-    if host.eq_ignore_ascii_case("localhost") || host.ends_with(".localhost") || host.ends_with(".local") {
-        return true;
-    }
-    host.parse::<std::net::IpAddr>().is_ok_and(|ip| match ip {
-        std::net::IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified(),
-        std::net::IpAddr::V6(v6) => {
-            v6.is_loopback() || v6.is_unspecified() || v6.is_unicast_link_local() || (v6.segments()[0] & 0xfe00) == 0xfc00
-        }
-    })
 }
 
 /// Anthropic 风格的错误响应（Claude Code 按 HTTP 状态 + `error.type` 展示）

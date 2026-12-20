@@ -70,12 +70,11 @@ pub struct AccountIdentity {
     pub subject: Option<String>,
 }
 
-/// token 端点的 HTTP 客户端：走 provider 代理同一套选路（先走上次走得通的路，连不上换一条，
-/// 系统代理连不上就重建客户端）——`auth.openai.com` 固定当「走代理」。
-/// 历史 bug：这里自己建两个客户端、系统代理只在启动时读一次，CC-Box 运行中打开代理后
+/// token 端点的 HTTP 客户端：一律经出站网关（`crate::net`），`auth.openai.com` 在「必须走代理」清单里。
+/// 历史 bug：这里自己建客户端、系统代理只在启动时读一次，CC-Box 运行中打开代理后
 /// 刷新令牌一直直连 `auth.openai.com` 超时，每笔对话要等一分钟以上才报 `codex_oauth.network_error`
 pub struct HttpClients {
-    upstream: crate::provider_proxy::forward::UpstreamClients,
+    gateway: std::sync::Arc<crate::net::Gateway>,
 }
 
 impl Default for HttpClients {
@@ -86,13 +85,11 @@ impl Default for HttpClients {
 
 impl HttpClients {
     pub fn new() -> Self {
-        Self {
-            upstream: crate::provider_proxy::forward::UpstreamClients::new(),
-        }
+        Self { gateway: crate::net::global() }
     }
 
     async fn post_form(&self, url: &str, form: &[(&str, &str)]) -> Result<reqwest::Response, HttpFailure> {
-        self.upstream
+        self.gateway
             .send(url, |client| {
                 client
                     .post(url)

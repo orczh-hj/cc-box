@@ -416,6 +416,7 @@ dependencies = [
  "chrono",
  "dirs 5.0.1",
  "encoding_rs",
+ "futures-executor",
  "futures-util",
  "hostname",
  "libc",

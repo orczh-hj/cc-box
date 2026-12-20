@@ -138,45 +138,18 @@ impl McpHttpClient {
     pub async fn get_server_detail(&mut self) -> Result<McpServerDetail, String> {
         log::debug!("Fetching HTTP server detail: {}", self.url);
 
-        // 直连优先（系统代理常把国内端点路由到远端节点导致握手被掐断），
-        // 失败再走系统代理兜底（GitHub 等需要代理的端点）
-        let direct = reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .no_proxy()
-            .build()
-            .map_err(|e| {
-                let msg = format!("Failed to build HTTP client: {}", e);
-                log::error!("{}", msg);
-                msg
-            })?;
-
-        match self.fetch_detail_with(&direct).await {
-            Ok(detail) => Ok(detail),
-            Err(direct_err) => {
-                log::warn!(
-                    "HTTP direct fetch failed for {} ({}), retrying via system proxy",
-                    self.url,
-                    direct_err
-                );
-                let via_proxy = reqwest::Client::builder()
-                    .timeout(Duration::from_secs(10))
-                    .build()
-                    .map_err(|e| e.to_string())?;
-                self.request_id = 0;
-                self.fetch_detail_with(&via_proxy).await.map_err(|e| {
-                    log::error!("HTTP fetch failed for {}: {} (direct: {})", self.url, e, direct_err);
-                    e
-                })
-            }
-        }
+        // 选路（直连 / 系统代理）由出站网关按主机决定，见 `crate::net`
+        self.fetch_detail().await.map_err(|e| {
+            log::error!("HTTP fetch failed for {}: {}", self.url, e);
+            e
+        })
     }
 
-    async fn fetch_detail_with(&mut self, client: &reqwest::Client) -> Result<McpServerDetail, String> {
+    async fn fetch_detail(&mut self) -> Result<McpServerDetail, String> {
 
         // 1. Initialize
         let init_response = self
             .send_request(
-                &client,
                 "initialize",
                 Some(serde_json::json!({
                     "protocolVersion": "2024-11-05",
@@ -206,7 +179,7 @@ impl McpHttpClient {
         );
 
         // 2. 发送 initialized 通知（无响应）
-        self.send_notification(&client, "notifications/initialized")
+        self.send_notification("notifications/initialized")
             .await
             .map_err(|e| {
                 log::error!("HTTP initialized notification failed for {}: {}", self.url, e);
@@ -215,7 +188,7 @@ impl McpHttpClient {
 
         // 3. 列出工具
         let tools = if capabilities.tools {
-            let tools_response = self.send_request(&client, "tools/list", None).await.map_err(|e| {
+            let tools_response = self.send_request("tools/list", None).await.map_err(|e| {
                 log::error!("HTTP tools/list failed for {}: {}", self.url, e);
                 e
             })?;
@@ -226,7 +199,7 @@ impl McpHttpClient {
 
         // 4. 列出 prompts
         let prompts = if capabilities.prompts {
-            let prompts_response = self.send_request(&client, "prompts/list", None).await.map_err(|e| {
+            let prompts_response = self.send_request("prompts/list", None).await.map_err(|e| {
                 log::error!("HTTP prompts/list failed for {}: {}", self.url, e);
                 e
             })?;
@@ -237,7 +210,7 @@ impl McpHttpClient {
 
         // 5. 列出 resources
         let resources = if capabilities.resources {
-            let resources_response = self.send_request(&client, "resources/list", None).await.map_err(|e| {
+            let resources_response = self.send_request("resources/list", None).await.map_err(|e| {
                 log::error!("HTTP resources/list failed for {}: {}", self.url, e);
                 e
             })?;
@@ -261,7 +234,6 @@ impl McpHttpClient {
 
     async fn send_request(
         &mut self,
-        client: &reqwest::Client,
         method: &str,
         params: Option<serde_json::Value>,
     ) -> Result<JsonRpcResponse, String> {
@@ -272,22 +244,24 @@ impl McpHttpClient {
             params,
         };
 
-        let mut req = client
-            .post(&self.url)
-            .header("Content-Type", "application/json")
-            .header("Accept", "application/json,text/event-stream")
-            .header("MCP-Protocol-Version", "2024-11-05")
-            .json(&request);
+        let response = crate::net::global()
+            .send(&self.url, |client| {
+                let mut req = client
+                    .post(&self.url)
+                    .timeout(Duration::from_secs(10))
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/json,text/event-stream")
+                    .header("MCP-Protocol-Version", "2024-11-05")
+                    .json(&request);
 
-        // 添加自定义 headers
-        if let Some(headers) = &self.headers {
-            for (key, value) in headers {
-                req = req.header(key, value);
-            }
-        }
-
-        let response = req
-            .send()
+                // 添加自定义 headers
+                if let Some(headers) = &self.headers {
+                    for (key, value) in headers {
+                        req = req.header(key, value);
+                    }
+                }
+                req
+            })
             .await
             .map_err(|e| format!("HTTP request failed: {}", e))?;
 
@@ -323,11 +297,7 @@ impl McpHttpClient {
         }
     }
 
-    async fn send_notification(
-        &self,
-        client: &reqwest::Client,
-        method: &str,
-    ) -> Result<(), String> {
+    async fn send_notification(&self, method: &str) -> Result<(), String> {
         let request = JsonRpcRequest {
             jsonrpc: "2.0".to_string(),
             id: 0, // notifications 不需要 id
@@ -335,21 +305,24 @@ impl McpHttpClient {
             params: None,
         };
 
-        let mut req = client
-            .post(&self.url)
-            .header("Content-Type", "application/json")
-            .header("Accept", "application/json,text/event-stream")
-            .header("MCP-Protocol-Version", "2024-11-05")
-            .json(&request);
+        crate::net::global()
+            .send(&self.url, |client| {
+                let mut req = client
+                    .post(&self.url)
+                    .timeout(Duration::from_secs(10))
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/json,text/event-stream")
+                    .header("MCP-Protocol-Version", "2024-11-05")
+                    .json(&request);
 
-        // 添加自定义 headers
-        if let Some(headers) = &self.headers {
-            for (key, value) in headers {
-                req = req.header(key, value);
-            }
-        }
-
-        req.send()
+                // 添加自定义 headers
+                if let Some(headers) = &self.headers {
+                    for (key, value) in headers {
+                        req = req.header(key, value);
+                    }
+                }
+                req
+            })
             .await
             .map_err(|e| format!("Notification failed: {}", e))?;
 

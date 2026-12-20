@@ -20,16 +20,11 @@ use tauri::{AppHandle, Emitter};
 /// OSS 配置
 const OSS_BASE_URL: &str = "https://cc-box.oss-cn-beijing.aliyuncs.com";
 
-/// 构建直连 OSS 的 HTTP 客户端。
-///
-/// OSS 为国内资源，必须绕过所有代理（系统代理 + 环境变量）：
-/// reqwest 默认读系统代理，当 Clash Verge 等代理工具退出后系统代理设置
-/// 残留指向已死端口时，请求会以「unexpected EOF during handshake」失败。
-fn oss_client(timeout: std::time::Duration) -> reqwest::Result<reqwest::blocking::Client> {
-    reqwest::blocking::Client::builder()
-        .timeout(timeout)
-        .no_proxy()
-        .build()
+/// 向 OSS 发 GET。国内资源，经出站网关默认先直连（`crate::net`）：
+/// Clash Verge 等代理工具退出后系统代理设置残留指向已死端口时，直连不受影响；
+/// 真连不上才换系统代理那条路。`timeout` 覆盖整个请求（含读响应体）
+fn oss_get(url: &str, timeout: std::time::Duration) -> reqwest::Result<reqwest::blocking::Response> {
+    crate::net::global().send_blocking(url, |client| client.get(url).timeout(timeout))
 }
 
 /// 正在进行的 Claude 历史版本下载：version → 取消标志
@@ -188,14 +183,7 @@ fn download_file(
     emit_progress(app, item, "downloading", 0, "开始下载...");
 
     // 显式超时，避免网络挂起时前端 invoke 永久 pending
-    let client = oss_client(std::time::Duration::from_secs(600))
-        .map_err(|e| {
-            let msg = format!("构建 HTTP 客户端失败：{}", e);
-            emit_progress(app, item, "error", 0, msg.as_str());
-            io::Error::new(io::ErrorKind::Other, msg)
-        })?;
-
-    let mut response = client.get(url).send().map_err(|e| {
+    let mut response = oss_get(url, std::time::Duration::from_secs(600)).map_err(|e| {
         let msg = format!("请求失败：{}", e);
         emit_progress(app, item, "error", 0, msg.as_str());
         io::Error::new(io::ErrorKind::Other, msg)
@@ -272,12 +260,8 @@ fn fetch_claude_latest() -> io::Result<ClaudeLatestInfo> {
     let url = format!("{}/deps/claude/latest.json", OSS_BASE_URL);
     log::debug!("Fetching Claude latest.json from {}", url);
 
-    let client = oss_client(std::time::Duration::from_secs(15))
-        .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?;
-    let response = client
-        .get(&url)
-        .send()
-        .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?;
+    let response =
+        oss_get(&url, std::time::Duration::from_secs(15)).map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?;
 
     if !response.status().is_success() {
         return Err(io::Error::new(
@@ -481,12 +465,8 @@ fn fetch_git_latest() -> io::Result<GitLatestInfo> {
     let url = format!("{}/deps/git/latest.json", OSS_BASE_URL);
     log::debug!("Fetching Git latest.json from {}", url);
 
-    let client = oss_client(std::time::Duration::from_secs(15))
-        .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?;
-    let response = client
-        .get(&url)
-        .send()
-        .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?;
+    let response =
+        oss_get(&url, std::time::Duration::from_secs(15)).map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?;
 
     if !response.status().is_success() {
         return Err(io::Error::new(
@@ -1295,13 +1275,8 @@ fn fetch_claude_versions() -> io::Result<ClaudeVersions> {
     log::debug!("Fetching Claude versions.json from {}", url);
 
     // 显式设置 15 秒超时，避免网络挂起导致前端 invoke 永久 pending
-    let client = oss_client(std::time::Duration::from_secs(15))
-        .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?;
-
-    let response = client
-        .get(&url)
-        .send()
-        .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?;
+    let response =
+        oss_get(&url, std::time::Duration::from_secs(15)).map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?;
 
     if !response.status().is_success() {
         return Err(io::Error::new(
@@ -1382,11 +1357,7 @@ pub async fn download_claude_version(
     // 拉取 versions.json
     let versions = tokio::task::spawn_blocking(|| {
         let url = format!("{}/deps/claude/versions.json", OSS_BASE_URL);
-        let client = oss_client(std::time::Duration::from_secs(15))
-            .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
-        let resp = client
-            .get(&url)
-            .send()
+        let resp = oss_get(&url, std::time::Duration::from_secs(15))
             .map_err(|e| format!("Failed to fetch versions.json: {}", e))?;
         if !resp.status().is_success() {
             return Err(format!("HTTP error: {}", resp.status()));

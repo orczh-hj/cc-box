@@ -28,8 +28,6 @@ pub use routes::{ActivationSnapshot, ProxyRoute};
 pub use server::ProxyCore;
 
 pub const STATE_FILE: &str = "provider_proxy_state.json";
-/// 每个上游主机走得通的路（直连 / 系统代理），跨重启保留
-pub const ROUTES_FILE: &str = "provider_proxy_routes.json";
 /// 请求体上限（带图片 / 大工具 schema 的 Claude Code 请求可以很大）
 pub const MAX_REQUEST_BYTES: usize = 32 * 1024 * 1024;
 /// 首次启动由系统分配端口；之后每次重启都重绑上次写入 Claude settings 的那个端口
@@ -139,10 +137,7 @@ impl ProviderProxy {
 
         let core = Arc::new(ProxyCore {
             routes: parking_lot::Mutex::new(routes),
-            clients: forward::UpstreamClients::with_options(
-                options.codex_backend.clone(),
-                Some(config_dir.as_ref().join(ROUTES_FILE)),
-            ),
+            clients: forward::UpstreamClients::shared(options.codex_backend.clone()),
             codex,
         });
         let app = server::router(Arc::clone(&core), options.max_body);
