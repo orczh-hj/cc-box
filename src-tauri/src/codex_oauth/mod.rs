@@ -29,8 +29,8 @@ pub use browser::{authorize_url, parse_callback};
 pub use store::StoredAccount;
 pub use token::OAuthEndpoints;
 
-/// 风险确认版本：风险文案有实质变化时递增，旧确认自动失效。
-/// 启动登录必须带上与当前版本一致的 `risk_version`（前端把用户看到的版本回传）
+/// 风险提示版本：面板不再要求勾选确认，但仍回传它——提示有实质变化时递增，旧前端即被拒绝启动。
+/// 启动登录必须带上与当前版本一致的 `risk_version`
 pub const CODEX_OAUTH_RISK_VERSION: u32 = 1;
 /// 回调固定端口：`redirect_uri` 是注册在 OpenAI 那边的常量，不能改
 pub const CODEX_OAUTH_CALLBACK_PORT: u16 = 1455;

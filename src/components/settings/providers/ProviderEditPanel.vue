@@ -39,10 +39,9 @@
         </div>
       </div>
 
-      <!-- ChatGPT 订阅：不用 API Key，登录状态由 Broker 管理 -->
+      <!-- ChatGPT 订阅：不用 API Key，登录状态由 Broker 管理。未登录时只有一个登录按钮（与 cc-switch 一致），不设风险勾选 -->
       <div v-if="isCodex" class="config-section codex-section">
         <h3 class="section-title">{{ t('codexOauthTitle') }}</h3>
-        <p class="json-hint">{{ t('codexOauthDesc') }}</p>
         <template v-if="codex?.status.loggedIn">
           <div class="form-row">
             <label class="form-label">{{ t('codexOauthAccount') }}</label>
@@ -54,26 +53,21 @@
           <p v-if="codex?.status.needsRelogin" class="json-hint hint-warn">{{ t('codexOauthNeedsRelogin') }}</p>
         </template>
         <template v-else-if="codex?.status.flow || codex?.flowUrl">
-          <p class="json-hint">{{ t('codexOauthFlowPending') }}</p>
-          <div v-if="codex?.flowUrl" class="url-row">
-            <a class="url-text auth-link" :href="codex?.flowUrl" target="_blank" rel="noopener noreferrer">{{ t('codexOauthOpenLink') }}</a>
+          <div class="codex-pending-row">
+            <span class="codex-pending-text">{{ t('codexOauthFlowPending') }}</span>
+            <button class="btn-secondary-sm" @click="codex?.cancel()">{{ t('codexOauthCancelFlow') }}</button>
           </div>
+          <!-- 远程页面：回调指向宿主机，授权链接要在那台电脑上打开；桌面端系统浏览器没自动打开时也从这里进 -->
+          <a v-if="codex?.flowUrl" class="auth-link" :href="codex?.flowUrl" target="_blank" rel="noopener noreferrer">
+            {{ t(isTauriEnv ? 'codexOauthOpenLinkFallback' : 'codexOauthOpenLink') }}
+          </a>
           <p v-if="!isTauriEnv" class="json-hint hint-warn">{{ t('codexOauthRemoteHint') }}</p>
-          <button class="btn-secondary-sm" @click="codex?.cancel()">{{ t('codexOauthCancelFlow') }}</button>
         </template>
         <template v-else>
-          <div class="risk-notice">{{ t('codexOauthRiskNotice') }}</div>
-          <label class="toggle-row">
-            <input type="checkbox" v-model="riskAccepted" class="toggle-checkbox risk-accept" />
-            <span class="toggle-label">{{ t('codexOauthRiskAccept') }}</span>
-          </label>
-          <button
-            class="btn-secondary-sm login-btn"
-            :disabled="!riskAccepted || codex?.starting"
-            @click="handleLogin"
-          >
+          <button class="login-btn" :disabled="codex?.starting" @click="handleLogin">
             {{ codex?.starting ? t('codexOauthStarting') : t('codexOauthLogin') }}
           </button>
+          <p class="json-hint">{{ t('codexOauthRiskNotice') }}</p>
         </template>
         <p v-if="codex?.error" class="json-hint hint-warn">{{ codexErrorText }}</p>
       </div>
@@ -233,7 +227,7 @@ import { EditorView } from '@codemirror/view'
 import { useAppStore } from '@/stores/app'
 import { useCodexOauthStore } from '@/stores/codex-oauth'
 import { fetchProviderModels } from '@/api/provider'
-import { isTauriEnv } from '@/api/platform'
+import { isTauriEnv, openExternal } from '@/api/platform'
 import { PROVIDER_API_FORMATS, normalizeApiFormat } from '@/config/providerApiFormats'
 import { CODEX_OAUTH_RISK_VERSION } from '@/config/codexOauth'
 import { providerErrorKey, providerErrorText } from '@/utils/provider-errors'
@@ -604,7 +598,6 @@ async function fetchModelList() {
 
 // ---- ChatGPT 订阅：登录状态在 store 里（Broker 单点执行）；非 ChatGPT 的 Provider 不碰这个 store ----
 const codex = computed(() => (isCodex.value ? useCodexOauthStore() : null))
-const riskAccepted = ref(false)
 const codexErrorText = computed(() => {
   const code = codex.value?.error
   if (!code) return ''
@@ -612,13 +605,14 @@ const codexErrorText = computed(() => {
   return typeof te === 'function' && te(key) ? t(key) : code
 })
 
-/** 启动登录并拿到授权链接：桌面端直接在浏览器打开；远程页面只展示链接（回调是宿主机的 localhost） */
+/** 启动登录并拿到授权链接：桌面端交给系统浏览器（与 cc-switch 同一方式）；
+ * 远程页面只展示链接（回调是宿主机的 localhost） */
 async function handleLogin() {
   const store = codex.value
-  if (!store || !riskAccepted.value) return
+  if (!store) return
   try {
     const url = await store.start(CODEX_OAUTH_RISK_VERSION)
-    if (isTauriEnv) window.open(url, '_blank', 'noopener,noreferrer')
+    if (isTauriEnv) openExternal(url)
   } catch {
     // 错误码已在 store 里，模板按码渲染
   }
@@ -729,28 +723,41 @@ function handleSave() {
 
 .config-section { margin-bottom: 20px; }
 
-.risk-notice {
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--text-secondary);
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-md);
-  padding: 10px 12px;
-  margin: 0 0 10px 0;
+/* ChatGPT 登录：通栏主按钮（与「保存」同款），风险提示只是一行小字 */
+.login-btn {
+  width: 100%;
+  padding: 10px 20px;
+  background: var(--accent-primary);
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+  font-family: var(--font-sans);
+}
+.login-btn:hover { opacity: 0.9; }
+.login-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.codex-pending-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 
-.fetch-error {
-  font-size: 12px;
-  color: var(--status-error, #ef4444);
-  max-width: 360px;
+.codex-pending-text {
+  font-size: 13px;
+  color: var(--text-primary);
 }
 
 .auth-link {
-  color: var(--accent-color);
+  display: inline-block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
   text-decoration: underline;
-  word-break: break-all;
 }
+.auth-link:hover { color: var(--accent-color); }
 .section-title {
   font-size: 13px;
   font-weight: 600;

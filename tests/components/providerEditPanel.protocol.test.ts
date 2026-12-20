@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   fetchModels: vi.fn(),
   isTauriEnv: true,
   open: vi.fn(),
+  openExternal: vi.fn(),
 }))
 
 // ChatGPT 登录 store 的替身：面板只读 status / flowUrl / starting / error，调用 start / cancel / logout / load
@@ -61,6 +62,7 @@ vi.mock('@/api/platform', () => ({
   get isTauriEnv() {
     return mocks.isTauriEnv
   },
+  openExternal: mocks.openExternal,
 }))
 
 import ProviderEditPanel from '@/components/settings/providers/ProviderEditPanel.vue'
@@ -122,6 +124,7 @@ beforeEach(() => {
   codexState.logout.mockReset()
   codexState.load.mockReset()
   mocks.open.mockReset()
+  mocks.openExternal.mockReset()
   window.open = mocks.open as unknown as typeof window.open
 })
 
@@ -207,8 +210,8 @@ describe('ProviderEditPanel 敏感变量', () => {
   })
 })
 
-// ChatGPT 订阅：没有 Key / 地址行，协议固定；登录必须先勾选风险确认；
-// 桌面端登录成功后直接在浏览器打开授权链接，已登录显示账号并可退出
+// ChatGPT 订阅：没有 Key / 地址行，协议固定；未登录时只有一个登录按钮，不需要先勾选风险确认；
+// 桌面端点登录后把授权链接交给系统浏览器，已登录显示账号并可退出
 describe('ProviderEditPanel ChatGPT 登录', () => {
   const codexProvider = () =>
     makeProvider({
@@ -230,20 +233,25 @@ describe('ProviderEditPanel ChatGPT 登录', () => {
     expect(labels).not.toContain('ANTHROPIC_BASE_URL')
     expect(labels).toContain('ANTHROPIC_MODEL')
     expect((wrapper.find('.protocol-select').element as HTMLSelectElement).disabled).toBe(true)
+
+    // 没有风险勾选框；风险提示收成一行小字
+    expect(wrapper.find('.risk-accept').exists()).toBe(false)
     expect(wrapper.find('.codex-section').text()).toContain('codexOauthRiskNotice')
 
     const login = wrapper.find('.login-btn')
-    expect((login.element as HTMLButtonElement).disabled).toBe(true)
-    const accept = wrapper.find('.risk-accept')
-    ;(accept.element as HTMLInputElement).checked = true
-    await accept.trigger('change')
-    expect((wrapper.find('.login-btn').element as HTMLButtonElement).disabled).toBe(false)
+    expect((login.element as HTMLButtonElement).disabled).toBe(false)
 
     await wrapper.find('.login-btn').trigger('click')
     await nextTick()
     expect(codexState.start).toHaveBeenCalledWith(1)
     await nextTick()
-    expect(mocks.open).toHaveBeenCalledWith('https://auth.openai.com/oauth/authorize?state=s', '_blank', 'noopener,noreferrer')
+    // 桌面：授权链接交给系统浏览器，不在当前窗口里 window.open
+    expect(mocks.openExternal).toHaveBeenCalledWith('https://auth.openai.com/oauth/authorize?state=s')
+    expect(mocks.open).not.toHaveBeenCalled()
+    // 等待期间只留一行状态 + 取消，外加一个「浏览器没打开」时的兜底链接
+    expect(wrapper.find('.codex-section').text()).toContain('codexOauthFlowPending')
+    expect(wrapper.find('.auth-link').text()).toBe('codexOauthOpenLinkFallback')
+    expect(wrapper.find('.codex-section .btn-secondary-sm').text()).toBe('codexOauthCancelFlow')
   })
 
   // 远程 Web UI：不在当前（手机）浏览器打开授权链接——回调是宿主机的 localhost；显示链接与提示
@@ -254,12 +262,10 @@ describe('ProviderEditPanel ChatGPT 登录', () => {
       return codexState.flowUrl
     })
     const wrapper = await mountPanel(codexProvider())
-    ;(wrapper.find('.risk-accept').element as HTMLInputElement).checked = true
-    await wrapper.find('.risk-accept').trigger('change')
     await wrapper.find('.login-btn').trigger('click')
     await nextTick()
     await nextTick()
-    expect(mocks.open).not.toHaveBeenCalled()
+    expect(mocks.openExternal).not.toHaveBeenCalled()
     const link = wrapper.find('.auth-link')
     expect(link.exists()).toBe(true)
     expect(link.attributes('href')).toBe('https://auth.openai.com/oauth/authorize?state=s')

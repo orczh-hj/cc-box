@@ -296,7 +296,9 @@ ProviderEditPanel 的 `jsonContent` 持有当前展示内容：
 
 - 浏览器授权码 + PKCE（S256）+ 固定回调 `http://localhost:1455/auth/callback`，与官方 Codex 客户端同一流程；**不依赖 Codex CLI**，不读写 `~/.codex/`
 - 单账号。管理器只在 Broker 进程里；GUI 经 IPC `codexOauthStatus` / `codexOauthStart{riskVersion}` / `codexOauthPoll{flowId}` / `codexOauthCancel{flowId}` / `codexOauthLogout`，命令同名（`codex_oauth_*`）。登录状态变化时广播 `state-changed(providers)`，各端重新拉取
-- 启动前必须确认风险提示：前端回传 `riskVersion`，与后端 `CODEX_OAUTH_RISK_VERSION` 不一致拒绝（`codex_oauth.risk_not_confirmed`）。文案有实质变化时两端一起递增（`src/config/codexOauth.ts` 与 Rust 常量）
+- 登录区块与 cc-switch 保持同样简洁：未登录时只有一个通栏的「登录 ChatGPT」按钮，风险提示是按钮下的一行小字，**没有勾选确认**。前端仍回传 `riskVersion`，与后端 `CODEX_OAUTH_RISK_VERSION` 不一致即拒绝（`codex_oauth.risk_not_confirmed`）；提示有实质变化时两端一起递增（`src/config/codexOauth.ts` 与 Rust 常量），旧前端会被挡住
+- 打开授权页：桌面端用 `openExternal`（Tauri shell 插件，与 cc-switch 同一方式）交给系统浏览器，不在 WebView 里 `window.open`；等待期间只显示状态、「取消登录」和一个「浏览器没有打开？」的兜底小链接。远程网页上操作时回调指向宿主机，不开当前浏览器，只显示授权链接与远程提示
+- 授权链接的参数与 cc-switch 逐个一致（client_id、scope、回调地址、`codex_cli_simplified_flow=true` 等）；浏览器里要登录、点授权由 OpenAI 决定，没有能再省的做法。回调页文案中英各一行（浏览器语言未知）
 - 后端不打开浏览器，只返回授权链接：桌面端前端 `window.open`；远程 Web UI 只展示链接并提示在**宿主机**浏览器打开（回调是宿主机的 localhost）
 - 1455 被占 → `codex_oauth.callback_port_busy`，不换端口；流程 15 分钟过期；回调严格校验 state、只消费一次；用户拒绝 → `codex_oauth.denied`
 - 落盘 `~/.cc-box/codex_oauth_auth.json`（Unix 0600）：本地账号 UUID、工作区 ID、邮箱、refresh token、id token、`protection: "plain"`；**access token 只在内存**。退出登录清令牌、保留账号 UUID

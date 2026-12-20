@@ -74,35 +74,27 @@ const NO_STORE: [(header::HeaderName, header::HeaderValue); 2] = [
     (header::REFERRER_POLICY, header::HeaderValue::from_static("no-referrer")),
 ];
 
+// 回调页给用户看的文字：浏览器语言未知，中英各一行（`&str` 响应体默认 text/plain; charset=utf-8）
+const MSG_INVALID: &str = "登录回调无效，请返回 CC-Box 重试。\nInvalid login callback. Return to CC-Box and try again.";
+const MSG_CONSUMED: &str =
+    "这次登录的回调已经接收过了。\nThis login callback has already been received.";
+const MSG_RECEIVED: &str =
+    "已收到授权，请返回 CC-Box 完成登录。\nAuthorization received. Return to CC-Box to finish signing in.";
+const MSG_DENIED: &str =
+    "授权已被拒绝，请返回 CC-Box 重试。\nAuthorization was denied. Return to CC-Box to try again.";
+
 async fn callback(State(state): State<CallbackState>, RawQuery(query): RawQuery) -> impl IntoResponse {
     let parsed = match parse_callback(query.as_deref().unwrap_or_default(), &state.expected_state) {
         Ok(parsed) => parsed,
-        Err(()) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                NO_STORE,
-                "Invalid login callback. Return to CC-Box and try again.",
-            );
-        }
+        Err(()) => return (StatusCode::BAD_REQUEST, NO_STORE, MSG_INVALID),
     };
     if state.consumed.swap(true, Ordering::SeqCst) {
-        return (
-            StatusCode::CONFLICT,
-            NO_STORE,
-            "This login callback has already been received.",
-        );
+        return (StatusCode::CONFLICT, NO_STORE, MSG_CONSUMED);
     }
     let success = parsed.is_ok();
     let _ = state.result.send(parsed);
-    (
-        StatusCode::OK,
-        NO_STORE,
-        if success {
-            "Authorization received. Return to CC-Box to finish signing in."
-        } else {
-            "Authorization was denied. Return to CC-Box to try again."
-        },
-    )
+    let body = if success { MSG_RECEIVED } else { MSG_DENIED };
+    (StatusCode::OK, NO_STORE, body)
 }
 
 /// 回调服务：`GET /auth/callback`
