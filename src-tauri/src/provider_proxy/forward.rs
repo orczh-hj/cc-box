@@ -276,7 +276,11 @@ pub async fn forward(
     }
 
     let mut bridge = make_bridge(resolved.protocol, &model);
-    if content_type.contains("text/event-stream") {
+    // 是否按事件流处理不能只看 Content-Type：ChatGPT Codex 后端的流式响应不标类型（真机：200、
+    // content-type 空、正文 `event: response.created`），当成 JSON 整体读会等到流结束才报错。
+    // 与 cc-switch 同一规则：能到这里的都是流式请求，上游没有明确标 JSON 就按事件流桥接
+    let explicit_json = content_type.contains("application/json") || content_type.ends_with("+json");
+    if !explicit_json {
         let stream = bridge_to_stream(response.bytes_stream(), bridge);
         return Response::builder()
             .status(StatusCode::OK)

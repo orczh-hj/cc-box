@@ -524,3 +524,22 @@ async fn ProxyServer_ProtocolTargets_011() {
     assert_eq!(last(&gemini_reqs).body["contents"][0]["parts"][0]["text"], json!("Hello"));
     proxy.shutdown().await;
 }
+
+// 上游回了事件流但没标 Content-Type（ChatGPT Codex 后端真机如此：200、无类型、正文 `event: response.created`）：
+// 仍按事件流桥接。历史 bug：只看 Content-Type 判流式，这种响应被当成 JSON 整体读，等流结束才报
+// 502 `upstream.invalid_response`
+#[tokio::test]
+async fn ProxyServer_SseWithoutContentType_012() {
+    let dir = tempfile::tempdir().unwrap();
+    let responses_sse = "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"model\":\"gpt-5.6-sol\"}}\n\nevent: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[]}}\n\nevent: response.content_part.added\ndata: {\"type\":\"response.content_part.added\",\"item_id\":\"msg_1\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"text\":\"\"}}\n\nevent: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"output_index\":0,\"content_index\":0,\"delta\":\"Hi\"}\n\nevent: response.output_text.done\ndata: {\"type\":\"response.output_text.done\",\"item_id\":\"msg_1\",\"output_index\":0,\"content_index\":0,\"text\":\"Hi\"}\n\nevent: response.content_part.done\ndata: {\"type\":\"response.content_part.done\",\"item_id\":\"msg_1\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"text\":\"Hi\"}}\n\nevent: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Hi\"}]}}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":5,\"output_tokens\":1}}}\n\n";
+    let (responses, _) = spawn_upstream(Box::new(move |_| (200, "", responses_sse.to_string()))).await;
+    let proxy = start(dir.path(), 1 << 20, no_rebuild()).await;
+    let route = proxy.activate(snapshot("resp", ProviderProtocol::OpenAiResponses, &responses, "sk-resp", "d2")).await.unwrap();
+
+    let (status, content_type, text) = post_messages(&route.base_url, Some(&route.local_token), client_request("gpt-5.6-sol")).await;
+    assert_eq!(status, 200, "{text}");
+    assert!(content_type.starts_with("text/event-stream"), "{content_type}");
+    assert_eq!(names(&text), LIFECYCLE.to_vec(), "{text}");
+    assert!(events(&text).iter().any(|(_, data)| data["delta"]["text"] == json!("Hi")), "{text}");
+    proxy.shutdown().await;
+}
