@@ -165,9 +165,14 @@ fn upstream_message(body: &str) -> String {
         .unwrap_or_else(|| body.trim().to_string())
 }
 
-/// 客户端期待的是 SSE：stream 必须是 true 或缺省（Claude Code 永远流式）
-fn wants_stream(body: &Value) -> bool {
-    body.get("stream").and_then(Value::as_bool).unwrap_or(true)
+/// 客户端要流式还是一次性 JSON。Anthropic SDK 发非流式请求时请求体里没有 `stream` 字段，
+/// 所以缺省不能当流式（历史 bug：Claude Code 的模型验证因此拿到事件流，SDK 读 usage 报
+/// `undefined is not an object`）。规则与 cc-switch 一致：`stream` 写了听它的，没写看 `Accept`
+fn wants_stream(body: &Value, accept: Option<&str>) -> bool {
+    match body.get("stream").and_then(Value::as_bool) {
+        Some(stream) => stream,
+        None => accept.is_some_and(|accept| accept.to_ascii_lowercase().contains("text/event-stream")),
+    }
 }
 
 fn make_bridge(protocol: ProviderProtocol, model: &str) -> Box<dyn StreamBridge + Send> {
@@ -179,12 +184,13 @@ fn make_bridge(protocol: ProviderProtocol, model: &str) -> Box<dyn StreamBridge 
     }
 }
 
-/// 一次请求的完整转发
+/// 一次请求的完整转发。`accept` 是客户端的 `Accept` 头：请求体没写 `stream` 时据此判断要不要流式
 pub async fn forward(
     clients: &UpstreamClients,
     snapshot: &ActivationSnapshot,
     codex: Option<&CodexOAuthManager>,
     body: Value,
+    accept: Option<&str>,
 ) -> Response {
     let resolved: &ResolvedProvider = &snapshot.resolved;
     // 请求没带模型（探测）时用 Provider 配置的默认模型
@@ -196,8 +202,8 @@ pub async fn forward(
         .to_string();
 
     // 客户端要流式还是一次性 JSON。非流式不能拒绝：Claude Code 的模型验证（`/model <名字>`）发
-    // `stream: false`、`max_tokens: 1`，并直接读 `usage.input_tokens`
-    let streaming = wants_stream(&body);
+    // `max_tokens: 1` 的非流式请求，并直接读 `usage.input_tokens`
+    let streaming = wants_stream(&body, accept);
 
     // Codex 订阅：每个请求现取有效 access token
     let mut codex_access: Option<(String, String)> = None;

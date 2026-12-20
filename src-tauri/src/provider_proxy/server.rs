@@ -8,7 +8,7 @@ use std::sync::Arc;
 use axum::{
     body::Bytes,
     extract::{DefaultBodyLimit, Path, State},
-    http::HeaderMap,
+    http::{header, HeaderMap},
     response::Response,
     routing::post,
     Router,
@@ -80,7 +80,8 @@ async fn messages(State(core): State<Arc<ProxyCore>>, Path(route_id): Path<Strin
             );
         }
     };
-    forward(&core.clients, &snapshot, core.codex.as_deref(), body).await
+    let accept = headers.get(header::ACCEPT).and_then(|value| value.to_str().ok());
+    forward(&core.clients, &snapshot, core.codex.as_deref(), body, accept).await
 }
 
 async fn not_found() -> Response {

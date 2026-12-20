@@ -145,7 +145,7 @@ pub async fn test_connection(
         "stream": true,
         "messages": [ { "role": "user", "content": "Hi" } ]
     });
-    let response = super::forward::forward(clients, snapshot, codex, body).await;
+    let response = super::forward::forward(clients, snapshot, codex, body, Some("text/event-stream")).await;
     let status = response.status();
     let bytes = to_bytes(response.into_body(), MAX_PROBE_STREAM_BYTES).await.unwrap_or_default();
     let text = String::from_utf8_lossy(&bytes);

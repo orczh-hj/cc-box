@@ -569,3 +569,50 @@ async fn ProxyServer_NonStreamRequest_013() {
     assert_eq!(body["usage"]["output_tokens"], json!(1), "{text}");
     proxy.shutdown().await;
 }
+
+// Anthropic SDK 发非流式请求时请求体里没有 `stream` 字段：缺省不能当流式。
+// 规则与 cc-switch 一致——`stream` 写了听它的，没写看 `Accept`（要事件流才算流式），再没有就按非流式。
+// 历史 bug：缺省当流式，Claude Code 的模型验证拿到一段事件流文本，SDK 当成消息对象读 usage 报
+// `undefined is not an object (evaluating 'uo.usage.input_tokens')`
+#[tokio::test]
+async fn ProxyServer_StreamOmittedFollowsAccept_014() {
+    let dir = tempfile::tempdir().unwrap();
+    let (responses, _) = spawn_upstream(Box::new(move |_| (200, "", RESPONSES_SSE_HI.to_string()))).await;
+    let proxy = start(dir.path(), 1 << 20, no_rebuild()).await;
+    let route = proxy.activate(snapshot("resp", ProviderProtocol::OpenAiResponses, &responses, "sk-resp", "d2")).await.unwrap();
+
+    let mut request = client_request("gpt-5.6-sol");
+    request.as_object_mut().unwrap().remove("stream");
+    request["max_tokens"] = json!(1);
+    let send = |accept: Option<&str>| {
+        let mut http = http_client()
+            .post(format!("{}/v1/messages", route.base_url))
+            .header("x-api-key", &route.local_token)
+            .header("anthropic-version", "2023-06-01")
+            .json(&request);
+        if let Some(accept) = accept {
+            http = http.header("accept", accept);
+        }
+        http
+    };
+
+    for accept in [Some("application/json"), None] {
+        let response = send(accept).send().await.unwrap();
+        let status = response.status().as_u16();
+        let content_type = response.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+        let text = response.text().await.unwrap();
+        assert_eq!(status, 200, "accept={accept:?}: {text}");
+        assert!(content_type.starts_with("application/json"), "accept={accept:?}: {content_type}");
+        let body: Value = serde_json::from_str(&text).expect("a single JSON object");
+        assert_eq!(body["type"], json!("message"));
+        assert_eq!(body["content"], json!([{ "type": "text", "text": "Hi" }]));
+        assert_eq!(body["usage"]["input_tokens"], json!(5), "accept={accept:?}: {text}");
+    }
+
+    let response = send(Some("text/event-stream")).send().await.unwrap();
+    let content_type = response.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let text = response.text().await.unwrap();
+    assert!(content_type.starts_with("text/event-stream"), "{content_type}");
+    assert_eq!(names(&text), LIFECYCLE.to_vec(), "{text}");
+    proxy.shutdown().await;
+}
