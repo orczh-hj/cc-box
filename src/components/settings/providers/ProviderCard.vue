@@ -8,11 +8,8 @@
       <div class="provider-title-row">
         <span class="provider-name">{{ provider.name }}</span>
         <span class="active-badge" v-if="isActive">{{ t('activeBadge') }}</span>
-        <!-- 非 anthropic 协议：标出协议（请求经 CC-Box 本地代理转换） -->
-        <span
-          v-if="protocol !== 'anthropic'"
-          class="protocol-badge"
-        >{{ t('apiFormat_' + protocol) }}</span>
+        <!-- 经 CC-Box 本地代理转换协议的 Provider：只标「代理」，不暴露具体协议 -->
+        <span v-if="protocol !== 'anthropic'" class="protocol-badge">{{ t('proxyBadge') }}</span>
       </div>
       <span class="provider-notes" v-if="provider.notes">{{ provider.notes }}</span>
       <!-- ChatGPT 订阅：登录状态（不是 API Key） -->

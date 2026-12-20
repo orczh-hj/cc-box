@@ -841,6 +841,7 @@
   toggleStatusFailed: '切换状态失败',
   reactivateBtn: '重新激活',
   activeBadge: '使用中',
+  proxyBadge: '代理',
   editBtn: '编辑',
   testBtn: '测试',
   testingBtn: '测试中...',

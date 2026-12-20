@@ -841,6 +841,7 @@
   toggleStatusFailed: 'Failed to toggle status',
   reactivateBtn: 'Reactivate',
   activeBadge: 'Active',
+  proxyBadge: 'Proxy',
   editBtn: 'Edit',
   testBtn: 'Test',
   testingBtn: 'Testing...',

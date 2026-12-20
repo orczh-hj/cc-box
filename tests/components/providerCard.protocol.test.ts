@@ -41,7 +41,7 @@ beforeEach(() => {
   mocks.status.email = null
 })
 
-// anthropic 协议不标；其余三种协议在卡片上标出协议名
+// anthropic 协议不标；经本地代理的协议统一只标「代理」，不暴露具体协议名
 describe('ProviderCard 协议标识', () => {
   it('ProviderCard_ProtocolBadge_001', async () => {
     expect((await mountCard(makeProvider())).find('.protocol-badge').exists()).toBe(false)
@@ -49,7 +49,7 @@ describe('ProviderCard 协议标识', () => {
     for (const apiFormat of ['openai_chat', 'openai_responses', 'gemini_native']) {
       const badge = (await mountCard(makeProvider({ meta: { apiFormat } }))).find('.protocol-badge')
       expect(badge.exists(), apiFormat).toBe(true)
-      expect(badge.text()).toBe(`apiFormat_${apiFormat}`)
+      expect(badge.text(), apiFormat).toBe('proxyBadge')
     }
   })
 })
