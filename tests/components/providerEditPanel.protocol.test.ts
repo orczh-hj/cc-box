@@ -138,7 +138,7 @@ describe('ProviderEditPanel 协议字段', () => {
     })
     const wrapper = await mountPanel(provider)
 
-    expect(envLabels(wrapper)).toEqual(['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL'])
+    expect(envLabels(wrapper)).toEqual(['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_FABLE_MODEL'])
     expect((wrapper.find('.protocol-select').element as HTMLSelectElement).value).toBe('gemini_native')
     // Key 行是密码输入框，值是真实 Key
     const keyInput = wrapper.find('.env-row input.env-input')
@@ -155,7 +155,7 @@ describe('ProviderEditPanel 协议字段', () => {
   // 没有协议字段的旧 Provider：默认 anthropic + AUTH_TOKEN；保存不凭空写协议字段
   it('ProviderEditPanel_DefaultProtocol_002', async () => {
     const wrapper = await mountPanel()
-    expect(envLabels(wrapper)).toEqual(['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL'])
+    expect(envLabels(wrapper)).toEqual(['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_FABLE_MODEL'])
     expect((wrapper.find('.protocol-select').element as HTMLSelectElement).value).toBe('anthropic')
     const saved = await save(wrapper)
     expect(saved.meta?.apiFormat).toBeUndefined()
@@ -291,12 +291,17 @@ describe('ProviderEditPanel ChatGPT 登录', () => {
   })
 })
 
-// 拉模型列表：拉到的模型进 datalist（与已填的模型合并）；失败时输入框照常可手填并显示错误；
-// 未保存的新 Provider 不能拉（后端按已保存的配置请求）
+// 拉模型列表：拉到的模型直接列在按钮下方；先选中一个模型框再点列表里的模型，模型名填进那个框；
+// 输入框照常可手填；失败时显示错误；未保存的新 Provider 不能拉（后端按已保存的配置请求）
 describe('ProviderEditPanel 模型列表', () => {
+  const rowInput = (wrapper: ReturnType<typeof mount>, key: string) =>
+    wrapper.findAll('.env-row').find((row) => row.find('.env-key').text().includes(key))!.find('input.env-input')
+
   it('ProviderEditPanel_FetchModels_001', async () => {
     mocks.fetchModels.mockResolvedValue(['m-b', 'm-a'])
     const wrapper = await mountPanel()
+    // 没拉之前不显示列表
+    expect(wrapper.find('.model-list').exists()).toBe(false)
     const button = wrapper.find('.fetch-models')
     expect(button.exists(), 'fetch button rendered').toBe(true)
     expect(button.attributes('disabled'), 'fetch button enabled for a saved provider').toBeUndefined()
@@ -304,9 +309,52 @@ describe('ProviderEditPanel 模型列表', () => {
     await nextTick()
     await nextTick()
     expect(mocks.fetchModels).toHaveBeenCalledWith('p1')
-    const options = wrapper.findAll('datalist option').map((node) => node.attributes('value'))
-    expect(options).toEqual(['m-a', 'm-b', 'model-a', 'haiku', 'sonnet', 'opus'])
     expect(wrapper.find('.fetch-error').exists()).toBe(false)
+
+    // 拉到的模型按名称排序列出来；没选过模型框时目标是主模型，当前值不在列表里则没有高亮
+    const chips = () => wrapper.findAll('.model-chip').map((node) => node.text())
+    expect(chips()).toEqual(['m-a', 'm-b'])
+    expect(wrapper.find('.model-list-title').text()).toBe('availableModels')
+    expect(wrapper.findAll('.model-chip.current')).toHaveLength(0)
+
+    // 先选中 HAIKU 框，再点列表里的模型：填进 HAIKU 框，别的模型框不动
+    await rowInput(wrapper, 'ANTHROPIC_DEFAULT_HAIKU_MODEL').trigger('focus')
+    await wrapper.findAll('.model-chip')[0].trigger('click')
+    expect((rowInput(wrapper, 'ANTHROPIC_DEFAULT_HAIKU_MODEL').element as HTMLInputElement).value).toBe('m-a')
+    expect((rowInput(wrapper, 'ANTHROPIC_MODEL').element as HTMLInputElement).value).toBe('model-a')
+    expect((rowInput(wrapper, 'ANTHROPIC_DEFAULT_SONNET_MODEL').element as HTMLInputElement).value).toBe('sonnet')
+    // 高亮跟着「选中的框里现在是哪个模型」
+    expect(wrapper.findAll('.model-chip.current').map((node) => node.text())).toEqual(['m-a'])
+
+    // 换选 OPUS 框再点另一个模型
+    await rowInput(wrapper, 'ANTHROPIC_DEFAULT_OPUS_MODEL').trigger('focus')
+    await wrapper.findAll('.model-chip')[1].trigger('click')
+    expect((rowInput(wrapper, 'ANTHROPIC_DEFAULT_OPUS_MODEL').element as HTMLInputElement).value).toBe('m-b')
+    expect(wrapper.findAll('.model-chip.current').map((node) => node.text())).toEqual(['m-b'])
+
+    // 也能自己填：列表里没有的名字照样写进去
+    await rowInput(wrapper, 'ANTHROPIC_DEFAULT_SONNET_MODEL').setValue('my-own-model')
+    expect((rowInput(wrapper, 'ANTHROPIC_DEFAULT_SONNET_MODEL').element as HTMLInputElement).value).toBe('my-own-model')
+  })
+
+  // 模型框固定五行：主模型 + 四档默认模型（含 Claude Code 新增的 Fable），每行都是可自由填写的输入框
+  it('ProviderEditPanel_ModelRows_004', async () => {
+    const wrapper = await mountPanel()
+    expect(envLabels(wrapper)).toEqual([
+      'ANTHROPIC_AUTH_TOKEN',
+      'ANTHROPIC_BASE_URL',
+      'ANTHROPIC_MODEL',
+      'ANTHROPIC_DEFAULT_HAIKU_MODEL',
+      'ANTHROPIC_DEFAULT_SONNET_MODEL',
+      'ANTHROPIC_DEFAULT_OPUS_MODEL',
+      'ANTHROPIC_DEFAULT_FABLE_MODEL',
+    ])
+    // 没填过的 FABLE 行是空输入框；保存时不凭空写进配置
+    expect((rowInput(wrapper, 'ANTHROPIC_DEFAULT_FABLE_MODEL').element as HTMLInputElement).value).toBe('')
+    const saved = await save(wrapper)
+    expect(saved.settingsConfig.env.ANTHROPIC_DEFAULT_FABLE_MODEL).toBeUndefined()
+    await rowInput(wrapper, 'ANTHROPIC_DEFAULT_FABLE_MODEL').setValue('claude-fable-x')
+    expect((await save(wrapper)).settingsConfig.env.ANTHROPIC_DEFAULT_FABLE_MODEL).toBe('claude-fable-x')
   })
 
   it('ProviderEditPanel_FetchModelsError_002', async () => {
@@ -317,8 +365,9 @@ describe('ProviderEditPanel 模型列表', () => {
     await nextTick()
     expect(wrapper.find('.fetch-error').text()).toContain('providerError_upstream_http_error')
     expect(wrapper.findAll('input.env-input').length).toBeGreaterThan(0)
-    // 拉取失败：选项里只剩已填的模型值，输入框照常可手填
-    expect(wrapper.findAll('datalist option').map((node) => node.attributes('value'))).toEqual(['model-a', 'haiku', 'sonnet', 'opus'])
+    // 拉取失败：不显示「可用模型」列表，输入框照常可手填
+    expect(wrapper.find('.model-list').exists()).toBe(false)
+    expect(wrapper.findAll('.model-chip')).toHaveLength(0)
   })
 
   it('ProviderEditPanel_FetchModelsUnsaved_003', async () => {

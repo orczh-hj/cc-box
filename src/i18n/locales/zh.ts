@@ -708,6 +708,8 @@
   fetchModels: '拉取模型',
   fetchingModels: '拉取中…',
   fetchModelsSaveFirst: '保存后才能拉取模型列表',
+  availableModels: '可用模型（{count}）',
+  pickModelHint: '先选中一个模型框，再点模型，就填进去',
   codexOauthTitle: 'ChatGPT 账号',
   codexOauthAccount: '已登录',
   codexOauthLoggedIn: '已登录 ChatGPT',

@@ -260,13 +260,13 @@ describe('ProviderEditPanel 空 env 与并发状态', () => {
     expect(saved.settingsConfig.env.CUSTOM).toBe('x')
   })
 
-  // 缺失的必需 env 仍要展示输入行（空值不写入 JSON）
+  // 缺失的必需 env 仍要展示输入行（空值不写入 JSON）：Key、地址、主模型、四档默认模型
   it('ProviderEditPanel_ShowsRequiredEnvRows_001', async () => {
     const provider = makeProvider()
     provider.settingsConfig = { env: {} }
     const wrapper = await mountPanel(provider, { enabled: false, settings: {} })
 
-    expect(wrapper.findAll('.env-key').length).toBe(6)
+    expect(wrapper.findAll('.env-key').length).toBe(7)
   })
 
   // dirty 期间 common 变为 inactive：保存仍按打开时的 common 快照差分，

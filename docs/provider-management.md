@@ -282,6 +282,13 @@ ProviderEditPanel 的 `jsonContent` 持有当前展示内容：
 - 客户端要流式还是一次性 JSON（`forward` 的 `wants_stream`）：`stream` 写了听它的；没写看 `Accept`（含 `text/event-stream` 才算流式）；再没有按非流式。**缺省不能当流式**——Anthropic SDK 发非流式请求时请求体里没有 `stream` 字段，Claude Code 的模型验证（`/model <名字>`，`max_tokens: 1`）就是这种，回事件流会让 SDK 报 `undefined is not an object (evaluating 'uo.usage.input_tokens')`。规则与 cc-switch 一致；守卫测试 `ProxyServer_StreamOmittedFollowsAccept_014`
 - 非流式请求不拒绝：上游仍按流式拿，代理把事件流聚合成一条 Messages JSON（`aggregate_message_events`：`id` / `model` / `content` / `stop_reason` / `usage`，thinking 与 tool_use 分片归位；没有内容块时补一个空文本块）；流内 `error` 事件转成 502 错误体。守卫测试 `ProxyServer_NonStreamRequest_013`、`Aggregate_*`
 - 上游无视 stream 返回完整 JSON 时聚合成一次性事件流
+
+### 「拉取模型」与模型填写（ProviderEditPanel）
+
+- 模型框固定五行：`ANTHROPIC_MODEL` + `ANTHROPIC_DEFAULT_HAIKU_MODEL` / `SONNET` / `OPUS` / `FABLE`（Fable 是 Claude Code 后加的一档，`ANTHROPIC_DEFAULT_FABLE_MODEL`）。都是普通输入框，可自由填写；没填过的 Fable 行保存时不写进配置
+- 点「拉取模型」后，拉到的模型名排序列成「可用模型（N）」直接显示在按钮下方（原来只进输入框的原生候选，用户看不到有哪些模型）。交互：**先选中一个模型框，再点列表里的模型，模型名填进那个框**（`activeModelKey` 跟随输入框的焦点，没选过时是主模型；列表高亮的是选中框当前的值）。不做下拉框——用户确认列表就够了
+- 各协议返回的是一组模型名（`parse_model_list` 只取 `slug` / `id` / `model` / `name`），其余字段不用
+- 窄屏（≤768px，手机或桌面拉窄的窗口）：环境变量行的标签列固定 270px 放不下，改为标签独占一行、输入框换行占满（`.env-row` 的媒体查询）；`.env-input-wrap` / `.env-input` 带 `min-width: 0`，否则 flex 子项按内容宽撑出屏幕（历史 bug：手机上面板横向滚到 571px，输入框只露一半）
 - **是否按事件流桥接不看 `Content-Type`**：ChatGPT Codex 后端的流式响应是 200、无 `Content-Type`、正文 `event: response.created`（mac 真机取证）。只认 `text/event-stream` 会把它当 JSON 整体读，等流结束才报 502 `upstream.invalid_response`，Claude Code 表现为一直 `API error · Retrying`。规则与 cc-switch 一致：上游没有明确标 JSON（`application/json` / `+json`）就按事件流处理；守卫测试 `ProxyServer_SseWithoutContentType_012`
 - 2xx 但既非事件流也非 JSON 时记 warn（状态、类型、开头 200 字，凭据打码）——这条失败路径原来没有日志，排查时先补的
 - 上游客户端不跟随重定向；loopback / 私网地址直连，公网地址走系统代理（与 mcp.rs 同一取舍）
@@ -558,7 +565,7 @@ ProvidersSection.vue          # 主面板容器
 ├── ProviderEditPanel.vue     # 全屏编辑面板
 │   ├── 基本信息表单           # 名称、备注、官网
 │   ├── 接口协议              # 只有一个协议下拉（ChatGPT 订阅：协议固定、显示登录区块）；不放说明文案
-│   ├── 环境变量编辑器         # Key + 地址 + 模型四项（必需）+ 自定义（折叠）；只遮后端认的 Key 变量；「拉取模型」进 datalist
+│   ├── 环境变量编辑器         # Key + 地址 + 模型五项（主模型 + Haiku/Sonnet/Opus/Fable 四档默认，必需）+ 自定义（折叠）；只遮后端认的 Key 变量
 │   └── JSON 编辑器           # CodeMirror (vue-codemirror)
 ├── CommonConfigPanel.vue     # 通用配置编辑面板（z-index: 200）
 │   └── JSON 编辑器           # CodeMirror

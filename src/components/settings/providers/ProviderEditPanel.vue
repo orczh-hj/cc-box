@@ -88,9 +88,19 @@
             </button>
           </div>
         </div>
-        <datalist :id="modelListId">
-          <option v-for="model in modelOptions" :key="model" :value="model" />
-        </datalist>
+        <!-- 拉取结果直接列出来：先选中下面某个模型框，再点列表里的模型，模型名填进那个框 -->
+        <div v-if="fetchedModels.length" class="model-list">
+          <span class="model-list-title">{{ t('availableModels', { count: fetchedModels.length }) }}</span>
+          <span class="model-list-hint">{{ t('pickModelHint') }}</span>
+          <button
+            v-for="model in fetchedModels"
+            :key="model"
+            class="model-chip"
+            :class="{ current: model === getEnvValue(activeModelKey) }"
+            @mousedown.prevent
+            @click="applyModel(model)"
+          >{{ model }}</button>
+        </div>
         <div class="env-list">
           <div v-for="key in requiredEnvKeys" :key="key" class="env-row">
             <label class="env-key" :title="key">
@@ -103,8 +113,8 @@
                 :type="isSensitive(key) && !showSensitive[key] ? 'password' : 'text'"
                 :value="getEnvValue(key)"
                 @input="setEnvValue(key, ($event.target as HTMLInputElement).value)"
+                @focus="isModelKey(key) && (activeModelKey = key)"
                 :placeholder="getPlaceholder(key)"
-                :list="isModelKey(key) ? modelListId : undefined"
                 autocomplete="off"
                 spellcheck="false"
               />
@@ -269,6 +279,7 @@ const MODEL_KEYS = [
   'ANTHROPIC_DEFAULT_HAIKU_MODEL',
   'ANTHROPIC_DEFAULT_SONNET_MODEL',
   'ANTHROPIC_DEFAULT_OPUS_MODEL',
+  'ANTHROPIC_DEFAULT_FABLE_MODEL',
 ]
 
 // ---- 接口协议（meta.apiFormat 是唯一开关：anthropic 直连，其余经 CC-Box 本地代理）----
@@ -569,18 +580,18 @@ function openWebsite() {
 }
 
 // ---- 模型列表：按钮按已保存的配置向后端拉（四种协议；ChatGPT 订阅打 Codex 后端），
-// 结果进 datalist 供四个模型输入框选用；拉不到不影响手填 ----
+// 拉到的模型直接列出来，点一个填进选中的模型框；拉不到不影响手填 ----
 const fetchedModels = ref<string[]>([])
 const fetchingModels = ref(false)
 const fetchError = ref('')
 const isSaved = computed(() => props.saved)
-const modelListId = `provider-models-${props.provider.id}`
 
-/** 拉到的模型在前，已填的模型值在后（已保存但列表里没有的模型不会从选项里消失） */
-const modelOptions = computed(() => {
-  const current = MODEL_KEYS.map((key) => getEnvValue(key)).filter(Boolean)
-  return [...new Set([...fetchedModels.value, ...current])]
-})
+/** 选中的模型框（变量名）：点列表里的模型就填到这里；没选过时是主模型 */
+const activeModelKey = ref<string>('ANTHROPIC_MODEL')
+
+function applyModel(model: string) {
+  setEnvValue(activeModelKey.value, model)
+}
 
 async function fetchModelList() {
   if (!isSaved.value || fetchingModels.value) return
@@ -839,12 +850,15 @@ function handleSave() {
 .env-required { color: var(--error-color, #c0392b); margin-left: 2px; }
 .env-input-wrap {
   flex: 1;
+  /* flex 子项默认最小宽度是内容宽，输入框因此收不进窄屏 */
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 6px;
 }
 .env-input {
   flex: 1;
+  min-width: 0;
   padding: 7px 12px;
   background: var(--bg-secondary);
   border: 1px solid var(--border-color);
@@ -957,6 +971,49 @@ function handleSave() {
   font-family: var(--font-sans);
 }
 .btn-secondary-sm:hover { background: var(--hover-bg); }
+
+/* 可用模型列表：拉取后列在按钮下方，点一个填进主模型 */
+.model-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 14px 0;
+}
+.model-list-title {
+  font-size: 12px;
+  color: var(--text-tertiary, #999);
+  margin-right: 2px;
+}
+.model-chip {
+  padding: 4px 10px;
+  font-size: 12px;
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-light);
+  border-radius: 999px;
+  cursor: pointer;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model-chip:hover { border-color: var(--accent-color); color: var(--accent-color); }
+.model-chip.current { color: var(--accent-primary); border-color: var(--accent-primary); }
+.model-list-hint {
+  font-size: 12px;
+  color: var(--text-tertiary, #999);
+  margin-right: 6px;
+}
+
+/* 窄屏（手机、桌面拉窄的窗口）：环境变量行的标签列固定 270px，和输入框并排放不下，
+   标签独占一行、输入框换到下一行占满 */
+@media (max-width: 768px) {
+  .env-row { flex-wrap: wrap; row-gap: 4px; }
+  .env-key { width: 100%; text-align: left; }
+  .env-input-wrap { flex-basis: 100%; }
+}
 
 .json-editor-wrap {
   overflow: hidden;
