@@ -95,10 +95,6 @@ function envLabels(wrapper: ReturnType<typeof mount>): string[] {
   return wrapper.findAll('.env-key').map((node) => node.text().replace('*', '').trim())
 }
 
-function editorValue(wrapper: ReturnType<typeof mount>): Record<string, any> {
-  return JSON.parse((wrapper.find('textarea.cm-stub').element as HTMLTextAreaElement).value)
-}
-
 async function select(wrapper: ReturnType<typeof mount>, selector: string, value: string) {
   const select = wrapper.find(selector)
   ;(select.element as HTMLSelectElement).value = value
@@ -141,7 +137,6 @@ describe('ProviderEditPanel 协议字段', () => {
 
     expect(envLabels(wrapper)).toEqual(['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL'])
     expect((wrapper.find('.protocol-select').element as HTMLSelectElement).value).toBe('gemini_native')
-    expect((wrapper.find('.key-field-select').element as HTMLSelectElement).value).toBe('ANTHROPIC_API_KEY')
     // Key 行是密码输入框，值是真实 Key
     const keyInput = wrapper.find('.env-row input.env-input')
     expect(keyInput.attributes('type')).toBe('password')
@@ -164,32 +159,51 @@ describe('ProviderEditPanel 协议字段', () => {
     expect(saved.meta?.apiKeyField).toBeUndefined()
   })
 
-  // 切换 Key 字段：值搬到新字段、旧字段删除（不双存）
-  it('ProviderEditPanel_SwitchKeyField_003', async () => {
-    const wrapper = await mountPanel()
-    await select(wrapper, '.key-field-select', 'ANTHROPIC_API_KEY')
-    let env = editorValue(wrapper).env
-    expect(env.ANTHROPIC_API_KEY).toBe('sk-1')
-    expect(env.ANTHROPIC_AUTH_TOKEN).toBeUndefined()
+  // Key 行用哪个变量由已有配置决定（预设 / 旧数据把 Key 放在 ANTHROPIC_API_KEY 就沿用），
+  // 面板不再提供选择：保存后 Key 留在原变量，不搬家、不改 meta
+  it('ProviderEditPanel_KeyFieldNotSwitchable_003', async () => {
+    const wrapper = await mountPanel(
+      makeProvider({ settingsConfig: { env: { ANTHROPIC_API_KEY: 'sk-1', ...BASE_ENV } } }),
+    )
+    expect(wrapper.find('.key-field-select').exists()).toBe(false)
     expect(envLabels(wrapper)[0]).toBe('ANTHROPIC_API_KEY')
 
     const saved = await save(wrapper)
-    expect(saved.meta?.apiKeyField).toBe('ANTHROPIC_API_KEY')
     expect(saved.settingsConfig.env.ANTHROPIC_API_KEY).toBe('sk-1')
     expect(saved.settingsConfig.env.ANTHROPIC_AUTH_TOKEN).toBeUndefined()
+    expect(saved.meta?.apiKeyField).toBeUndefined()
   })
 
-  // 改协议 / 开「完整 URL」：保存进 meta；anthropic 协议不显示完整 URL 开关
+  // 改协议：保存进 meta；没有「完整 URL」开关，保存不凭空写 isFullUrl
   it('ProviderEditPanel_ProtocolChange_004', async () => {
     const wrapper = await mountPanel()
-    expect(wrapper.find('.full-url-toggle').exists()).toBe(false)
     await select(wrapper, '.protocol-select', 'openai_chat')
-    const toggle = wrapper.find('.full-url-toggle')
-    ;(toggle.element as HTMLInputElement).checked = true
-    await toggle.trigger('change')
+    expect(wrapper.find('.full-url-toggle').exists()).toBe(false)
     const saved = await save(wrapper)
     expect(saved.meta?.apiFormat).toBe('openai_chat')
-    expect(saved.meta?.isFullUrl).toBe(true)
+    expect(saved.meta?.isFullUrl).toBeUndefined()
+  })
+})
+
+// 只遮 CC-Box 认的 Key 变量；按变量名子串（TOKEN|KEY）猜会把
+// CLAUDE_CODE_MAX_CONTEXT_TOKENS 这类数值变量也显示成密码
+describe('ProviderEditPanel 敏感变量', () => {
+  it('ProviderEditPanel_SensitiveExactList_001', async () => {
+    const wrapper = await mountPanel(
+      makeProvider({
+        settingsConfig: {
+          env: { ...BASE_ENV, CLAUDE_CODE_MAX_CONTEXT_TOKENS: '200000', CLAUDE_CODE_MAX_OUTPUT_TOKENS: '32000' },
+        },
+      }),
+    )
+    await wrapper.find('.btn-toggle-custom').trigger('click')
+    const types: Record<string, string> = {}
+    for (const row of wrapper.findAll('.env-row')) {
+      types[row.find('.env-key').text().replace('*', '').trim()] = row.find('input.env-input').attributes('type') ?? ''
+    }
+    expect(types.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe('text')
+    expect(types.CLAUDE_CODE_MAX_OUTPUT_TOKENS).toBe('text')
+    expect(types.ANTHROPIC_AUTH_TOKEN).toBe('password')
   })
 })
 

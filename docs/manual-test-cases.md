@@ -2374,9 +2374,9 @@
 
 ### Provider_Edit_ProtocolFields_001 — 编辑面板
 
-**步骤**：编辑任意 Provider：切换协议下拉；切换 Key 字段（AUTH_TOKEN ↔ API_KEY）；打开「完整 URL」。
+**步骤**：编辑任意 Provider：切换协议下拉；展开「自定义变量」看 `CLAUDE_CODE_MAX_CONTEXT_TOKENS` 这类变量；编辑一个从 Gemini Native 等预设建的 Provider。
 
-**预期**：Key 行的变量名跟着字段切换，值搬到新字段、旧字段消失（JSON 里不双存）；anthropic 协议时不显示「完整 URL」开关；未保存的新 Provider「拉取模型」是禁用的并提示先保存。
+**预期**：「接口协议」下只有协议下拉，没有说明文字、Key 字段下拉、「完整 URL」开关；各标签（含「上游接口协议」）单行不折行；带 TOKEN 字样但不是 Key 的变量是明文输入框，只有 Key 行是密码框；预设建的 Provider 的 Key 行仍是它预设的变量名，保存后 Key 不搬家；未保存的新 Provider「拉取模型」是禁用的并提示先保存。
 
 ### Provider_About_Licenses_001 — 第三方许可
 

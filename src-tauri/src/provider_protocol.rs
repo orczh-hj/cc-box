@@ -77,7 +77,7 @@ pub struct ResolvedProvider {
     /// 上游 Key；Codex OAuth 为空串（access token 不落这里）
     pub api_key: String,
     pub auth: AuthStyle,
-    /// `meta.isFullUrl`：地址是完整端点，原样使用
+    /// 地址按完整端点原样使用：显式设置（旧数据 / cc-switch 导入）或地址带 query
     pub is_full_url: bool,
     pub codex_fast_mode: bool,
     /// Provider 配置里的默认模型（`ANTHROPIC_MODEL`）：测连接时发它；anthropic 协议缺省用一个官方模型名
@@ -161,7 +161,7 @@ fn validate_url(raw: &str, allow_query: bool) -> Result<String, ProviderError> {
         return Err(invalid("fragment is not allowed"));
     }
     if !allow_query && url.query().is_some() {
-        return Err(invalid("query is not allowed; enable full URL mode"));
+        return Err(invalid("query is not allowed"));
     }
     // Url 会给裸主机补 `/`：还原成无尾斜杠形式
     Ok(url.as_str().trim_end_matches('/').to_string())
@@ -220,7 +220,6 @@ pub fn resolve_provider(
         });
     }
 
-    let is_full_url = meta.and_then(|m| m.is_full_url).unwrap_or(false);
     let raw_base = env_str(settings, "ANTHROPIC_BASE_URL")
         .or_else(|| {
             ["base_url", "baseURL", "apiEndpoint"].iter().find_map(|key| {
@@ -240,6 +239,12 @@ pub fn resolve_provider(
             "ANTHROPIC_BASE_URL is not set",
         ));
     }
+    // 完整 URL：旧数据 / cc-switch 导入显式设置的沿用；带 query 的地址一律按完整端点原样使用
+    // （拼接路径会把 query 挪到路径中间）。面板不再提供开关，其余地址都按根地址拼接
+    let has_query = reqwest::Url::parse(raw_base.trim())
+        .map(|url| url.query().is_some())
+        .unwrap_or(false);
+    let is_full_url = meta.and_then(|m| m.is_full_url).unwrap_or(false) || has_query;
     let base_url = if is_full_url {
         validate_full_url(&raw_base)?
     } else {

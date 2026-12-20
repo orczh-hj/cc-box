@@ -187,8 +187,8 @@ ProviderEditPanel 的 `jsonContent` 持有当前展示内容：
 | `commonConfigRemoved` | string[]? | 显式屏蔽的通用配置继承路径（JSON Pointer，如 `/env/FOO`） |
 | `endpointAutoSelect` | bool? | 自动选择最佳端点 |
 | `apiFormat` | string? | API 格式：anthropic / openai_chat / openai_responses / gemini_native（决定直连还是走本地代理，见「多协议与本地代理」） |
-| `apiKeyField` | string? | API Key 字段名（`ANTHROPIC_AUTH_TOKEN` / `ANTHROPIC_API_KEY`；anthropic 协议据此决定 x-api-key 还是 Bearer） |
-| `isFullUrl` | bool? | 是否完整 URL（原样使用） |
+| `apiKeyField` | string? | 预设自带的标记：该预设的 Key 写在 `ANTHROPIC_API_KEY`（面板据此决定 Key 行的变量名）。后端不读它——鉴权方式按 Key 实际所在的变量决定 |
+| `isFullUrl` | bool? | 地址按完整端点原样使用。面板不再设置（旧数据 / cc-switch 导入带来的沿用）；地址带 query 时后端自动按完整端点处理 |
 | `providerType` | string? | 供应商类型；`codex_oauth` = ChatGPT 订阅（强制 Responses 协议 + 登录，不需要 Key） |
 | `costMultiplier` | string? | 成本倍率 |
 | `pricingModelSource` | string? | 计价来源（request / response） |
@@ -247,8 +247,9 @@ ProviderEditPanel 的 `jsonContent` 持有当前展示内容：
 
 - 解析与地址规则的单一实现：`src-tauri/src/provider_protocol.rs`（`protocol_of` / `resolve_provider` / `generation_url` / `models_url` / `auth_headers` / `parse_model_list`）。纯函数、不做网络 IO，前后端语义一致（前端 `src/config/providerApiFormats.ts` 的 `normalizeApiFormat`）。
 - 协议优先级：`providerType=codex_oauth` 强制 Responses → `meta.apiFormat` → 旧数据 `settingsConfig.api_format` → anthropic。强制是因为可编辑的 apiFormat 不能把 Messages 请求体发给只认 Responses 的上游。
-- `isFullUrl=true`：地址原样使用；模型列表地址从端点推导（`…/responses`、`…/chat/completions` → `…/models`），推不出报 `provider.models_url_unavailable`。base 误粘了完整端点而没开开关时自动剥离再拼接，`/v1/v1` 去重。
-- 上游地址只收 http(s)，拒绝 userinfo / fragment；非完整 URL 模式还拒绝 query。私网 / loopback 地址允许（Ollama、LM Studio）。
+- 完整 URL（地址原样使用）：`isFullUrl=true` 或地址带 query。模型列表地址从端点推导（`…/responses`、`…/chat/completions` → `…/models`），推不出报 `provider.models_url_unavailable`。其余情况 base 误粘了完整端点时自动剥离再拼接，`/v1/v1` 去重。
+- 上游地址只收 http(s)，拒绝 userinfo / fragment；拼接模式（无 query）的地址拒绝 query。私网 / loopback 地址允许（Ollama、LM Studio）。
+- 已知限制：不带 query 的「不透明完整端点」（路径不以已知端点结尾、又不是根地址）无法自动识别，会按根地址拼接；面板没有开关可改，只能靠 cc-switch 导入带 `isFullUrl` 的数据。
 
 ### 激活投影
 
@@ -550,8 +551,8 @@ ProvidersSection.vue          # 主面板容器
 ├── ProviderPresetPanel.vue   # 预设选择面板（分类筛选 + 网格布局）
 ├── ProviderEditPanel.vue     # 全屏编辑面板
 │   ├── 基本信息表单           # 名称、备注、官网
-│   ├── 接口协议              # 协议下拉 / Key 字段 / 完整 URL 开关（ChatGPT 订阅：协议固定、显示登录区块）
-│   ├── 环境变量编辑器         # Key 字段 + 地址 + 模型四项（必需）+ 自定义（折叠）；「拉取模型」进 datalist
+│   ├── 接口协议              # 只有一个协议下拉（ChatGPT 订阅：协议固定、显示登录区块）；不放说明文案
+│   ├── 环境变量编辑器         # Key + 地址 + 模型四项（必需）+ 自定义（折叠）；只遮后端认的 Key 变量；「拉取模型」进 datalist
 │   └── JSON 编辑器           # CodeMirror (vue-codemirror)
 ├── CommonConfigPanel.vue     # 通用配置编辑面板（z-index: 200）
 │   └── JSON 编辑器           # CodeMirror
@@ -581,7 +582,7 @@ ProvidersSection.vue          # 主面板容器
 }
 ```
 
-编辑面板的协议字段直接进 `meta`（`apiFormat` / `apiKeyField` / `isFullUrl`）；没设置过也没改过的不凭空写。切换 Key 字段时值搬到新字段、旧字段删除（不双存）。ChatGPT 登录状态在独立的 `src/stores/codex-oauth.ts`（只存公开状态与本窗口发起的授权链接，不接触令牌）。
+编辑面板只把协议写进 `meta`（`apiFormat`；没设置过也没改过的不凭空写）。Key 行用哪个变量由已有配置决定：预设 / 旧数据带 `apiKeyField`、或 env 里 `ANTHROPIC_API_KEY` 已有值就用它，否则 `ANTHROPIC_AUTH_TOKEN`；面板不提供切换，保存不搬值。完整 URL 不由面板设置，后端按地址判断。ChatGPT 登录状态在独立的 `src/stores/codex-oauth.ts`（只存公开状态与本窗口发起的授权链接，不接触令牌）。
 
 ## Tauri IPC 命令
 

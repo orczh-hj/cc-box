@@ -37,18 +37,6 @@
             </option>
           </select>
         </div>
-        <p class="json-hint">{{ apiFormat === 'anthropic' ? t('apiFormatHintDirect') : t('apiFormatHintProxy') }}</p>
-        <div class="form-row" v-if="!isCodex">
-          <label class="form-label">{{ t('apiKeyFieldLabel') }}</label>
-          <select class="form-input key-field-select" v-model="apiKeyField">
-            <option value="ANTHROPIC_AUTH_TOKEN">ANTHROPIC_AUTH_TOKEN</option>
-            <option value="ANTHROPIC_API_KEY">ANTHROPIC_API_KEY</option>
-          </select>
-        </div>
-        <label class="toggle-row" v-if="!isCodex && apiFormat !== 'anthropic'">
-          <input type="checkbox" v-model="isFullUrl" class="toggle-checkbox full-url-toggle" />
-          <span class="toggle-label">{{ t('fullUrlToggle') }}</span>
-        </label>
       </div>
 
       <!-- ChatGPT 订阅：不用 API Key，登录状态由 Broker 管理 -->
@@ -278,7 +266,7 @@ const emit = defineEmits<{
   openCommonConfig: [currentJson: Record<string, any>]
 }>()
 
-// 表单固定展示的变量：Key 字段（见 apiKeyField）+ 地址 + 模型四项（按能力低→高排列）
+// 表单固定展示的变量：Key + 地址 + 模型四项（按能力低→高排列）
 const KEY_FIELDS = ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY'] as const
 type KeyField = (typeof KEY_FIELDS)[number]
 const BASE_URL_KEY = 'ANTHROPIC_BASE_URL'
@@ -292,25 +280,22 @@ const MODEL_KEYS = [
 // ---- 接口协议（meta.apiFormat 是唯一开关：anthropic 直连，其余经 CC-Box 本地代理）----
 const apiFormat = ref(normalizeApiFormat(props.provider.meta?.apiFormat))
 const isCodex = computed(() => props.provider.meta?.providerType === 'codex_oauth')
-const apiKeyField = ref<KeyField>(props.provider.meta?.apiKeyField === 'ANTHROPIC_API_KEY' ? 'ANTHROPIC_API_KEY' : 'ANTHROPIC_AUTH_TOKEN')
-const isFullUrl = ref(props.provider.meta?.isFullUrl ?? false)
+
+// Key 行用哪个变量由已有配置决定，面板不提供选择：预设 / 旧数据把 Key 放在 ANTHROPIC_API_KEY
+// 就沿用它，其余一律 ANTHROPIC_AUTH_TOKEN。后端按 Key 实际所在的变量决定鉴权方式
+const keyField = computed<KeyField>(() => {
+  const env = parsedConfig.value?.env
+  const declared = props.provider.meta?.apiKeyField === 'ANTHROPIC_API_KEY'
+  const hasApiKey = isPlainObject(env) && env.ANTHROPIC_API_KEY !== undefined && env.ANTHROPIC_API_KEY !== ''
+  return declared || hasApiKey ? 'ANTHROPIC_API_KEY' : 'ANTHROPIC_AUTH_TOKEN'
+})
 
 // 必需的环境变量，不可删除。ChatGPT 订阅不用 Key、地址固定：这两行不展示
 const requiredEnvKeys = computed(() => {
   const keys: string[] = []
-  if (!isCodex.value) keys.push(apiKeyField.value, BASE_URL_KEY)
+  if (!isCodex.value) keys.push(keyField.value, BASE_URL_KEY)
   keys.push(...MODEL_KEYS)
   return keys
-})
-
-// 切换 Key 字段：值搬到新字段、旧字段删除（不双存；两个都留着会让 Claude Code 优先用 API_KEY）
-watch(apiKeyField, (now, prev) => {
-  const config = parsedConfig.value
-  if (!config?.env || typeof config.env !== 'object') return
-  const value = config.env[prev]
-  delete config.env[prev]
-  if (value !== undefined) config.env[now] = value
-  jsonContent.value = JSON.stringify(config, null, 2)
 })
 
 // 不再使用 DEFAULT_CONFIG 兜底：schema v2 中 `settingsConfig: {}` 是合法且有意义的
@@ -476,7 +461,7 @@ function setEnvValue(key: string, value: string) {
 
 // 必需项始终展示（缺失时输入框为空，但不会写入 JSON）；
 // 若按 `k in env` 过滤，{env:{}} 的预设会连输入行都消失
-// 另一个 Key 字段不算必需：历史残留会在「自定义变量」里露出来，可手动删除
+// 另一个 Key 变量不算必需：历史残留会在「自定义变量」里露出来，可手动删除
 
 // ChatGPT 订阅不使用的变量也不进自定义变量（后端会忽略，留着只会误导）
 const ignoredEnvKeys = computed(() => (isCodex.value ? [...KEY_FIELDS, BASE_URL_KEY] : []))
@@ -491,8 +476,12 @@ function isModelKey(key: string): boolean {
   return MODEL_KEYS.includes(key)
 }
 
+// 只遮 CC-Box 认的 Key 变量（名单与后端 extract_api_key 一致）。不按变量名子串猜：
+// TOKEN|KEY 会命中 CLAUDE_CODE_MAX_CONTEXT_TOKENS 这类数值变量
+const SENSITIVE_ENV_KEYS = ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY']
+
 function isSensitive(key: string): boolean {
-  return /TOKEN|KEY|SECRET|PASSWORD/i.test(key)
+  return SENSITIVE_ENV_KEYS.includes(key)
 }
 
 function getPlaceholder(key: string): string {
@@ -677,14 +666,7 @@ function handleSave() {
     }
     const formatTouched = apiFormat.value !== normalizeApiFormat(props.provider.meta?.apiFormat)
     if (formatTouched || apiFormat.value !== 'anthropic') meta.apiFormat = apiFormat.value
-    if (!isCodex.value) {
-      // Key 字段同理：没切换过、又是默认值的 AUTH_TOKEN 不凭空写
-      const initialKeyField: KeyField = props.provider.meta?.apiKeyField === 'ANTHROPIC_API_KEY' ? 'ANTHROPIC_API_KEY' : 'ANTHROPIC_AUTH_TOKEN'
-      if (apiKeyField.value !== initialKeyField || apiKeyField.value !== 'ANTHROPIC_AUTH_TOKEN') {
-        meta.apiKeyField = apiKeyField.value
-      }
-      if (apiFormat.value !== 'anthropic') meta.isFullUrl = isFullUrl.value
-    }
+    // Key 变量与完整 URL 不由面板设置：前者由已有配置决定，后者后端按地址自动判断
 
     const updatedProvider: Provider = {
       ...props.provider,
@@ -800,7 +782,9 @@ function handleSave() {
 .form-label {
   font-size: 14px;
   color: var(--text-secondary);
-  width: 48px;
+  /* 放得下最长的「上游接口协议」，不折行；英文更长时按内容撑开 */
+  min-width: 88px;
+  white-space: nowrap;
   flex-shrink: 0;
 }
 .form-input {

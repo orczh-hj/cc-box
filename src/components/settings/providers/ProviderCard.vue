@@ -12,7 +12,6 @@
         <span
           v-if="protocol !== 'anthropic'"
           class="protocol-badge"
-          :title="t('apiFormatHintProxy')"
         >{{ t('apiFormat_' + protocol) }}</span>
       </div>
       <span class="provider-notes" v-if="provider.notes">{{ provider.notes }}</span>

@@ -291,6 +291,35 @@ fn Resolve_DefaultModel_011() {
     assert_eq!(codex.model, "");
 }
 
+// 面板没有「完整 URL」开关：没设 isFullUrl 时，带 query 的地址按完整端点原样使用
+// （拼接路径会把 query 挪到路径中间）；普通根地址照旧拼接
+#[test]
+fn Resolve_QueryUrlIsFullUrl_012() {
+    let settings = env_config(json!({
+        "ANTHROPIC_BASE_URL": "https://relay.example/v1/responses?api-version=2",
+        "ANTHROPIC_AUTH_TOKEN": "k",
+        "ANTHROPIC_MODEL": "m"
+    }));
+    let resolved = resolve_provider(Some(&meta_with(Some("openai_responses"), None)), &settings)
+        .expect("query URL must resolve");
+    assert_eq!(resolved.base_url, "https://relay.example/v1/responses?api-version=2");
+    assert_eq!(
+        generation_url(&resolved, "m", true).unwrap(),
+        "https://relay.example/v1/responses?api-version=2"
+    );
+    assert_eq!(
+        models_url(&resolved).unwrap(),
+        "https://relay.example/v1/models?api-version=2"
+    );
+
+    let plain = resolve_provider(
+        Some(&meta_with(Some("openai_responses"), None)),
+        &env_config(json!({ "ANTHROPIC_BASE_URL": "https://api.openai.com", "ANTHROPIC_AUTH_TOKEN": "k" })),
+    )
+    .unwrap();
+    assert!(!plain.is_full_url);
+}
+
 // ---------- generation_url ----------
 
 fn resolved(protocol: ProviderProtocol, base_url: &str, full: bool) -> ResolvedProvider {
