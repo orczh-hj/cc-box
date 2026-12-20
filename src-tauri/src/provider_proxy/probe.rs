@@ -78,11 +78,16 @@ pub async fn fetch_models(
     let headers = auth_headers(resolved, access.as_ref().map(|(t, a)| (t.as_str(), a.as_str())))?;
     url = clients.codex_target(&url).into_owned();
 
-    let mut request = clients.pick(&url).get(&url).timeout(PROBE_TIMEOUT);
-    for (name, value) in &headers {
-        request = request.header(*name, value);
-    }
-    let response = request.send().await.map_err(|e| transport_error(&e))?;
+    let response = clients
+        .send(&url, |client| {
+            let mut request = client.get(&url).timeout(PROBE_TIMEOUT);
+            for (name, value) in &headers {
+                request = request.header(*name, value);
+            }
+            request
+        })
+        .await
+        .map_err(|e| transport_error(&e))?;
     let status = response.status();
     if !status.is_success() {
         return Err(ProviderError::new(codes::UPSTREAM_HTTP_ERROR, format!("HTTP {status}")));
@@ -220,22 +225,26 @@ async fn anthropic_direct(
         Ok(headers) => headers,
         Err(e) => return outcome(false, e.code, Some(e.detail), None),
     };
-    let mut request = clients
-        .pick(&url)
-        .post(&url)
-        .timeout(PROBE_TIMEOUT)
-        .header("anthropic-version", "2023-06-01")
-        .header("content-type", "application/json");
-    for (name, value) in &headers {
-        request = request.header(*name, value);
-    }
     let body = json!({
         "model": resolved.model,
         "max_tokens": 1,
         "stream": true,
         "messages": [ { "role": "user", "content": "Hi" } ]
     });
-    let response = match request.json(&body).send().await {
+    let response = match clients
+        .send(&url, |client| {
+            let mut request = client
+                .post(&url)
+                .timeout(PROBE_TIMEOUT)
+                .header("anthropic-version", "2023-06-01")
+                .header("content-type", "application/json");
+            for (name, value) in &headers {
+                request = request.header(*name, value);
+            }
+            request.json(&body)
+        })
+        .await
+    {
         Ok(response) => response,
         Err(e) => return outcome(false, codes::UPSTREAM_UNREACHABLE, Some(transport_error(&e).detail), latency()),
     };

@@ -295,7 +295,7 @@ async fn Probe_Codex_Models_005() {
         (200, "application/json", json!({ "models": [ { "slug": "gpt-5.6-sol" }, { "slug": "gpt-5.6-luna" } ] }).to_string())
     }))
     .await;
-    let clients = UpstreamClients::with_codex_backend(Some(backend.clone()));
+    let clients = UpstreamClients::with_options(Some(backend.clone()), None);
     let models = fetch_models(&clients, &codex_resolved(false), Some(&codex)).await.unwrap();
     assert_eq!(models, vec!["gpt-5.6-luna", "gpt-5.6-sol"]);
 
@@ -330,7 +330,7 @@ async fn Probe_Codex_RequestContract_006() {
         )
     }))
     .await;
-    let clients = UpstreamClients::with_codex_backend(Some(backend));
+    let clients = UpstreamClients::with_options(Some(backend), None);
 
     let outcome = test_connection(&clients, &snapshot_of(codex_resolved(false)), Some(&codex)).await;
     assert!(outcome.success, "{outcome:?}");

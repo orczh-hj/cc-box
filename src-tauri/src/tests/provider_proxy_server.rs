@@ -570,6 +570,65 @@ async fn ProxyServer_NonStreamRequest_013() {
     proxy.shutdown().await;
 }
 
+// ---------- 上游选路：公网地址不能一律走系统代理 ----------
+// 背景：开着系统代理的国内机器，代理把智谱这类国内端点路由到坏节点（握手被掐），直连才通；
+// OpenAI / ChatGPT 又必须走代理。规则：先走上次走得通的路，连不上再换另一条，走得通的记下来
+
+use crate::provider_proxy::forward::{route_order, Route, RouteMemory, UpstreamClients};
+
+// 没记过的先直连；记过就先走记住的那条，另一条留作回退
+#[test]
+fn UpstreamRoute_Order_001() {
+    assert_eq!(route_order(None), [Route::Direct, Route::Proxy]);
+    assert_eq!(route_order(Some(Route::Direct)), [Route::Direct, Route::Proxy]);
+    assert_eq!(route_order(Some(Route::Proxy)), [Route::Proxy, Route::Direct]);
+}
+
+// 记下来的路要跨重启保留：落盘后重新加载能读回；没给落盘位置时只在内存里
+#[test]
+fn UpstreamRoute_Persist_002() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("routes.json");
+    let mut memory = RouteMemory::load(Some(path.clone()));
+    assert_eq!(memory.get("open.bigmodel.cn"), None);
+    memory.remember("open.bigmodel.cn", Route::Direct);
+    memory.remember("chatgpt.com", Route::Proxy);
+
+    let reloaded = RouteMemory::load(Some(path));
+    assert_eq!(reloaded.get("open.bigmodel.cn"), Some(Route::Direct));
+    assert_eq!(reloaded.get("chatgpt.com"), Some(Route::Proxy));
+    assert_eq!(reloaded.get("api.openai.com"), None);
+
+    let mut volatile = RouteMemory::load(None);
+    volatile.remember("api.deepseek.com", Route::Direct);
+    assert_eq!(volatile.get("api.deepseek.com"), Some(Route::Direct));
+}
+
+// 落盘文件坏了不能让代理起不来：当成没有记录
+#[test]
+fn UpstreamRoute_CorruptFile_003() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("routes.json");
+    std::fs::write(&path, "{ not json").unwrap();
+    assert_eq!(RouteMemory::load(Some(path)).get("chatgpt.com"), None);
+    assert_eq!(route_order(None)[0], Route::Direct);
+}
+
+// 私网 / loopback 地址永远直连，不进选路记录
+#[tokio::test]
+async fn UpstreamRoute_PrivateAlwaysDirect_004() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("routes.json");
+    let (upstream, _) = chat_upstream().await;
+    let clients = UpstreamClients::with_options(None, Some(path.clone()));
+    let response = clients
+        .send(&format!("{upstream}/v1/chat/completions"), |client| client.get(&upstream))
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 200);
+    assert!(!path.exists(), "a loopback upstream is never written to the route file");
+}
+
 // Anthropic SDK 发非流式请求时请求体里没有 `stream` 字段：缺省不能当流式。
 // 规则与 cc-switch 一致——`stream` 写了听它的，没写看 `Accept`（要事件流才算流式），再没有就按非流式。
 // 历史 bug：缺省当流式，Claude Code 的模型验证拿到一段事件流文本，SDK 当成消息对象读 usage 报

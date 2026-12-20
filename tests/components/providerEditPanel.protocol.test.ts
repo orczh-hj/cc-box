@@ -357,6 +357,39 @@ describe('ProviderEditPanel 模型列表', () => {
     expect((await save(wrapper)).settingsConfig.env.ANTHROPIC_DEFAULT_FABLE_MODEL).toBe('claude-fable-x')
   })
 
+  // 模型框与「可用模型」列表对所有接口一致，不是只有 ChatGPT 订阅：四种协议 + ChatGPT 订阅都是同样五行模型框，
+  // 拉取后都能列表选填
+  it('ProviderEditPanel_ModelRows_AllProviders_005', async () => {
+    const MODEL_ROWS = [
+      'ANTHROPIC_MODEL',
+      'ANTHROPIC_DEFAULT_HAIKU_MODEL',
+      'ANTHROPIC_DEFAULT_SONNET_MODEL',
+      'ANTHROPIC_DEFAULT_OPUS_MODEL',
+      'ANTHROPIC_DEFAULT_FABLE_MODEL',
+    ]
+    const providers = [
+      { label: 'anthropic', meta: { apiFormat: 'anthropic' } },
+      { label: 'openai_chat', meta: { apiFormat: 'openai_chat' } },
+      { label: 'openai_responses', meta: { apiFormat: 'openai_responses' } },
+      { label: 'gemini_native', meta: { apiFormat: 'gemini_native' } },
+      { label: 'codex_oauth', meta: { apiFormat: 'openai_responses', providerType: 'codex_oauth' } },
+    ]
+    mocks.fetchModels.mockResolvedValue(['x-2', 'x-1'])
+    for (const { label, meta } of providers) {
+      const wrapper = await mountPanel(makeProvider({ meta }))
+      expect(envLabels(wrapper).filter((key) => MODEL_ROWS.includes(key)), label).toEqual(MODEL_ROWS)
+      await wrapper.find('.fetch-models').trigger('click')
+      await nextTick()
+      await nextTick()
+      expect(mocks.fetchModels).toHaveBeenCalledWith('p1')
+      expect(wrapper.findAll('.model-chip').map((node) => node.text()), label).toEqual(['x-1', 'x-2'])
+      await rowInput(wrapper, 'ANTHROPIC_DEFAULT_FABLE_MODEL').trigger('focus')
+      await wrapper.findAll('.model-chip')[0].trigger('click')
+      expect((rowInput(wrapper, 'ANTHROPIC_DEFAULT_FABLE_MODEL').element as HTMLInputElement).value, label).toBe('x-1')
+      wrapper.unmount()
+    }
+  })
+
   it('ProviderEditPanel_FetchModelsError_002', async () => {
     mocks.fetchModels.mockRejectedValue('upstream.http_error: HTTP 401')
     const wrapper = await mountPanel()

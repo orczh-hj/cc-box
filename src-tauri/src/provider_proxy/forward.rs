@@ -22,6 +22,8 @@ use crate::provider_protocol::{auth_headers, generation_url, AuthStyle, Provider
 /// 建连上限；整体上限放宽到 30 分钟（长输出流不该被掐）
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const TOTAL_TIMEOUT: Duration = Duration::from_secs(1800);
+/// 直连的建连上限：公网地址先试直连，被墙的地址在这个时间内连不上就改走系统代理
+const DIRECT_CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
 /// 上游错误体最多读这么多（只取错误信息）
 const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
 /// 上游无视 stream 返回完整 JSON 时的体积上限
@@ -35,13 +37,72 @@ pub mod codes {
     pub const UPSTREAM_BODY_TOO_LARGE: &str = "upstream.body_too_large";
 }
 
-/// 上游 HTTP 客户端：不跟随重定向；loopback / 私网地址直连，公网地址走系统代理
-/// （与 mcp.rs 同一取舍：国内端点常被代理路由坏，OpenAI / Gemini 又必须走代理）
+/// 一个上游主机走哪条路出去
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Route {
+    /// 不经任何代理直连
+    Direct,
+    /// 经系统代理（系统设置或 `HTTPS_PROXY` 一类环境变量）
+    Proxy,
+}
+
+/// 每个上游主机上次走得通的那条路，落在配置目录里跨重启保留。
+/// 背景：开了系统代理的国内机器上，代理常把国内端点（智谱、DeepSeek 等）路由到坏节点，
+/// 直连才通；OpenAI / ChatGPT 则必须走代理。公网地址不能一律走代理，也不能一律直连
+#[derive(Debug, Default)]
+pub(crate) struct RouteMemory {
+    known: std::collections::HashMap<String, Route>,
+    path: Option<std::path::PathBuf>,
+}
+
+impl RouteMemory {
+    pub(crate) fn load(path: Option<std::path::PathBuf>) -> Self {
+        let known = path
+            .as_ref()
+            .and_then(|path| std::fs::read(path).ok())
+            .and_then(|bytes| serde_json::from_slice::<std::collections::HashMap<String, Route>>(&bytes).ok())
+            .unwrap_or_default();
+        Self { known, path }
+    }
+
+    pub(crate) fn get(&self, host: &str) -> Option<Route> {
+        self.known.get(host).copied()
+    }
+
+    /// 记住一条走得通的路；与已记的不同才落盘（best effort，写不了也只用内存）
+    pub(crate) fn remember(&mut self, host: &str, route: Route) {
+        if self.known.get(host) == Some(&route) {
+            return;
+        }
+        self.known.insert(host.to_string(), route);
+        let Some(path) = &self.path else { return };
+        let body = match serde_json::to_vec_pretty(&self.known) {
+            Ok(body) => body,
+            Err(_) => return,
+        };
+        if let Err(e) = std::fs::write(path, body) {
+            log::warn!("[provider-proxy] could not save upstream routes to {}: {e}", path.display());
+        }
+    }
+}
+
+/// 尝试顺序：没记过的先直连（国内端点直连才通），记过就先走记住的那条，另一条留作回退
+pub(crate) fn route_order(known: Option<Route>) -> [Route; 2] {
+    match known {
+        Some(Route::Proxy) => [Route::Proxy, Route::Direct],
+        Some(Route::Direct) | None => [Route::Direct, Route::Proxy],
+    }
+}
+
+/// 上游 HTTP 客户端：不跟随重定向；私网 / loopback 地址直连，公网地址按「上次走得通的路」选，
+/// 发送统一经 [`UpstreamClients::send`]（与 mcp.rs、store.rs 同一取舍：直连优先，系统代理兜底）
 pub struct UpstreamClients {
     direct: reqwest::Client,
     via_system_proxy: reqwest::Client,
     /// 测试用：把 Codex 的固定后端整体改指向 mock；生产为 None
     codex_backend: Option<String>,
+    routes: std::sync::Mutex<RouteMemory>,
 }
 
 impl Default for UpstreamClients {
@@ -52,23 +113,26 @@ impl Default for UpstreamClients {
 
 impl UpstreamClients {
     pub fn new() -> Self {
-        Self::with_codex_backend(None)
+        Self::with_options(None, None)
     }
 
-    pub(crate) fn with_codex_backend(codex_backend: Option<String>) -> Self {
-        let build = |proxy: bool| {
+    /// `codex_backend`：测试用，把 Codex 的固定后端整体改指向 mock；
+    /// `routes_path`：上游选路记录的落盘位置（测试传 `None`，只留内存）
+    pub(crate) fn with_options(codex_backend: Option<String>, routes_path: Option<std::path::PathBuf>) -> Self {
+        let build = |proxy: bool, connect_timeout: Duration| {
             let mut builder = reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
-                .connect_timeout(CONNECT_TIMEOUT);
+                .connect_timeout(connect_timeout);
             if !proxy {
                 builder = builder.no_proxy();
             }
             builder.build().unwrap_or_else(|_| reqwest::Client::new())
         };
         Self {
-            direct: build(false),
-            via_system_proxy: build(true),
+            direct: build(false, DIRECT_CONNECT_TIMEOUT),
+            via_system_proxy: build(true, CONNECT_TIMEOUT),
             codex_backend,
+            routes: std::sync::Mutex::new(RouteMemory::load(routes_path)),
         }
     }
 
@@ -82,16 +146,56 @@ impl UpstreamClients {
         }
     }
 
-    pub(crate) fn pick(&self, url: &str) -> &reqwest::Client {
-        let private = reqwest::Url::parse(url)
+    fn host_of(url: &str) -> String {
+        reqwest::Url::parse(url)
             .ok()
-            .and_then(|u| u.host().map(|h| h.to_string()))
-            .is_some_and(|host| is_private_host(&host));
-        if private {
-            &self.direct
-        } else {
-            &self.via_system_proxy
+            .and_then(|u| u.host_str().map(str::to_string))
+            .unwrap_or_default()
+    }
+
+    fn client(&self, route: Route) -> &reqwest::Client {
+        match route {
+            Route::Direct => &self.direct,
+            Route::Proxy => &self.via_system_proxy,
         }
+    }
+
+    /// 按地址选路并发送一个请求。私网地址直连；公网地址先走上次走得通的路，
+    /// 连不上（建连被拒 / 超时）再试另一条，走得通的那条记下来。
+    /// 只在「连不上」时换路：请求已经发出去才失败的错误原样返回，不重发
+    pub(crate) async fn send(
+        &self,
+        url: &str,
+        build: impl Fn(&reqwest::Client) -> reqwest::RequestBuilder,
+    ) -> Result<reqwest::Response, reqwest::Error> {
+        let host = Self::host_of(url);
+        if is_private_host(&host) {
+            return build(&self.direct).send().await;
+        }
+        let known = self.routes.lock().ok().and_then(|routes| routes.get(&host));
+        let order = route_order(known);
+        let mut last_error = None;
+        for (attempt, route) in order.iter().enumerate() {
+            match build(self.client(*route)).send().await {
+                Ok(response) => {
+                    if let Ok(mut routes) = self.routes.lock() {
+                        routes.remember(&host, *route);
+                    }
+                    return Ok(response);
+                }
+                Err(e) => {
+                    let cannot_connect = e.is_connect() || e.is_timeout();
+                    let is_last = attempt == order.len() - 1;
+                    if !cannot_connect || is_last {
+                        return Err(e);
+                    }
+                    log::warn!("[provider-proxy] {host} unreachable via {:?} ({e}), retrying the other way", route);
+                    last_error = Some(e);
+                }
+            }
+        }
+        // 两条路都试过时，最后一条的结果已在循环里返回
+        Err(last_error.expect("the last attempt always returns"))
     }
 }
 
@@ -234,11 +338,15 @@ pub async fn forward(
     };
 
     let url = clients.codex_target(&url).into_owned();
-    let mut request = clients.pick(&url).post(&url).timeout(TOTAL_TIMEOUT);
-    for (name, value) in &headers {
-        request = request.header(*name, value);
-    }
-    let response = request.json(&payload).send().await;
+    let response = clients
+        .send(&url, |client| {
+            let mut request = client.post(&url).timeout(TOTAL_TIMEOUT);
+            for (name, value) in &headers {
+                request = request.header(*name, value);
+            }
+            request.json(&payload)
+        })
+        .await;
     let response = match response {
         Ok(response) => response,
         Err(e) => {
