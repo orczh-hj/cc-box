@@ -212,3 +212,213 @@ fn parse_openrouter_rejects_missing_or_invalid_amounts() {
         assert!(result.items.is_empty());
     }
 }
+
+use crate::provider_usage::{
+    parse_88api_balance, parse_mimo_balance, parse_novita_balance, parse_zhipu_balance,
+};
+
+/// 2026-10-18 智谱国内站按量 Key 实测原文（cc-switch 同源）。
+const ZHIPU_BALANCE_BODY: &str = r#"{"code":200,"msg":"操作成功","data":{"balance":14.68002004,"rechargeAmount":15.0,"giveAmount":0.0,"totalSpendAmount":0.31997996,"todaySpendAmount":null,"availableBalance":14.68002004,"frozenBalance":0.0,"creditBalance":null,"availableCreditBalance":null,"creditStatus":"NOT_OPEN","modelSpendAmountList":null,"isKA":false},"success":true}"#;
+
+/// 2026-10-23 88API 线上实测原文（Key 开「允许查询用户额度」，不限额）。
+const API88_WALLET_BODY: &str = r#"{"code":true,"data":{"expires_at":0,"model_limits":{},"model_limits_enabled":false,"name":"test","object":"token_usage","total_available":-14386383,"total_granted":0,"total_used":14386383,"unlimited_quota":true,"user_quota":{"total_available":392024117933,"total_used":2702615323}},"message":"ok"}"#;
+
+// Feature_ProviderUsage_ParseNovita_010
+// 单位 0.0001 USD → ÷10000；0/负数照常；非法值拒绝
+#[test]
+fn parse_novita_divides_by_10000() {
+    for (raw, expected) in [(0.0, 0.0), (-50000.0, -5.0), (255000.0, 25.5)] {
+        let result = parse_novita_balance(&json!({ "availableBalance": raw }));
+        assert!(result.success, "{raw}");
+        match &result.items[0] {
+            crate::provider_usage::UsageItem::Amount { remaining, unit, .. } => {
+                assert_eq!(*remaining, Some(expected));
+                assert_eq!(unit.as_deref(), Some("USD"));
+            }
+            _ => panic!("expected Amount item"),
+        }
+    }
+    let string_value = parse_novita_balance(&json!({ "availableBalance": "10000" }));
+    match &string_value.items[0] {
+        crate::provider_usage::UsageItem::Amount { remaining, .. } => assert_eq!(*remaining, Some(1.0)),
+        _ => panic!("expected Amount item"),
+    }
+
+    for body in [
+        json!({}),
+        json!({ "availableBalance": null }),
+        json!({ "availableBalance": "invalid" }),
+        json!({ "availableBalance": "inf" }),
+        json!({ "cashBalance": 10000 }),
+    ] {
+        let result = parse_novita_balance(&body);
+        assert!(!result.success, "unexpected success for {body}");
+        assert!(result.items.is_empty());
+    }
+}
+
+// Feature_ProviderUsage_ParseMimo_011
+// total_available − frozen_balance；文档样例 500.50；全冻结归 0；空响应拒绝
+#[test]
+fn parse_mimo_shows_total_available_minus_frozen() {
+    let result = parse_mimo_balance(&json!({
+        "object": "balance",
+        "is_available": true,
+        "balance_infos": [{
+            "currency": "CNY",
+            "cash_balance": "100.50",
+            "gift_balance": "20.00",
+            "frozen_balance": "0.00",
+            "credit_limit": "500.00",
+            "credit_available": "380.00",
+            "total_available": "500.50"
+        }]
+    }));
+    assert!(result.success);
+    match &result.items[0] {
+        crate::provider_usage::UsageItem::Amount { label, remaining, unit, .. } => {
+            assert_eq!(label.as_deref(), Some("Xiaomi MiMo"));
+            assert_eq!(*remaining, Some(500.5));
+            assert_eq!(unit.as_deref(), Some("CNY"));
+        }
+        _ => panic!("expected Amount item"),
+    }
+
+    let frozen = parse_mimo_balance(&json!({
+        "is_available": false,
+        "balance_infos": [{ "currency": "CNY", "frozen_balance": "12.00", "total_available": "12.00" }]
+    }));
+    match &frozen.items[0] {
+        crate::provider_usage::UsageItem::Amount { remaining, .. } => assert_eq!(*remaining, Some(0.0)),
+        _ => panic!("expected Amount item"),
+    }
+
+    for body in [
+        json!({}),
+        json!({ "balance_infos": [] }),
+        json!({ "balance_infos": [{}] }),
+    ] {
+        let result = parse_mimo_balance(&body);
+        assert!(!result.success, "unexpected success for {body}");
+    }
+}
+
+// Feature_ProviderUsage_ParseZhipu_012
+// 实测原文 availableBalance 优先、缺则回退 balance；业务错误透传 msg；非法值拒绝
+#[test]
+fn parse_zhipu_shows_available_balance_and_passes_through_errors() {
+    let body: serde_json::Value = serde_json::from_str(ZHIPU_BALANCE_BODY).unwrap();
+    let result = parse_zhipu_balance(&body, true);
+    assert!(result.success);
+    match &result.items[0] {
+        crate::provider_usage::UsageItem::Amount { label, remaining, unit, .. } => {
+            assert_eq!(label.as_deref(), Some("Zhipu GLM"));
+            assert_eq!(*remaining, Some(14.68002004));
+            assert_eq!(unit.as_deref(), Some("CNY"));
+        }
+        _ => panic!("expected Amount item"),
+    }
+
+    // 国际站：无 availableBalance 回退 balance、字符串数字、USD
+    let en = parse_zhipu_balance(
+        &json!({ "success": true, "data": { "balance": "3.5", "frozenBalance": 0 } }),
+        false,
+    );
+    match &en.items[0] {
+        crate::provider_usage::UsageItem::Amount { remaining, unit, .. } => {
+            assert_eq!(*remaining, Some(3.5));
+            assert_eq!(unit.as_deref(), Some("USD"));
+        }
+        _ => panic!("expected Amount item"),
+    }
+
+    // 业务错误：success=false 透传上游 msg
+    let err = parse_zhipu_balance(
+        &json!({ "code": 401, "msg": "令牌已过期或验证不正确", "success": false }),
+        true,
+    );
+    assert!(!err.success);
+    assert!(err.message.unwrap().contains("令牌已过期"));
+
+    for body in [
+        json!({ "code": 200, "success": true, "data": null }),
+        json!({ "code": 200, "success": true, "data": { "availableBalance": "inf" } }),
+        json!({}),
+    ] {
+        let result = parse_zhipu_balance(&body, true);
+        assert!(!result.success, "unexpected success for {body}");
+        assert!(result.items.is_empty());
+    }
+}
+
+// Feature_ProviderUsage_Parse88api_013
+// 500000 额度 = ¥1；不限额 Key 显示账户钱包（实测原文手算：392024117933 / 500000 = 784048.235866）
+#[test]
+fn parse_88api_unlimited_key_shows_wallet_in_cny() {
+    let body: serde_json::Value = serde_json::from_str(API88_WALLET_BODY).unwrap();
+    let result = parse_88api_balance(&body);
+    assert!(result.success);
+    assert_eq!(result.items.len(), 1);
+    match &result.items[0] {
+        crate::provider_usage::UsageItem::Amount { label, remaining, unit, .. } => {
+            assert_eq!(label.as_deref(), Some("88API"));
+            assert_eq!(*remaining, Some(784048.235866));
+            assert_eq!(unit.as_deref(), Some("CNY"));
+        }
+        _ => panic!("expected Amount item"),
+    }
+}
+
+// Feature_ProviderUsage_Parse88api_014
+// 限额 Key：钱包行在前、Key 行在后（含 total/used）；没开用户额度查询时给指引文案
+#[test]
+fn parse_88api_limited_key_adds_its_own_quota_after_wallet() {
+    let result = parse_88api_balance(&json!({
+        "code": true,
+        "data": {
+            "unlimited_quota": false,
+            "total_available": 2500000,
+            "total_used": "2500000",
+            "total_granted": 5000000,
+            "user_quota": { "total_available": 500000, "total_used": 0 }
+        }
+    }));
+    assert!(result.success);
+    assert_eq!(result.items.len(), 2);
+    match &result.items[0] {
+        crate::provider_usage::UsageItem::Amount { remaining, .. } => assert_eq!(*remaining, Some(1.0)),
+        _ => panic!("expected wallet Amount item"),
+    }
+    match &result.items[1] {
+        crate::provider_usage::UsageItem::Amount { label, remaining, total, used, unit } => {
+            assert_eq!(label.as_deref(), Some("88API Key"));
+            assert_eq!(*remaining, Some(5.0));
+            assert_eq!(*used, Some(5.0));
+            assert_eq!(*total, Some(10.0));
+            assert_eq!(unit.as_deref(), Some("CNY"));
+        }
+        _ => panic!("expected key Amount item"),
+    }
+
+    // 不限额又没开「允许查询用户额度」：没有可显示的数字，说明原因
+    let guidance = parse_88api_balance(&json!({
+        "code": true,
+        "data": { "unlimited_quota": true, "total_available": -100 }
+    }));
+    assert!(!guidance.success);
+    assert!(guidance.message.unwrap().contains("允许查询用户额度"));
+
+    // 业务失败透传 message
+    let auth_err = parse_88api_balance(&json!({ "success": false, "message": "无效的令牌" }));
+    assert!(!auth_err.success);
+    assert_eq!(auth_err.message.unwrap(), "无效的令牌");
+
+    for body in [
+        json!({ "code": true, "data": null }),
+        json!({ "code": true, "data": { "unlimited_quota": false, "total_available": "inf" } }),
+        json!({}),
+    ] {
+        let result = parse_88api_balance(&body);
+        assert!(!result.success, "unexpected success for {body}");
+    }
+}

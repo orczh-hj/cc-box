@@ -274,3 +274,119 @@ pub(crate) fn parse_openrouter_balance(body: &Value) -> UsageResult {
         unit: Some("USD".to_string()),
     }])
 }
+
+/// Novita AI `GET /v3/user/balance` → `availableBalance`，单位 0.0001 USD（÷10000）。
+/// 余额 0/负数不代表 Key 失效，交给 UI 红字显示。
+pub(crate) fn parse_novita_balance(body: &Value) -> UsageResult {
+    let Some(available) = field_f64(body, "availableBalance")
+        .map(|v| v / 10000.0)
+        .filter(|v| v.is_finite())
+    else {
+        return failed("Missing or invalid Novita AI balance");
+    };
+    ok_result(vec![amount("Novita AI", Some(available), "USD")])
+}
+
+/// 小米 MiMo `GET /v1/platform/balance` → `balance_infos[]`。
+/// 可用余额按文档口径：`total_available`（现金+赠金+可用授信）减 `frozen_balance`。
+pub(crate) fn parse_mimo_balance(body: &Value) -> UsageResult {
+    let rows: Vec<UsageItem> = body
+        .get("balance_infos")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|info| {
+            let total = field_f64(info, "total_available")?;
+            let frozen = field_f64(info, "frozen_balance").unwrap_or(0.0);
+            let currency = info
+                .get("currency")
+                .and_then(Value::as_str)
+                .unwrap_or("CNY");
+            Some(amount("Xiaomi MiMo", Some(total - frozen), currency))
+        })
+        .collect();
+    if rows.is_empty() {
+        return failed("Unexpected MiMo balance response shape");
+    }
+    ok_result(rows)
+}
+
+/// 智谱 `GET /api/biz/account/query-customer-account-report`（无公开文档，2026-10
+/// 国内站按量 Key 实测）：接受推理 Key（裸 Authorization，无 Bearer），
+/// `availableBalance` 是扣掉冻结的可用余额，缺失回退 `balance`。国际站同结构、
+/// 币种记 USD（未实测）。业务失败透传上游 `msg`。
+pub(crate) fn parse_zhipu_balance(body: &Value, is_cn: bool) -> UsageResult {
+    if body.get("success").and_then(Value::as_bool) == Some(false) {
+        let msg = body
+            .get("msg")
+            .and_then(Value::as_str)
+            .unwrap_or("Unknown error");
+        return failed(format!("API error: {msg}"));
+    }
+    let data = body.get("data").filter(|d| d.is_object()).unwrap_or(body);
+    let Some(available) = field_f64(data, "availableBalance")
+        .or_else(|| field_f64(data, "balance"))
+        .filter(|v| v.is_finite())
+    else {
+        return failed("Missing or invalid Zhipu balance");
+    };
+    ok_result(vec![amount(
+        if is_cn { "Zhipu GLM" } else { "Z.ai" },
+        Some(available),
+        if is_cn { "CNY" } else { "USD" },
+    )])
+}
+
+/// 88API（New API 部署）`GET {origin}/api/usage/token/`，额度单位 500000 = ¥1。
+/// `user_quota` 是 Key 所属账户钱包（需在控制台开「允许查询用户额度」）；
+/// 其余字段是 Key 自身额度，仅设上限（unlimited_quota=false）时才有意义。
+pub(crate) fn parse_88api_balance(body: &Value) -> UsageResult {
+    const QUOTA_PER_CNY: f64 = 500000.0;
+
+    let ok = body.get("code").and_then(Value::as_bool) == Some(true);
+    let Some(data) = body.get("data").filter(|d| ok && d.is_object()) else {
+        let message = body
+            .get("message")
+            .and_then(Value::as_str)
+            .filter(|m| !m.is_empty())
+            .unwrap_or("Invalid 88API balance response");
+        return failed(message);
+    };
+    let to_cny = |obj: &Value, field: &str| {
+        field_f64(obj, field)
+            .map(|v| v / QUOTA_PER_CNY)
+            .filter(|v| v.is_finite())
+    };
+
+    let mut rows = Vec::new();
+    if let Some(wallet) = data.get("user_quota").filter(|v| v.is_object()) {
+        let Some(remaining) = to_cny(wallet, "total_available") else {
+            return failed("Missing or invalid 88API wallet balance");
+        };
+        rows.push(amount("88API", Some(remaining), "CNY"));
+    }
+    if data.get("unlimited_quota").and_then(Value::as_bool) == Some(false) {
+        // Key 自身额度：设了上限就必须三个数都合法，缺一个整条拒绝（不显示假成功的空行）
+        let (Some(remaining), Some(total), Some(used)) = (
+            to_cny(data, "total_available"),
+            to_cny(data, "total_granted"),
+            to_cny(data, "total_used"),
+        ) else {
+            return failed("Missing or invalid 88API key quota");
+        };
+        rows.push(UsageItem::Amount {
+            label: Some("88API Key".to_string()),
+            remaining: Some(remaining),
+            total: Some(total),
+            used: Some(used),
+            unit: Some("CNY".to_string()),
+        });
+    }
+    if rows.is_empty() {
+        // 不限额的 Key 又没开「允许查询用户额度」：没有可显示的数字，说明原因
+        return failed(
+            "在 88API 控制台为该 Key 打开「允许查询用户额度」后才能显示钱包余额 / Turn on \"Allow querying user quota\" for this key in the 88API console",
+        );
+    }
+    ok_result(rows)
+}
