@@ -307,18 +307,19 @@ ProviderEditPanel 的 `jsonContent` 持有当前展示内容：
 
 **定位**：让用户在 Provider 卡片上直接看到「还剩多少」，不用登录厂商控制台。按 Provider 地址自动识别可查的厂商，零配置。设计稿与分期：[docs/superpowers/specs/2026-12-21-provider-balance-design.md](superpowers/specs/2026-12-21-provider-balance-design.md)。
 
-**组织方式（加厂商只动两处）**：
-- `detect_usage_kinds(base_url)` 是识别表：每家厂商一组官方主机名（host 标签边界匹配，子域认、同注册域的其他主机名如 `xapi.deepseek.com` 不认）
-- 每家一个自包含的解析纯函数（`parse_*_balance(&Value) -> UsageResult`），端点 URL、鉴权形态、单位换算都跟着它；测试样例用厂商实测响应原文
-- 前端只认统一的行结构，后端加厂商不改前端
+**组织方式（单一注册表）**：
+- `REGISTRY` 是识别表：每家厂商一组官方主机名（host 标签边界匹配，子域认、同注册域的其他主机名如 `xapi.deepseek.com` 不认），识别与分发共用这一份，不散落第二处
+- `endpoint(vendor, base_url)` 给出该厂商的官方端点与鉴权形态——端点主机名全部写死，用户地址只决定「认不认」和站点（SiliconFlow / 智谱的国内外站、88API 的 origin）
+- 每家一个自包含的解析纯函数（`parse_*_balance(&Value) -> UsageResult`），单位换算跟着它；测试样例用厂商实测响应原文
+- 加一家厂商：`Vendor` 加变体、`REGISTRY` 加一行、写解析函数、`query_vendor` 接上；前端只认统一的行结构，不改
 
 **已支持（阶段一，推理 Key 直查）**
 
 | 厂商 | 识别主机名 | 端点 | 要点 |
 |---|---|---|---|
 | DeepSeek | `api.deepseek.com` | `GET /user/balance` | 多币种钱包，另一币种有钱时空钱包行不显示 |
-| StepFun | `api.stepfun.ai` `.com` | `GET /v1/accounts` | CNY |
-| SiliconFlow | `api.siliconflow.cn` `.com` | `GET /v1/user/info` | 国内站 CNY、国际站 USD |
+| StepFun | `api.stepfun.ai` `.com` | `GET /v1/accounts` | CNY；`balance` 缺失 / 非法整条拒绝 |
+| SiliconFlow | `api.siliconflow.cn` `.com` | `GET /v1/user/info` | 国内站 CNY、国际站 USD；`totalBalance` 缺失 / 非法整条拒绝 |
 | OpenRouter | `openrouter.ai` | `GET /api/v1/credits` | 剩余 = total_credits − total_usage，可为负 |
 | Novita AI | `api.novita.ai` | `GET /v3/user/balance` | 单位 0.0001 USD |
 | 小米 MiMo | `api.xiaomimimo.com` | `GET /v1/platform/balance` | 可用 = total_available − frozen_balance |
@@ -327,26 +328,28 @@ ProviderEditPanel 的 `jsonContent` 持有当前展示内容：
 
 **统一入口 `query_provider_usage(providerId)`**（本进程直连厂商官方端点，不经 Broker——不需要本地代理路由和 ChatGPT 登录）：
 1. 凭据与地址取自 `build_activation_snapshot`（effective = 通用配置 + 覆盖层），与本地代理、测连接是同一份实现——CLI 用哪把 Key、哪个地址，这里就是同一个
-2. `detect_usage_kinds` 为空、ChatGPT 订阅、Key 缺失 / 地址坏 → `success:false` + `provider.usage_unsupported`（前端记住，不再查、不显示）
-3. 逐类查询（`net::global()` 出站，不跟随重定向，15s 超时）→ `merge_kind_results` 合并
-4. 出站只认上表的官方主机名：中转站地址里嵌着这些域名（路径、query、伪造后缀）一律不识别，**Key 绝不发往非官方域**
+2. 识别不出厂商、ChatGPT 订阅、Key 缺失 / 地址坏 → `success:false` + `provider.usage_unsupported`（前端记住，不再查、不显示）
+3. 逐家查询（`net::global()` 出站，不跟随重定向，15s 超时）→ `merge_kind_results` 合并
+4. 出站只认注册表里的官方主机名：中转站地址里嵌着这些域名（路径、query、伪造后缀）一律不识别，**Key 绝不发往非官方域**
 
-**返回结构**（serde camelCase，`kind` 区分行形态）：`UsageResult{success, items[], code?, message?}`；`items` 是 `amount{label, remaining, total, used, unit}` / `percent{…}`（阶段四产生）/ `invalid{message}` 三种。金额字段数字与字符串都认，NaN / 无穷 / 非法值整条拒绝，不显示假余额。
+**返回结构**（serde camelCase，`kind` 区分行形态）：`UsageResult{success, items[], code?, message?}`；`items` 是 `amount{label, remaining, total, used, unit}` / `percent{…}`（阶段四产生）/ `invalid{message}` 三种。金额字段数字与字符串都认，缺失 / NaN / 无穷 / 非法值整条拒绝——余额未知不是余额为零，不显示假余额或红色的「余额用尽」。
 
 **合并语义**：
 - 至少一类成功 → `success:true`，失败的类在原位降级为一条 `invalid` 行（其余行不跳位），顶层不带 code
-- 全部失败 → `success:false`，code / message 取第一个失败的：401/403 → `provider.usage_auth_failed`，其余非 2xx / 非 JSON → `provider.usage_http_error`
+- 全部失败 → `success:false`，code / message 取第一个失败的：401/403 → `provider.usage_auth_failed`；其余非 2xx / 非 JSON → `provider.usage_http_error`，文案是 `API error (HTTP <状态码>): <原因>`，原因优先取 JSON 错误体里的 `message`（顶层或 `error.message`），否则截断的原文
 - 任一类瞬时传输失败（请求没完成）→ 命令 `Err`（invoke reject），前端保留上次成功值
 
 **余额为 0 或负数不是 Key 失效**：照常返回数字，前端红字显示；只有 401/403 才算鉴权失败。
 
 **前端**（`src/utils/provider-usage.ts`、`src/stores/providers.ts` 的 `usage`）：
 - 缓存纯内存、不落盘；成功值 5 分钟内不重查；`unsupported` 本次运行内不重查
+- 旧版桌面的 rpc 白名单拒绝（`command not allowed`）也按 `unsupported` 处理：新 WebUI 配旧桌面时，不能每张有 Key 的卡都显示失败行
 - 空 Key（预设占位符）不发起查询、不渲染——和不支持的厂商同样「完全无感」
-- keep-last-good：已有成功值时任何失败（reject 或上游 5xx）都保留旧值不闪失败态，并清掉时间戳让下次挂载立刻重试；首次就失败才显示可重试的失败行
-- 缓存失效：`update` / `remove` 清单条；通用配置变更清全部；重载配置时逐个比对 `settingsConfig`，变了的清、没变的留（进面板就会重载，不能一重载全清）
+- keep-last-good：已有成功值时遇到瞬时失败（reject）或上游 5xx（`usage_http_error`）都保留旧值不闪失败态，并清掉时间戳让下次挂载立刻重试；**鉴权失败（`usage_auth_failed`）不保留**——Key 被吊销 / 轮换后不能一直显示旧余额，直接进失败态
+- 首次就遇到瞬时失败 → 失败行且不记时间戳，网络恢复后重进面板立刻重试；首次遇到确定性失败 → 失败行记时间戳，5 分钟内不自动重查（点击可重试）
+- 缓存失效：`update` / `remove` 清单条；`updateCommon` 清全部并**立刻重查**（通用配置面板是覆盖层，列表不重挂、本窗口的写又被回环抑制，不主动重查余额行会一直空白到退出再进面板）；重载配置时逐个比对 `settingsConfig`，变了的清、没变的留（进面板就会重载，不能一重载全清）
 - 卡片是纯展示组件（`usage` prop + `refreshUsage` 事件），store 在 `ProviderList` 接线；查询的触发点是列表层的 `watch`，不是卡片的 `onMounted`
-- 刷新单位是 Provider 整个（点击额度区），不做行级重试；行数最多 3 条；金额两位小数，CNY / USD 用货币符号，label 与单位相同（DeepSeek 的币种）不重复显示
+- 刷新单位是 Provider 整个（点击额度区），不做行级重试；行数最多 3 条；金额两位小数，CNY / USD 用货币符号，label 与单位相同（DeepSeek 的币种）不重复显示；失败行 / 失效行单行省略，全文放在 `title` 里（88API 的开通指引要读得到）
 
 **踩坑**：
 - 凭据别直接读 Provider 的原始 `settings_config`：通用配置层给的地址 / Key 会看不到，和 CLI 实际用的不是同一个。一律走 `build_activation_snapshot`
