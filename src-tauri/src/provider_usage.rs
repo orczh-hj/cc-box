@@ -10,7 +10,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::time::Duration;
 
-use crate::provider_protocol::{is_codex_oauth, resolve_provider};
+use crate::provider_protocol::is_codex_oauth;
 
 /// 可查额度类别（阶段四再追加套餐档位类）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -646,21 +646,29 @@ fn is_transient(result: &UsageResult) -> bool {
     result.code.as_deref() == Some(TRANSIENT_CODE)
 }
 
+/// 解析「CLI 实际会用的地址与 Key」：复用 `build_activation_snapshot`（effective =
+/// 通用配置 + Provider 覆盖层 → `resolve_provider`），与本地代理、测连接同一份实现。
+/// ChatGPT 订阅、Provider 不存在、Key 缺失 / 地址坏 → `None`（当前无可查额度）
+pub(crate) fn resolve_usage_target(
+    config: &crate::providers::ProvidersConfig,
+    provider_id: &str,
+) -> Option<crate::provider_protocol::ResolvedProvider> {
+    let provider = config.providers.iter().find(|p| p.id == provider_id)?;
+    // ChatGPT 订阅：额度在 Broker 的登录管理器里（阶段三接）
+    if is_codex_oauth(provider.meta.as_ref()) {
+        return None;
+    }
+    crate::provider_proxy::build_activation_snapshot(config, provider_id)
+        .ok()
+        .map(|snapshot| snapshot.resolved)
+}
+
 /// 统一入口：读 providers.json → 解析凭据（单一实现）→ detect → 逐类查询 → 合并。
 /// `Err` 只用于瞬时传输失败（命令 reject → 前端保留上次成功值）；其余都是 `Ok(UsageResult)`。
 /// 不在本进程查 Broker 才有的东西（ChatGPT 订阅额度留到阶段三）。
 pub(crate) async fn query_provider_usage(provider_id: &str) -> Result<UsageResult, String> {
     let config = crate::providers::get_providers_config().map_err(|e| e.to_string())?;
-    let Some(provider) = config.providers.iter().find(|p| p.id == provider_id) else {
-        return Ok(UsageResult::unsupported());
-    };
-    // ChatGPT 订阅：额度在 Broker 的登录管理器里（阶段三接）
-    if is_codex_oauth(provider.meta.as_ref()) {
-        return Ok(UsageResult::unsupported());
-    }
-    // Key 提取复用 resolve_provider 单一实现：与 CLI 实际使用的 Key 同源同序
-    let Ok(resolved) = resolve_provider(provider.meta.as_ref(), &provider.settings_config) else {
-        // Key 缺失 / 地址坏：当前无可查额度
+    let Some(resolved) = resolve_usage_target(&config, provider_id) else {
         return Ok(UsageResult::unsupported());
     };
     let kinds = detect_usage_kinds(&resolved.base_url);

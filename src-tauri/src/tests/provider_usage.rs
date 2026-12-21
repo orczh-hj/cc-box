@@ -526,6 +526,50 @@ fn zhipu_site_selection_matches_domain() {
     assert!(crate::provider_usage::zhipu_is_cn("https://OPEN.BIGMODEL.CN/api/paas/v4"));
 }
 
+// Feature_ProviderUsage_Entry_021
+// 凭据与地址取自 effective（通用配置 + Provider 覆盖层），与 CLI 实际使用的同源：
+// 通用配置里给 base_url + Key、Provider 覆盖层只有名字时，仍能解析出 DeepSeek 地址。
+// （历史 bug：入口曾直接读 Provider 原始 settings_config，通用层有的值看不到）
+#[test]
+fn entry_resolves_credentials_from_effective_config() {
+    use crate::providers::{CommonConfig, Provider, ProvidersConfig};
+    use crate::provider_usage::resolve_usage_target;
+
+    let config = ProvidersConfig {
+        schema_version: 2,
+        providers: vec![Provider {
+            id: "p1".to_string(),
+            name: "DeepSeek".to_string(),
+            settings_config: json!({ "model": "deepseek-chat" }),
+            website_url: None,
+            category: None,
+            created_at: None,
+            sort_index: None,
+            notes: None,
+            meta: None,
+            icon: None,
+            icon_color: None,
+            in_failover_queue: false,
+        }],
+        common_config: CommonConfig {
+            enabled: true,
+            settings: json!({ "env": {
+                "ANTHROPIC_BASE_URL": "https://api.deepseek.com",
+                "ANTHROPIC_AUTH_TOKEN": "sk-common"
+            } }),
+        },
+        active_provider_id: None,
+        applied_settings: Default::default(),
+    };
+
+    let resolved = resolve_usage_target(&config, "p1").expect("effective config has base_url and key");
+    assert_eq!(resolved.base_url, "https://api.deepseek.com");
+    assert_eq!(resolved.api_key, "sk-common");
+
+    // 不存在的 id → None
+    assert!(resolve_usage_target(&config, "ghost").is_none());
+}
+
 // Feature_ProviderUsage_Entry_020
 // SiliconFlow 站点选择：.com 国际站 → USD；.cn 国内站 → CNY
 #[test]
