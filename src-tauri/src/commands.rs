@@ -1555,6 +1555,13 @@ pub async fn fetch_provider_models(provider_id: String) -> Result<Vec<String>, S
         .map_err(|e| e.to_string())
 }
 
+/// 查 Provider 额度（余额 / 令牌额度）。只读、只返回金额行，不带任何凭据。
+/// `Err` 仅表示瞬时传输失败（前端保留上次成功值）；确定性失败走 `Ok(success:false)` + 稳定 code
+#[tauri::command]
+pub async fn query_provider_usage(provider_id: String) -> Result<crate::provider_usage::UsageResult, String> {
+    crate::provider_usage::query_provider_usage(&provider_id).await
+}
+
 /// ChatGPT（Codex）登录状态：不含任何令牌，可下发到远程 Web UI
 #[tauri::command]
 pub async fn codex_oauth_get_status() -> Result<CodexOAuthPublicStatus, String> {

@@ -46,14 +46,10 @@ impl UsageResult {
     }
 }
 
-/// 不支持的稳定结果（测试与入口共用）
-pub(crate) fn unsupported_result() -> UsageResult {
-    UsageResult::unsupported()
-}
-
 /// 单条额度行；`kind` 区分形态，前端按 kind 渲染
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
+#[allow(dead_code)] // `Percent` 由阶段四（套餐档位）产生；统一结构现在定全，后端加类时前端不改契约
 pub enum UsageItem {
     /// 金额行（C1/C2）
     Amount {
@@ -581,13 +577,13 @@ async fn query_balance(base_url: &str, key: &str) -> UsageResult {
         .await;
     }
     // detect 已过滤，这里不可达
-    unsupported_result()
+    UsageResult::unsupported()
 }
 
 /// NewApiQuota 类（C2）：88API 白名单域
 async fn query_newapi_quota(base_url: &str, key: &str) -> UsageResult {
     let Some(origin) = api88_origin(base_url) else {
-        return unsupported_result();
+        return UsageResult::unsupported();
     };
     query_endpoint(
         fetch_json(&format!("{origin}/api/usage/token/"), AuthShape::Bearer, key),

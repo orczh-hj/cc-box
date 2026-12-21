@@ -425,7 +425,7 @@ fn parse_88api_limited_key_adds_its_own_quota_after_wallet() {
 
 // ── 合并语义与入口（纯函数，不碰网络） ──────────────────────
 
-use crate::provider_usage::{merge_kind_results, unsupported_result, UsageResult};
+use crate::provider_usage::{merge_kind_results, UsageResult};
 
 fn ok_amount(label: &str, remaining: f64) -> UsageResult {
     UsageResult {
@@ -503,7 +503,7 @@ fn merge_reports_first_failure_when_all_kinds_fail() {
 #[test]
 fn entry_returns_unsupported_for_unknown_provider_id() {
     // 不依赖真实 providers.json：直接验证 unsupported 构造的契约
-    let result = unsupported_result();
+    let result = UsageResult::unsupported();
     assert!(!result.success);
     assert!(result.items.is_empty());
     assert_eq!(result.code.as_deref(), Some("provider.usage_unsupported"));

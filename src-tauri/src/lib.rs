@@ -526,6 +526,7 @@ pub fn run(initial_dir: Option<String>, new_window: bool) {
             commands::import_from_cc_switch,
             commands::test_provider_connection,
             commands::fetch_provider_models,
+            commands::query_provider_usage,
             commands::codex_oauth_get_status,
             commands::codex_oauth_start,
             commands::codex_oauth_poll,

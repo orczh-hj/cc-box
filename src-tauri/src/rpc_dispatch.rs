@@ -269,6 +269,8 @@ registry! {
     // ==== Provider 多协议 / ChatGPT 登录 ====
     // 拉模型列表：只读探测，可远程（只返回模型 ID，不带凭据）
     "fetch_provider_models" => read() => |provider_id: String| crate::commands::fetch_provider_models,
+    // 额度查询：只读探测（余额 / 令牌额度），可远程；返回值不含凭据
+    "query_provider_usage" => read() => |provider_id: String| crate::commands::query_provider_usage,
     // ChatGPT 登录：全部经 Broker 单点执行；公开状态不含令牌，可下发远程 Web UI。
     // start 只返回授权链接、不开浏览器；logout 清本机令牌 → 写操作（前端 uiConfirm）
     "codex_oauth_get_status" => read() => | | crate::commands::codex_oauth_get_status,
