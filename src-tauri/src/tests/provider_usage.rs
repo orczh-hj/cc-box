@@ -8,8 +8,8 @@
 use serde_json::json;
 
 use crate::provider_usage::{
-    detect_usage_kinds, host_matches, parse_deepseek_balance, parse_openrouter_balance,
-    parse_siliconflow_balance, parse_stepfun_balance, UsageKind,
+    detect_vendors, host_matches, parse_deepseek_balance, parse_openrouter_balance,
+    parse_siliconflow_balance, parse_stepfun_balance, UsageKind, Vendor,
 };
 
 // Feature_ProviderUsage_HostBoundary_001
@@ -53,37 +53,25 @@ fn host_boundary_rejects_relay_and_spoofed_hosts() {
 }
 
 // Feature_ProviderUsage_Detect_003
-// detect_usage_kinds：7 家 → [Balance]；88api 域 → [NewApiQuota]；
-// http 明文 88api / 伪造后缀 / 官方 anthropic / 未知域 → 空
+// 识别表：各家官方主机名 → 对应厂商；http 明文 88api / 伪造后缀 / 官方 anthropic /
+// 未知域 → 空
 #[test]
-fn detect_maps_hosts_to_usage_kinds() {
-    assert_eq!(
-        detect_usage_kinds("https://api.deepseek.com"),
-        vec![UsageKind::Balance]
-    );
+fn detect_maps_hosts_to_vendors() {
+    assert_eq!(detect_vendors("https://api.deepseek.com"), vec![Vendor::DeepSeek]);
     // 同注册域下非官方主机名不认（xapi 是另一个服务）
-    assert!(detect_usage_kinds("https://xapi.deepseek.com/v1").is_empty());
+    assert!(detect_vendors("https://xapi.deepseek.com/v1").is_empty());
+    assert_eq!(detect_vendors("https://api.siliconflow.com/v1"), vec![Vendor::SiliconFlow]);
     assert_eq!(
-        detect_usage_kinds("https://api.siliconflow.com/v1"),
-        vec![UsageKind::Balance]
+        detect_vendors("https://open.bigmodel.cn/api/anthropic"),
+        vec![Vendor::Zhipu]
     );
-    assert_eq!(
-        detect_usage_kinds("https://open.bigmodel.cn/api/anthropic"),
-        vec![UsageKind::Balance]
-    );
-    assert_eq!(
-        detect_usage_kinds("https://api.z.ai"),
-        vec![UsageKind::Balance]
-    );
-    assert_eq!(
-        detect_usage_kinds("https://api.88api.net/v1"),
-        vec![UsageKind::NewApiQuota]
-    );
+    assert_eq!(detect_vendors("https://api.z.ai"), vec![Vendor::Zhipu]);
+    assert_eq!(detect_vendors("https://api.88api.net/v1"), vec![Vendor::Api88]);
     // http 明文的 88api 域不认（Key 明文外发风险）；伪造后缀不认
-    assert!(detect_usage_kinds("http://api.88api.net/v1").is_empty());
-    assert!(detect_usage_kinds("https://88api.net.example.com/v1").is_empty());
-    assert!(detect_usage_kinds("https://api.anthropic.com").is_empty());
-    assert!(detect_usage_kinds("https://relay.example.com/v1").is_empty());
+    assert!(detect_vendors("http://api.88api.net/v1").is_empty());
+    assert!(detect_vendors("https://88api.net.example.com/v1").is_empty());
+    assert!(detect_vendors("https://api.anthropic.com").is_empty());
+    assert!(detect_vendors("https://relay.example.com/v1").is_empty());
 }
 
 // Feature_ProviderUsage_ParseDeepSeek_004
@@ -498,32 +486,124 @@ fn merge_reports_first_failure_when_all_kinds_fail() {
     assert_eq!(merged.message.as_deref(), Some("Authentication failed (HTTP 401)"));
 }
 
-// Feature_ProviderUsage_Entry_018
-// provider_id 不存在 / 非法 id 形态 → unsupported（空 items + 稳定 code）
+// Feature_ProviderUsage_Merge_018
+// 任一类瞬时失败 → 整个结果按瞬时处理（入口据此 reject，前端保留上次成功值），
+// 不把网络抖动显示成确定的失败行；即使另一类成功也一样
 #[test]
-fn entry_returns_unsupported_for_unknown_provider_id() {
-    // 不依赖真实 providers.json：直接验证 unsupported 构造的契约
-    let result = UsageResult::unsupported();
-    assert!(!result.success);
-    assert!(result.items.is_empty());
-    assert_eq!(result.code.as_deref(), Some("provider.usage_unsupported"));
-    assert_eq!(result.message, None);
+fn merge_treats_any_transient_kind_as_transient() {
+    let transient = UsageResult {
+        success: false,
+        items: Vec::new(),
+        code: Some("provider.usage_transient".to_string()),
+        message: None,
+    };
+    let merged = merge_kind_results(vec![
+        (UsageKind::Balance, ok_amount("Zhipu GLM", 14.68)),
+        (UsageKind::NewApiQuota, transient),
+    ]);
+    assert!(!merged.success);
+    assert!(merged.items.is_empty());
+    assert_eq!(merged.code.as_deref(), Some("provider.usage_transient"));
 }
 
 // Feature_ProviderUsage_Entry_019
-// 智谱国际站选择：api.z.ai → USD + Z.ai 标签；国内站 open.bigmodel.cn → CNY + Zhipu GLM
+// 单一注册表：识别出的厂商 → 它的官方端点与鉴权形态。用户地址只决定「认不认」
+// 和站点（SiliconFlow / 智谱的国内外站、88API 的 origin），端点主机名不由用户输入拼出
 #[test]
-fn zhipu_site_selection_matches_domain() {
+fn endpoint_routes_each_vendor_to_its_official_url() {
+    use crate::provider_usage::{detect_vendors, endpoint, AuthShape};
+    let bearer = AuthShape::Bearer;
+    for (base_url, url, auth) in [
+        ("https://api.deepseek.com/anthropic", "https://api.deepseek.com/user/balance", bearer),
+        ("https://api.stepfun.ai/v1", "https://api.stepfun.com/v1/accounts", bearer),
+        ("https://api.siliconflow.cn/v1", "https://api.siliconflow.cn/v1/user/info", bearer),
+        ("https://api.siliconflow.com/v1", "https://api.siliconflow.com/v1/user/info", bearer),
+        ("https://openrouter.ai/api/v1", "https://openrouter.ai/api/v1/credits", bearer),
+        ("https://api.novita.ai/v1", "https://api.novita.ai/v3/user/balance", bearer),
+        ("https://api.xiaomimimo.com/anthropic", "https://api.xiaomimimo.com/v1/platform/balance", bearer),
+        ("https://open.bigmodel.cn/api/anthropic", "https://open.bigmodel.cn/api/biz/account/query-customer-account-report", AuthShape::Raw),
+        ("https://api.z.ai/api/paas/v4", "https://api.z.ai/api/biz/account/query-customer-account-report", AuthShape::Raw),
+        ("https://88api.ai/v1/", "https://88api.ai/api/usage/token/", bearer),
+        ("https://api.88api.net:8443/v1", "https://api.88api.net:8443/api/usage/token/", bearer),
+    ] {
+        let vendors = detect_vendors(base_url);
+        assert_eq!(vendors.len(), 1, "{base_url}");
+        let (actual_url, actual_auth) = endpoint(vendors[0], base_url)
+            .unwrap_or_else(|| panic!("no endpoint for {base_url}"));
+        assert_eq!(actual_url, url, "{base_url}");
+        assert_eq!(actual_auth, auth, "{base_url}");
+    }
+    // 中转站 / 伪造后缀 / 明文 http 的 88api → 不认任何厂商
+    for base_url in [
+        "https://api.deepseek.com.evil.com/v1",
+        "https://relay.example.com/api.deepseek.com/v1",
+        "http://api.88api.net/v1",
+    ] {
+        assert!(detect_vendors(base_url).is_empty(), "{base_url}");
+    }
+}
+
+// Feature_ProviderUsage_Entry_022
+// 上游答复分类：2xx JSON → 交给解析；401/403 → auth_failed；其余非 2xx / 非 JSON →
+// http_error；请求没完成 → transient（入口据此 reject）
+#[tokio::test]
+async fn query_endpoint_classifies_upstream_replies() {
+    use crate::provider_usage::{query_endpoint, JsonReply};
+
+    let ok = query_endpoint(
+        async { Ok(JsonReply::Body(json!({ "balance": "88.5" }))) },
+        parse_stepfun_balance,
+    )
+    .await;
+    assert!(ok.success);
+    assert_eq!(ok.items.len(), 1);
+
+    for status in [401u16, 403] {
+        let denied = query_endpoint(async { Ok(JsonReply::Denied(status)) }, parse_stepfun_balance).await;
+        assert!(!denied.success);
+        assert_eq!(denied.code.as_deref(), Some("provider.usage_auth_failed"));
+        assert!(denied.message.as_deref().unwrap().contains(&status.to_string()));
+    }
+
+    let failed = query_endpoint(
+        async { Ok(JsonReply::Failed("API error (HTTP 500)".to_string())) },
+        parse_stepfun_balance,
+    )
+    .await;
+    assert_eq!(failed.code.as_deref(), Some("provider.usage_http_error"));
+    assert_eq!(failed.message.as_deref(), Some("API error (HTTP 500)"));
+
+    let transient = query_endpoint(
+        async { Err("Network error: timeout".to_string()) },
+        parse_stepfun_balance,
+    )
+    .await;
+    assert_eq!(transient.code.as_deref(), Some("provider.usage_transient"));
+    assert_eq!(transient.message, None);
+}
+
+// Feature_ProviderUsage_HttpErrorText_023
+// 非 2xx 的文案：JSON 错误体取里面的 message（顶层或 error.message），
+// 否则带状态码 + 截断的原文——不把整页 HTML 塞进卡片行
+#[test]
+fn http_error_text_prefers_json_message() {
+    use crate::provider_usage::http_error_text;
     assert_eq!(
-        crate::provider_usage::zhipu_is_cn("https://api.z.ai/api/paas/v4"),
-        false
+        http_error_text(401, r#"{"success":false,"message":"无效的令牌"}"#),
+        "API error (HTTP 401): 无效的令牌"
     );
     assert_eq!(
-        crate::provider_usage::zhipu_is_cn("https://open.bigmodel.cn/api/paas/v4"),
-        true
+        http_error_text(500, r#"{"error":{"message":"upstream down","type":"server_error"}}"#),
+        "API error (HTTP 500): upstream down"
     );
-    // 大小写不敏感
-    assert!(crate::provider_usage::zhipu_is_cn("https://OPEN.BIGMODEL.CN/api/paas/v4"));
+    assert_eq!(
+        http_error_text(502, "<html><body>Bad Gateway</body></html>"),
+        "API error (HTTP 502): <html><body>Bad Gateway</body></html>"
+    );
+    assert_eq!(http_error_text(404, ""), "API error (HTTP 404)");
+    // 超长原文截断
+    let long = "x".repeat(1000);
+    assert!(http_error_text(500, &long).chars().count() < 300);
 }
 
 // Feature_ProviderUsage_Entry_021
@@ -570,10 +650,32 @@ fn entry_resolves_credentials_from_effective_config() {
     assert!(resolve_usage_target(&config, "ghost").is_none());
 }
 
-// Feature_ProviderUsage_Entry_020
-// SiliconFlow 站点选择：.com 国际站 → USD；.cn 国内站 → CNY
+// Feature_ProviderUsage_ParseStepFun_024
+// 缺字段 / null / NaN：余额未知不是余额为零——不能显示成红色的「余额用尽」，整条拒绝
 #[test]
-fn siliconflow_site_selection_matches_domain() {
-    assert!(!crate::provider_usage::siliconflow_is_cn("https://api.siliconflow.com"));
-    assert!(crate::provider_usage::siliconflow_is_cn("https://api.siliconflow.cn"));
+fn parse_stepfun_rejects_missing_or_invalid_balance() {
+    for body in [json!({}), json!({ "balance": null }), json!({ "balance": "NaN" }), json!({ "balance": "inf" })] {
+        let result = parse_stepfun_balance(&body);
+        assert!(!result.success, "unexpected success for {body}");
+        assert!(result.items.is_empty());
+    }
+}
+
+// Feature_ProviderUsage_ParseSiliconFlow_025
+// 同 StepFun：data 在但 totalBalance 缺失 / 非法 → 拒绝，不显示假 ¥0.00
+#[test]
+fn parse_siliconflow_rejects_invalid_total_balance() {
+    for body in [
+        json!({ "data": {} }),
+        json!({ "data": { "totalBalance": null } }),
+        json!({ "data": { "totalBalance": "abc" } }),
+        json!({ "data": { "totalBalance": "NaN" } }),
+    ] {
+        let result = parse_siliconflow_balance(&body, true);
+        assert!(!result.success, "unexpected success for {body}");
+        assert!(result.items.is_empty());
+    }
+    // 真正的 0 余额照常返回（不是非法值）
+    let zero = parse_siliconflow_balance(&json!({ "data": { "totalBalance": 0 } }), true);
+    assert!(zero.success);
 }

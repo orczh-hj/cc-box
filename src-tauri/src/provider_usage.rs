@@ -130,34 +130,59 @@ pub(crate) fn host_matches(base_url: &str, hosts: &[&str]) -> bool {
         .any(|suffix| host == *suffix || host.ends_with(&format!(".{suffix}")))
 }
 
-/// 按地址识别可查类别（单一注册表的 detect 侧；命中多类都收集）。
-/// suffix 粒度照抄 cc-switch 每家条目（官方主机名，其下子域认；同注册域的
-/// 其他主机名如 `xapi.deepseek.com` 不认）。88API 只认 https：余额接口用
-/// 推理 Key 鉴权，明文 http 有外发风险。
-pub(crate) fn detect_usage_kinds(base_url: &str) -> Vec<UsageKind> {
-    let mut kinds = Vec::new();
-    let balance_hosts: [&[&str]; 7] = [
-        &["api.deepseek.com"],
-        &["api.stepfun.ai", "api.stepfun.com"],
-        &["api.siliconflow.cn", "api.siliconflow.com"],
-        &["openrouter.ai"],
-        &["api.novita.ai"],
-        &["api.xiaomimimo.com"],
-        &["bigmodel.cn", "api.z.ai"],
-    ];
-    if balance_hosts
-        .into_iter()
-        .any(|hosts| host_matches(base_url, hosts))
-    {
-        kinds.push(UsageKind::Balance);
+/// 可自动识别的厂商。加一家厂商：这里加一个变体、注册表加一行、写它的解析函数并在
+/// `query_vendor` 里接上——识别表与分发共用同一份主机名，不散落第二处
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Vendor {
+    DeepSeek,
+    StepFun,
+    SiliconFlow,
+    OpenRouter,
+    Novita,
+    Mimo,
+    Zhipu,
+    /// 88API（New API 部署，走通用令牌额度端点）
+    Api88,
+}
+
+/// 单一注册表：官方主机名 → 厂商。粒度照抄 cc-switch 每家条目（官方主机名，其下子域认；
+/// 同注册域的其他主机名如 `xapi.deepseek.com` 不认）
+const REGISTRY: &[(&[&str], Vendor)] = &[
+    (&["api.deepseek.com"], Vendor::DeepSeek),
+    (&["api.stepfun.ai", "api.stepfun.com"], Vendor::StepFun),
+    (&["api.siliconflow.cn", "api.siliconflow.com"], Vendor::SiliconFlow),
+    (&["openrouter.ai"], Vendor::OpenRouter),
+    (&["api.novita.ai"], Vendor::Novita),
+    (&["api.xiaomimimo.com"], Vendor::Mimo),
+    (&["bigmodel.cn", "api.z.ai"], Vendor::Zhipu),
+    (&["88api.ai", "88api.net"], Vendor::Api88),
+];
+
+impl Vendor {
+    /// 88API 只认 https：余额接口用推理 Key 鉴权，明文 http 有外发风险
+    fn requires_https(self) -> bool {
+        matches!(self, Vendor::Api88)
     }
-    let is_https = reqwest::Url::parse(base_url.trim())
+
+    fn kind(self) -> UsageKind {
+        match self {
+            Vendor::Api88 => UsageKind::NewApiQuota,
+            _ => UsageKind::Balance,
+        }
+    }
+}
+
+/// 按地址识别厂商（命中多个都收集）
+pub(crate) fn detect_vendors(base_url: &str) -> Vec<Vendor> {
+    let trimmed = base_url.trim();
+    let is_https = reqwest::Url::parse(trimmed)
         .map(|url| url.scheme() == "https")
-        .unwrap_or_else(|_| base_url.trim().starts_with("https://"));
-    if is_https && host_matches(base_url, &["88api.ai", "88api.net"]) {
-        kinds.push(UsageKind::NewApiQuota);
-    }
-    kinds
+        .unwrap_or_else(|_| trimmed.starts_with("https://"));
+    REGISTRY
+        .iter()
+        .filter(|(hosts, vendor)| host_matches(trimmed, hosts) && (is_https || !vendor.requires_https()))
+        .map(|(_, vendor)| *vendor)
+        .collect()
 }
 
 // ── 工具 ────────────────────────────────────────────────────
@@ -239,18 +264,24 @@ pub(crate) fn parse_deepseek_balance(body: &Value) -> UsageResult {
     ok_result(rows)
 }
 
-/// StepFun `GET /v1/accounts` → 顶层 `balance`（缺失按 0，照常显示）。
+/// StepFun `GET /v1/accounts` → 顶层 `balance`。
+/// 缺字段 / 非法值整条拒绝：余额未知不是余额为零，不能显示成红色的「余额用尽」
 pub(crate) fn parse_stepfun_balance(body: &Value) -> UsageResult {
-    let balance = field_f64(body, "balance").unwrap_or(0.0);
+    let Some(balance) = field_f64(body, "balance") else {
+        return failed("Missing or invalid StepFun balance");
+    };
     ok_result(vec![amount("StepFun", Some(balance), "CNY")])
 }
 
 /// SiliconFlow `GET /v1/user/info` → `data.totalBalance`；国内站 CNY、国际站 USD。
+/// 同 StepFun：`totalBalance` 缺失 / 非法整条拒绝（HTTP 200 的业务错误体也会走到这里）
 pub(crate) fn parse_siliconflow_balance(body: &Value, is_cn: bool) -> UsageResult {
     let Some(data) = body.get("data").filter(|d| d.is_object()) else {
         return failed("Missing 'data' field in SiliconFlow response");
     };
-    let total = field_f64(data, "totalBalance").unwrap_or(0.0);
+    let Some(total) = field_f64(data, "totalBalance") else {
+        return failed("Missing or invalid SiliconFlow totalBalance");
+    };
     let label = if is_cn { "SiliconFlow" } else { "SiliconFlow (EN)" };
     ok_result(vec![amount(label, Some(total), if is_cn { "CNY" } else { "USD" })])
 }
@@ -398,8 +429,8 @@ pub(crate) fn parse_88api_balance(body: &Value) -> UsageResult {
 // ── HTTP 查询（经出站网关；Key 只发识别出的官方域） ─────────
 
 /// 余额端点的鉴权形态
-#[derive(Clone, Copy)]
-enum AuthShape {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AuthShape {
     /// `Authorization: Bearer <key>`
     Bearer,
     /// `Authorization: <key>`（智谱：与套餐接口一致，不加 Bearer）
@@ -407,7 +438,8 @@ enum AuthShape {
 }
 
 /// 上游给出的确定答复（与 cc-switch `JsonReply` 同语义）
-enum JsonReply {
+#[derive(Debug)]
+pub(crate) enum JsonReply {
     /// 2xx + JSON 体
     Body(Value),
     /// 401 / 403
@@ -416,8 +448,36 @@ enum JsonReply {
     Failed(String),
 }
 
+/// 非 2xx 原文的截断长度（不把整页 HTML 塞进卡片行）
+const HTTP_ERROR_BODY_MAX_CHARS: usize = 200;
+
 /// 瞬时失败的标记码：合并时整个命令返回 Err，前端保留上次成功值
-const TRANSIENT_CODE: &str = "provider.usage_transient";
+pub(crate) const TRANSIENT_CODE: &str = "provider.usage_transient";
+
+/// 非 2xx 的文案：JSON 错误体取里面的 message（顶层或 `error.message`，多数厂商用它
+/// 说明「令牌无效」「额度不足」这类原因），否则带状态码 + 截断的原文
+pub(crate) fn http_error_text(status: u16, body: &str) -> String {
+    let trimmed = body.trim();
+    let message = serde_json::from_str::<Value>(trimmed)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("message")
+                .or_else(|| value.get("error")?.get("message"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|m| !m.is_empty())
+                .map(str::to_string)
+        });
+    match message {
+        Some(message) => format!("API error (HTTP {status}): {message}"),
+        None if trimmed.is_empty() => format!("API error (HTTP {status})"),
+        None => format!(
+            "API error (HTTP {status}): {}",
+            trimmed.chars().take(HTTP_ERROR_BODY_MAX_CHARS).collect::<String>()
+        ),
+    }
+}
 
 /// 稳定 code 的失败结果
 fn coded_failure(code: &str, message: impl Into<String>) -> UsageResult {
@@ -431,20 +491,17 @@ fn coded_failure(code: &str, message: impl Into<String>) -> UsageResult {
 
 /// 发一个 GET 读 JSON；超时在 build 闭包里设（每条选路各算一次）
 async fn fetch_json(url: &str, shape: AuthShape, key: &str) -> Result<JsonReply, String> {
-    let (name, value) = match shape {
-        AuthShape::Bearer => ("authorization", format!("Bearer {key}")),
-        AuthShape::Raw => ("authorization", key.to_string()),
+    let header = match shape {
+        AuthShape::Bearer => format!("Bearer {key}"),
+        AuthShape::Raw => key.to_string(),
     };
-    let url = url.to_string();
-    let header_value = value;
     // 网关每条选路各调一次 build：闭包持有地址与头的副本，每次调用再 clone 给请求
-    let owned_url = url.clone();
-    let owned_header = header_value;
+    let owned_url = url.to_string();
     let response = crate::net::global()
-        .send(&url, move |client| {
+        .send(url, move |client| {
             client
                 .get(owned_url.clone())
-                .header(name, owned_header.clone())
+                .header("authorization", header.clone())
                 .header("accept", "application/json")
                 .timeout(Duration::from_secs(15))
         })
@@ -463,10 +520,7 @@ async fn send_for_json_raw(response: reqwest::Response) -> Result<JsonReply, Str
     }
     if !status.is_success() {
         let body = response.text().await.unwrap_or_default();
-        return Ok(JsonReply::Failed(format!(
-            "API error (HTTP {status}): {}",
-            body.chars().take(300).collect::<String>()
-        )));
+        return Ok(JsonReply::Failed(http_error_text(status.as_u16(), &body)));
     }
     let raw = response
         .bytes()
@@ -479,8 +533,9 @@ async fn send_for_json_raw(response: reqwest::Response) -> Result<JsonReply, Str
 }
 
 /// 一个余额端点的查询：fetch 拿上游答复，parse 解析为行。
-/// 瞬时失败返回带 `TRANSIENT_CODE` 的失败结果，合并时转成整个命令 reject
-async fn query_endpoint<F, P>(fetch: F, parse: P) -> UsageResult
+/// 2xx JSON → 交给 parse；401/403 → `provider.usage_auth_failed`；其余非 2xx / 非 JSON →
+/// `provider.usage_http_error`；请求没完成 → 带 `TRANSIENT_CODE` 的结果（合并时转成整个命令 reject）
+pub(crate) async fn query_endpoint<F, P>(fetch: F, parse: P) -> UsageResult
 where
     F: std::future::Future<Output = Result<JsonReply, String>>,
     P: FnOnce(&Value) -> UsageResult,
@@ -489,107 +544,95 @@ where
         Ok(JsonReply::Body(body)) => parse(&body),
         Ok(JsonReply::Denied(status)) => coded_failure(
             "provider.usage_auth_failed",
-            format!("Authentication failed (HTTP {status})")),
+            format!("Authentication failed (HTTP {status})"),
+        ),
         Ok(JsonReply::Failed(message)) => coded_failure("provider.usage_http_error", message),
-        Err(_) => coded_failure(TRANSIENT_CODE, "transient network failure"),
+        Err(error) => {
+            // 只记错误类别，不记地址与凭据。瞬时结果只带标记码、不带文案：
+            // 入口据此让整个命令 reject，前端保留上次成功值
+            log::warn!("[provider-usage] transient request failure: {error}");
+            UsageResult {
+                success: false,
+                items: Vec::new(),
+                code: Some(TRANSIENT_CODE.to_string()),
+                message: None,
+            }
+        }
     }
 }
 
-/// 88API：查询沿用用户填写的 origin（88api.ai 与大陆直连 88api.net 是同一个接口）
+/// 88API：查询沿用用户填写的 origin（88api.ai 与大陆直连 88api.net 是同一个接口）。
+/// 主机名来自 `Url::parse` 且一律 https——这是唯一由用户地址参与拼 URL 的地方
 fn api88_origin(base_url: &str) -> Option<String> {
     let url = reqwest::Url::parse(base_url.trim()).ok()?;
+    if url.scheme() != "https" {
+        return None;
+    }
     let host = url.host_str()?.trim_end_matches('.').to_ascii_lowercase();
+    if !host_matches(&host, &["88api.ai", "88api.net"]) {
+        return None;
+    }
     Some(match url.port() {
         Some(port) => format!("https://{host}:{port}"),
         None => format!("https://{host}"),
     })
 }
 
-pub(crate) fn zhipu_is_cn(base_url: &str) -> bool {
-    host_matches(base_url, &["bigmodel.cn"])
-}
-
-pub(crate) fn siliconflow_is_cn(base_url: &str) -> bool {
-    host_matches(base_url, &["api.siliconflow.cn"])
-}
-
-/// Balance 类（C1）：按 host 分发到各厂商端点。每家自包含：URL + 鉴权 + 解析
-async fn query_balance(base_url: &str, key: &str) -> UsageResult {
-    if host_matches(base_url, &["api.deepseek.com"]) {
-        return query_endpoint(
-            fetch_json("https://api.deepseek.com/user/balance", AuthShape::Bearer, key),
-            parse_deepseek_balance,
-        )
-        .await;
-    }
-    if host_matches(base_url, &["api.stepfun.ai", "api.stepfun.com"]) {
-        return query_endpoint(
-            fetch_json("https://api.stepfun.com/v1/accounts", AuthShape::Bearer, key),
-            parse_stepfun_balance,
-        )
-        .await;
-    }
-    if host_matches(base_url, &["api.siliconflow.cn", "api.siliconflow.com"]) {
-        let is_cn = siliconflow_is_cn(base_url);
-        let domain = if is_cn { "api.siliconflow.cn" } else { "api.siliconflow.com" };
-        return query_endpoint(
-            fetch_json(&format!("https://{domain}/v1/user/info"), AuthShape::Bearer, key),
-            move |body| parse_siliconflow_balance(body, is_cn),
-        )
-        .await;
-    }
-    if host_matches(base_url, &["openrouter.ai"]) {
-        return query_endpoint(
-            fetch_json("https://openrouter.ai/api/v1/credits", AuthShape::Bearer, key),
-            parse_openrouter_balance,
-        )
-        .await;
-    }
- if host_matches(base_url, &["api.novita.ai"]) {
-        return query_endpoint(
-            fetch_json("https://api.novita.ai/v3/user/balance", AuthShape::Bearer, key),
-            parse_novita_balance,
-        )
-        .await;
-    }
-    if host_matches(base_url, &["api.xiaomimimo.com"]) {
-        return query_endpoint(
-            fetch_json(
-                "https://api.xiaomimimo.com/v1/platform/balance",
-                AuthShape::Bearer,
-                key,
-            ),
-            parse_mimo_balance,
-        )
-        .await;
-    }
-    if host_matches(base_url, &["bigmodel.cn", "api.z.ai"]) {
-        let is_cn = zhipu_is_cn(base_url);
-        let host = if is_cn { "https://open.bigmodel.cn" } else { "https://api.z.ai" };
-        return query_endpoint(
-            fetch_json(
-                &format!("{host}/api/biz/account/query-customer-account-report"),
+/// 厂商的查询端点与鉴权形态。端点主机名全部写死；用户地址只决定站点
+/// （SiliconFlow / 智谱的国内外站）和 88API 的 origin
+pub(crate) fn endpoint(vendor: Vendor, base_url: &str) -> Option<(String, AuthShape)> {
+    let (url, auth) = match vendor {
+        Vendor::DeepSeek => ("https://api.deepseek.com/user/balance".to_string(), AuthShape::Bearer),
+        Vendor::StepFun => ("https://api.stepfun.com/v1/accounts".to_string(), AuthShape::Bearer),
+        Vendor::SiliconFlow => {
+            let domain = if host_matches(base_url, &["api.siliconflow.cn"]) {
+                "api.siliconflow.cn"
+            } else {
+                "api.siliconflow.com"
+            };
+            (format!("https://{domain}/v1/user/info"), AuthShape::Bearer)
+        }
+        Vendor::OpenRouter => ("https://openrouter.ai/api/v1/credits".to_string(), AuthShape::Bearer),
+        Vendor::Novita => ("https://api.novita.ai/v3/user/balance".to_string(), AuthShape::Bearer),
+        Vendor::Mimo => ("https://api.xiaomimimo.com/v1/platform/balance".to_string(), AuthShape::Bearer),
+        Vendor::Zhipu => {
+            let host = if host_matches(base_url, &["bigmodel.cn"]) {
+                "https://open.bigmodel.cn"
+            } else {
+                "https://api.z.ai"
+            };
+            (
+                format!("{host}/api/biz/account/query-customer-account-report"),
                 AuthShape::Raw,
-                key,
-            ),
-            move |body| parse_zhipu_balance(body, is_cn),
-        )
-        .await;
-    }
-    // detect 已过滤，这里不可达
-    UsageResult::unsupported()
+            )
+        }
+        Vendor::Api88 => (format!("{}/api/usage/token/", api88_origin(base_url)?), AuthShape::Bearer),
+    };
+    Some((url, auth))
 }
 
-/// NewApiQuota 类（C2）：88API 白名单域
-async fn query_newapi_quota(base_url: &str, key: &str) -> UsageResult {
-    let Some(origin) = api88_origin(base_url) else {
+/// 查一家厂商：端点 + 鉴权 + 解析都只在这里接上
+async fn query_vendor(vendor: Vendor, base_url: &str, key: &str) -> UsageResult {
+    let Some((url, auth)) = endpoint(vendor, base_url) else {
         return UsageResult::unsupported();
     };
-    query_endpoint(
-        fetch_json(&format!("{origin}/api/usage/token/"), AuthShape::Bearer, key),
-        parse_88api_balance,
-    )
-    .await
+    let fetch = fetch_json(&url, auth, key);
+    match vendor {
+        Vendor::DeepSeek => query_endpoint(fetch, parse_deepseek_balance).await,
+        Vendor::StepFun => query_endpoint(fetch, parse_stepfun_balance).await,
+        Vendor::SiliconFlow => {
+            let is_cn = host_matches(base_url, &["api.siliconflow.cn"]);
+            query_endpoint(fetch, move |body| parse_siliconflow_balance(body, is_cn)).await
+        }
+        Vendor::OpenRouter => query_endpoint(fetch, parse_openrouter_balance).await,
+        Vendor::Novita => query_endpoint(fetch, parse_novita_balance).await,
+        Vendor::Mimo => query_endpoint(fetch, parse_mimo_balance).await,
+        Vendor::Zhipu => {
+            let is_cn = host_matches(base_url, &["bigmodel.cn"]);
+            query_endpoint(fetch, move |body| parse_zhipu_balance(body, is_cn)).await
+        }
+        Vendor::Api88 => query_endpoint(fetch, parse_88api_balance).await,
+    }
 }
 
 // ── 多类合并 ────────────────────────────────────────────────
@@ -663,7 +706,7 @@ pub(crate) fn resolve_usage_target(
         .map(|snapshot| snapshot.resolved)
 }
 
-/// 统一入口：读 providers.json → 解析凭据（单一实现）→ detect → 逐类查询 → 合并。
+/// 统一入口：读 providers.json → 解析凭据（单一实现）→ 识别厂商 → 逐家查询 → 合并。
 /// `Err` 只用于瞬时传输失败（命令 reject → 前端保留上次成功值）；其余都是 `Ok(UsageResult)`。
 /// 不在本进程查 Broker 才有的东西（ChatGPT 订阅额度留到阶段三）。
 pub(crate) async fn query_provider_usage(provider_id: &str) -> Result<UsageResult, String> {
@@ -671,19 +714,14 @@ pub(crate) async fn query_provider_usage(provider_id: &str) -> Result<UsageResul
     let Some(resolved) = resolve_usage_target(&config, provider_id) else {
         return Ok(UsageResult::unsupported());
     };
-    let kinds = detect_usage_kinds(&resolved.base_url);
-    if kinds.is_empty() {
+    let vendors = detect_vendors(&resolved.base_url);
+    if vendors.is_empty() {
         return Ok(UsageResult::unsupported());
     }
-    let mut parts = Vec::with_capacity(kinds.len());
-    for kind in kinds {
-        let result = match kind {
-            UsageKind::Balance => query_balance(&resolved.base_url, &resolved.api_key).await,
-            UsageKind::NewApiQuota => {
-                query_newapi_quota(&resolved.base_url, &resolved.api_key).await
-            }
-        };
-        parts.push((kind, result));
+    let mut parts = Vec::with_capacity(vendors.len());
+    for vendor in vendors {
+        let result = query_vendor(vendor, &resolved.base_url, &resolved.api_key).await;
+        parts.push((vendor.kind(), result));
     }
     let merged = merge_kind_results(parts);
     if is_transient(&merged) {
