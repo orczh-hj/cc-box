@@ -168,6 +168,16 @@ export interface UsageResult {
   message?: string
 }
 
+/** 单个 Provider 的额度缓存（providers store 里，纯内存、不落盘） */
+export interface UsageEntry {
+  state: 'loading' | 'ok' | 'failed' | 'unsupported'
+  items?: UsageItem[]
+  code?: string
+  message?: string
+  /** 最近一次出结果的时间；保留上次成功值时清空，让下次挂载立刻重试 */
+  queriedAt?: number
+}
+
 /** ChatGPT（Codex）登录的公开状态：不含任何令牌，可下发到远程 Web UI */
 export interface CodexOAuthPublicStatus {
   loggedIn: boolean

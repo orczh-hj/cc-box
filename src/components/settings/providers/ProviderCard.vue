@@ -14,6 +14,28 @@
       <span class="provider-notes" v-if="provider.notes">{{ provider.notes }}</span>
       <!-- ChatGPT 订阅：登录状态（不是 API Key） -->
       <span v-if="codexStatusText" class="provider-notes codex-status">{{ codexStatusText }}</span>
+      <!-- 额度（余额 / 令牌额度）：不支持的厂商、还没查过、没填 Key 时不渲染任何 DOM。
+           整个额度区可点刷新（触屏无 hover 也可达）；刷新单位是 Provider 整体，不做行级重试 -->
+      <div
+        v-if="usageRowList.length"
+        class="provider-usage"
+        :title="t('providerUsageRefresh')"
+        @click.stop="onUsageClick"
+      >
+        <span
+          v-for="(row, index) in usageRowList"
+          :key="index"
+          class="provider-usage-row"
+          :class="{ negative: row.negative }"
+        >
+          <template v-if="row.kind === 'amount'">{{ row.text }}</template>
+          <template v-else-if="row.kind === 'querying'">{{ t('providerUsageQuerying') }}</template>
+          <template v-else>
+            {{ t(row.kind === 'failed' ? 'providerUsageFailed' : 'providerUsageInvalid') }}
+            <span v-if="row.message">· {{ row.message }}</span>
+          </template>
+        </span>
+      </div>
     </div>
     <div class="card-actions">
       <button
@@ -35,24 +57,28 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { Provider } from '@/types/provider'
+import type { Provider, UsageEntry } from '@/types/provider'
 import { normalizeApiFormat } from '@/config/providerApiFormats'
 import { useCodexOauthStore } from '@/stores/codex-oauth'
+import { usageRows } from '@/utils/provider-usage'
 import ProviderIcon from './ProviderIcon.vue'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const props = defineProps<{
   provider: Provider
   isActive: boolean
   isTesting: boolean
+  /** 额度缓存条目（列表层从 providers store 取了传入；卡片本身不碰 store） */
+  usage?: UsageEntry
 }>()
 
-defineEmits<{
+const emit = defineEmits<{
   activate: []
   edit: []
   test: []
   delete: []
+  refreshUsage: [id: string]
 }>()
 
 const protocol = computed(() => normalizeApiFormat(props.provider.meta?.apiFormat))
@@ -66,6 +92,13 @@ const codexStatusText = computed(() => {
   if (status.loggedIn) return status.email || t('codexOauthLoggedIn')
   return t('codexOauthNotLoggedIn')
 })
+
+/** 额度行：缓存里的条目 → 显示行；unsupported / 无缓存 → 空数组（不渲染） */
+const usageRowList = computed(() => usageRows(props.usage, locale.value))
+
+function onUsageClick() {
+  emit('refreshUsage', props.provider.id)
+}
 </script>
 
 <style scoped>
@@ -220,6 +253,33 @@ const codexStatusText = computed(() => {
 
 .codex-status {
   color: var(--text-tertiary);
+}
+
+/* 额度区：与备注行同款字号；每条一行、超长省略，不把卡片撑高撑宽 */
+.provider-usage {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  cursor: pointer;
+  user-select: none;
+}
+
+.provider-usage-row {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.provider-usage:hover .provider-usage-row {
+  color: var(--text-secondary);
+}
+
+/* 余额用尽：数字醒目（不是 Key 失效，但要看得到） */
+.provider-usage-row.negative {
+  color: var(--status-error);
 }
 
 /* 窄屏内容自适应（与设备能力无关，桌面窄窗同样适用）：

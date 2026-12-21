@@ -5,7 +5,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { uuid } from '@/utils/uuid'
-import type { Provider, ProvidersConfig, CommonConfig, AppliedSettings, ImportResult, TestConnectionResult, ProviderMeta, UsageItem } from '@/types/provider'
+import type { Provider, ProvidersConfig, CommonConfig, AppliedSettings, ImportResult, TestConnectionResult, ProviderMeta, UsageEntry } from '@/types/provider'
 import {
   getProvidersConfig,
   saveProvidersConfig,
@@ -31,16 +31,6 @@ const USAGE_STALE_MS = 5 * 60 * 1000
 
 /** 不支持的稳定错误码：记住后本次运行不再重查（改了配置会清缓存重新识别） */
 const USAGE_UNSUPPORTED_CODE = 'provider.usage_unsupported'
-
-/** 单个 Provider 的额度缓存（纯内存，不落盘） */
-export interface UsageEntry {
-  state: 'loading' | 'ok' | 'failed' | 'unsupported'
-  items?: UsageItem[]
-  code?: string
-  message?: string
-  /** 最近一次出结果的时间；保留上次成功值时清空，让下次挂载立刻重试 */
-  queriedAt?: number
-}
 
 export const useProvidersStore = defineStore('providers', () => {
   const providers = ref<Provider[]>([])

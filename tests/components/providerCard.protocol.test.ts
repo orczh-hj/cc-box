@@ -15,8 +15,9 @@ const mocks = vi.hoisted(() => ({
   },
 }))
 
+// locale：卡片按它格式化额度金额
 vi.mock('vue-i18n', () => ({
-  useI18n: () => ({ t: (key: string) => key }),
+  useI18n: () => ({ t: (key: string) => key, locale: { value: 'zh' } }),
 }))
 
 vi.mock('@/stores/codex-oauth', () => ({

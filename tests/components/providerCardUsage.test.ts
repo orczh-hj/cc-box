@@ -1,0 +1,151 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { mount } from '@vue/test-utils'
+import { setActivePinia, createPinia } from 'pinia'
+import type { Provider, UsageEntry, UsageItem } from '@/types/provider'
+
+// t 直接回 key，便于断言文案节点
+const mockT = vi.fn((key: string) => key)
+vi.mock('vue-i18n', () => ({
+  useI18n: () => ({ t: mockT, locale: { value: 'zh' } }),
+}))
+
+vi.mock('@/api/provider', () => ({
+  getProvidersConfig: vi.fn(),
+  saveProvidersConfig: vi.fn(),
+  activateProvider: vi.fn(),
+  createProvider: vi.fn(),
+  updateProvider: vi.fn(),
+  deleteProvider: vi.fn(),
+  updateProviderSortOrder: vi.fn(),
+  updateCommonConfig: vi.fn(),
+  checkCcSwitchDbExists: vi.fn(),
+  importFromCcSwitch: vi.fn(),
+  testProviderConnection: vi.fn(),
+  queryProviderUsage: vi.fn(),
+}))
+
+vi.mock('@/config/providerPresets', () => ({ providerPresets: [] }))
+
+import ProviderCard from '@/components/settings/providers/ProviderCard.vue'
+import ProviderList from '@/components/settings/providers/ProviderList.vue'
+import { useProvidersStore } from '@/stores/providers'
+
+const AMOUNT: UsageItem = {
+  kind: 'amount',
+  label: 'DeepSeek',
+  remaining: 12.34,
+  total: null,
+  used: null,
+  unit: 'CNY',
+}
+
+const EMPTY_WALLET: UsageItem = { ...AMOUNT, remaining: 0 }
+
+function provider(id: string): Provider {
+  return {
+    id,
+    name: `Provider-${id}`,
+    settingsConfig: { env: { ANTHROPIC_AUTH_TOKEN: 'sk-test' } },
+    createdAt: Date.now(),
+    inFailoverQueue: false,
+  }
+}
+
+function mountCard(p: Provider, usage?: UsageEntry) {
+  return mount(ProviderCard, {
+    props: { provider: p, isActive: false, isTesting: false, usage },
+  })
+}
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  mockT.mockClear()
+})
+
+// ---------- 卡片渲染（纯展示：额度由 prop 传入） ----------
+
+describe('ProviderCard 额度行', () => {
+  // 不支持的厂商 / 没有缓存 → 卡片里没有任何额度区 DOM（完全无感）
+  it('ProviderUsage_CardHidden_001', () => {
+    expect(mountCard(provider('p1'), { state: 'unsupported' }).find('.provider-usage').exists()).toBe(false)
+    expect(mountCard(provider('p2')).find('.provider-usage').exists()).toBe(false)
+  })
+
+  // 有余额：一行「label ¥金额」；零余额行带 negative 类（标红）
+  it('ProviderUsage_CardAmountRows_002', () => {
+    const wrapper = mountCard(provider('p1'), { state: 'ok', items: [AMOUNT, EMPTY_WALLET] })
+    const rows = wrapper.findAll('.provider-usage-row')
+    expect(rows).toHaveLength(2)
+    expect(rows[0].text()).toBe('DeepSeek ¥12.34')
+    expect(rows[0].classes()).not.toContain('negative')
+    expect(rows[1].text()).toBe('DeepSeek ¥0.00')
+    expect(rows[1].classes()).toContain('negative')
+  })
+
+  // 查询中 / 失败：各一行状态文案，失败带上游原文
+  it('ProviderUsage_CardLoadingAndFailed_003', () => {
+    const loading = mountCard(provider('p1'), { state: 'loading' })
+    expect(loading.find('.provider-usage').text()).toBe('providerUsageQuerying')
+
+    const failed = mountCard(provider('p2'), {
+      state: 'failed',
+      code: 'provider.usage_http_error',
+      message: 'API error (HTTP 500)',
+    })
+    const text = failed.find('.provider-usage').text()
+    expect(text).toContain('providerUsageFailed')
+    expect(text).toContain('API error (HTTP 500)')
+  })
+
+  // 点击额度区 → 向外发 refreshUsage(id)（卡片不碰 store；触屏无 hover 也可达）
+  it('ProviderUsage_CardClickRefresh_004', async () => {
+    const wrapper = mountCard(provider('p1'), { state: 'ok', items: [AMOUNT] })
+    await wrapper.find('.provider-usage').trigger('click')
+    expect(wrapper.emitted('refreshUsage')).toEqual([['p1']])
+  })
+})
+
+// ---------- 列表层：接 store、触发查询 ----------
+
+describe('ProviderList 额度接线', () => {
+  // 面板挂载时配置还没加载完（列表为空）→ 不触发；列表到位后对每张卡触发一次。
+  // 触发点必须在列表层：写在卡片 onMounted 会在首次打开时拿到空列表、永远不查
+  it('ProviderUsage_ListTrigger_005', async () => {
+    const store = useProvidersStore()
+    store.providers = [provider('p1'), provider('p2')]
+    const ensure = vi.spyOn(store, 'ensureUsage').mockResolvedValue(undefined)
+
+    const wrapper = mount(ProviderList, {
+      props: { providers: [], activeId: null, testingId: null },
+    })
+    await Promise.resolve()
+    expect(ensure).not.toHaveBeenCalled()
+
+    await wrapper.setProps({ providers: [provider('p1'), provider('p2')] })
+    await Promise.resolve()
+
+    expect(ensure).toHaveBeenCalledWith('p1')
+    expect(ensure).toHaveBeenCalledWith('p2')
+  })
+
+  // 列表把 store 里的缓存传给卡片；卡片点击刷新 → 列表调 store.refreshUsage(id)
+  it('ProviderUsage_ListWiring_006', async () => {
+    const store = useProvidersStore()
+    const list = [provider('p1'), provider('p2')]
+    store.providers = list
+    store.usage = { p1: { state: 'ok', items: [AMOUNT] } }
+    vi.spyOn(store, 'ensureUsage').mockResolvedValue(undefined)
+    const refresh = vi.spyOn(store, 'refreshUsage').mockResolvedValue(undefined)
+
+    const wrapper = mount(ProviderList, {
+      props: { providers: list, activeId: null, testingId: null },
+    })
+    const cards = wrapper.findAllComponents(ProviderCard)
+    expect(cards[0].find('.provider-usage').exists()).toBe(true)
+    expect(cards[1].find('.provider-usage').exists()).toBe(false)
+
+    await cards[0].find('.provider-usage').trigger('click')
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(refresh).toHaveBeenCalledWith('p1')
+  })
+})
