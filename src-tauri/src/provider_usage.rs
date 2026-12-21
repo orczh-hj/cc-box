@@ -8,6 +8,9 @@
 
 use serde::Serialize;
 use serde_json::Value;
+use std::time::Duration;
+
+use crate::provider_protocol::{is_codex_oauth, resolve_provider};
 
 /// 可查额度类别（阶段四再追加套餐档位类）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +44,11 @@ impl UsageResult {
             message: None,
         }
     }
+}
+
+/// 不支持的稳定结果（测试与入口共用）
+pub(crate) fn unsupported_result() -> UsageResult {
+    UsageResult::unsupported()
 }
 
 /// 单条额度行；`kind` 区分形态，前端按 kind 渲染
@@ -389,4 +397,293 @@ pub(crate) fn parse_88api_balance(body: &Value) -> UsageResult {
         );
     }
     ok_result(rows)
+}
+
+// ── HTTP 查询（经出站网关；Key 只发识别出的官方域） ─────────
+
+/// 余额端点的鉴权形态
+#[derive(Clone, Copy)]
+enum AuthShape {
+    /// `Authorization: Bearer <key>`
+    Bearer,
+    /// `Authorization: <key>`（智谱：与套餐接口一致，不加 Bearer）
+    Raw,
+}
+
+/// 上游给出的确定答复（与 cc-switch `JsonReply` 同语义）
+enum JsonReply {
+    /// 2xx + JSON 体
+    Body(Value),
+    /// 401 / 403
+    Denied(u16),
+    /// 其余状态码，或完整响应体不是 JSON
+    Failed(String),
+}
+
+/// 瞬时失败的标记码：合并时整个命令返回 Err，前端保留上次成功值
+const TRANSIENT_CODE: &str = "provider.usage_transient";
+
+/// 稳定 code 的失败结果
+fn coded_failure(code: &str, message: impl Into<String>) -> UsageResult {
+    UsageResult {
+        success: false,
+        items: Vec::new(),
+        code: Some(code.to_string()),
+        message: Some(message.into()),
+    }
+}
+
+/// 发一个 GET 读 JSON；超时在 build 闭包里设（每条选路各算一次）
+async fn fetch_json(url: &str, shape: AuthShape, key: &str) -> Result<JsonReply, String> {
+    let (name, value) = match shape {
+        AuthShape::Bearer => ("authorization", format!("Bearer {key}")),
+        AuthShape::Raw => ("authorization", key.to_string()),
+    };
+    let url = url.to_string();
+    let header_value = value;
+    // 网关每条选路各调一次 build：闭包持有地址与头的副本，每次调用再 clone 给请求
+    let owned_url = url.clone();
+    let owned_header = header_value;
+    let response = crate::net::global()
+        .send(&url, move |client| {
+            client
+                .get(owned_url.clone())
+                .header(name, owned_header.clone())
+                .header("accept", "application/json")
+                .timeout(Duration::from_secs(15))
+        })
+        .await
+        .map_err(|e| format!("Network error: {e}"))?;
+    send_for_json_raw(response).await
+}
+
+/// 已拿到 Response 后读 JSON 答复。`Err` = 请求没完成（读体中断），属瞬时；
+/// 服务端给的决定（2xx JSON / 401、403 / 其余状态 / 非 JSON 体）一律进 [`JsonReply`]。
+/// 先 bytes() 再解析：reqwest 的 json() 把读体错误也包成 decode，无法区分瞬时与确定性。
+async fn send_for_json_raw(response: reqwest::Response) -> Result<JsonReply, String> {
+    let status = response.status();
+    if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+        return Ok(JsonReply::Denied(status.as_u16()));
+    }
+    if !status.is_success() {
+        let body = response.text().await.unwrap_or_default();
+        return Ok(JsonReply::Failed(format!(
+            "API error (HTTP {status}): {}",
+            body.chars().take(300).collect::<String>()
+        )));
+    }
+    let raw = response
+        .bytes()
+        .await
+        .map_err(|e| format!("Failed to read response: {e}"))?;
+    Ok(match serde_json::from_slice(&raw) {
+        Ok(body) => JsonReply::Body(body),
+        Err(e) => JsonReply::Failed(format!("Failed to parse response: {e}")),
+    })
+}
+
+/// 一个余额端点的查询：fetch 拿上游答复，parse 解析为行。
+/// 瞬时失败返回带 `TRANSIENT_CODE` 的失败结果，合并时转成整个命令 reject
+async fn query_endpoint<F, P>(fetch: F, parse: P) -> UsageResult
+where
+    F: std::future::Future<Output = Result<JsonReply, String>>,
+    P: FnOnce(&Value) -> UsageResult,
+{
+    match fetch.await {
+        Ok(JsonReply::Body(body)) => parse(&body),
+        Ok(JsonReply::Denied(status)) => coded_failure(
+            "provider.usage_auth_failed",
+            format!("Authentication failed (HTTP {status})")),
+        Ok(JsonReply::Failed(message)) => coded_failure("provider.usage_http_error", message),
+        Err(_) => coded_failure(TRANSIENT_CODE, "transient network failure"),
+    }
+}
+
+/// 88API：查询沿用用户填写的 origin（88api.ai 与大陆直连 88api.net 是同一个接口）
+fn api88_origin(base_url: &str) -> Option<String> {
+    let url = reqwest::Url::parse(base_url.trim()).ok()?;
+    let host = url.host_str()?.trim_end_matches('.').to_ascii_lowercase();
+    Some(match url.port() {
+        Some(port) => format!("https://{host}:{port}"),
+        None => format!("https://{host}"),
+    })
+}
+
+pub(crate) fn zhipu_is_cn(base_url: &str) -> bool {
+    host_matches(base_url, &["bigmodel.cn"])
+}
+
+pub(crate) fn siliconflow_is_cn(base_url: &str) -> bool {
+    host_matches(base_url, &["api.siliconflow.cn"])
+}
+
+/// Balance 类（C1）：按 host 分发到各厂商端点。每家自包含：URL + 鉴权 + 解析
+async fn query_balance(base_url: &str, key: &str) -> UsageResult {
+    if host_matches(base_url, &["api.deepseek.com"]) {
+        return query_endpoint(
+            fetch_json("https://api.deepseek.com/user/balance", AuthShape::Bearer, key),
+            parse_deepseek_balance,
+        )
+        .await;
+    }
+    if host_matches(base_url, &["api.stepfun.ai", "api.stepfun.com"]) {
+        return query_endpoint(
+            fetch_json("https://api.stepfun.com/v1/accounts", AuthShape::Bearer, key),
+            parse_stepfun_balance,
+        )
+        .await;
+    }
+    if host_matches(base_url, &["api.siliconflow.cn", "api.siliconflow.com"]) {
+        let is_cn = siliconflow_is_cn(base_url);
+        let domain = if is_cn { "api.siliconflow.cn" } else { "api.siliconflow.com" };
+        return query_endpoint(
+            fetch_json(&format!("https://{domain}/v1/user/info"), AuthShape::Bearer, key),
+            move |body| parse_siliconflow_balance(body, is_cn),
+        )
+        .await;
+    }
+    if host_matches(base_url, &["openrouter.ai"]) {
+        return query_endpoint(
+            fetch_json("https://openrouter.ai/api/v1/credits", AuthShape::Bearer, key),
+            parse_openrouter_balance,
+        )
+        .await;
+    }
+ if host_matches(base_url, &["api.novita.ai"]) {
+        return query_endpoint(
+            fetch_json("https://api.novita.ai/v3/user/balance", AuthShape::Bearer, key),
+            parse_novita_balance,
+        )
+        .await;
+    }
+    if host_matches(base_url, &["api.xiaomimimo.com"]) {
+        return query_endpoint(
+            fetch_json(
+                "https://api.xiaomimimo.com/v1/platform/balance",
+                AuthShape::Bearer,
+                key,
+            ),
+            parse_mimo_balance,
+        )
+        .await;
+    }
+    if host_matches(base_url, &["bigmodel.cn", "api.z.ai"]) {
+        let is_cn = zhipu_is_cn(base_url);
+        let host = if is_cn { "https://open.bigmodel.cn" } else { "https://api.z.ai" };
+        return query_endpoint(
+            fetch_json(
+                &format!("{host}/api/biz/account/query-customer-account-report"),
+                AuthShape::Raw,
+                key,
+            ),
+            move |body| parse_zhipu_balance(body, is_cn),
+        )
+        .await;
+    }
+    // detect 已过滤，这里不可达
+    unsupported_result()
+}
+
+/// NewApiQuota 类（C2）：88API 白名单域
+async fn query_newapi_quota(base_url: &str, key: &str) -> UsageResult {
+    let Some(origin) = api88_origin(base_url) else {
+        return unsupported_result();
+    };
+    query_endpoint(
+        fetch_json(&format!("{origin}/api/usage/token/"), AuthShape::Bearer, key),
+        parse_88api_balance,
+    )
+    .await
+}
+
+// ── 多类合并 ────────────────────────────────────────────────
+
+/// 按类别结果合成统一结果（spec「多类合并语义」）：
+/// - 至少一类成功 → `success:true`，失败类降级为行级 Invalid 行，顶层无 code
+/// - 全部失败 → `success:false`，code/message 取第一个失败类的
+/// - 任一类瞬时失败 → 返回带 `TRANSIENT_CODE` 的结果，入口据此让整个命令 reject
+///   （前端保留上次成功值，不把网络抖动显示成确定的失败行）
+pub(crate) fn merge_kind_results(parts: Vec<(UsageKind, UsageResult)>) -> UsageResult {
+    if let Some((_, transient)) = parts
+        .iter()
+        .find(|(_, result)| result.code.as_deref() == Some(TRANSIENT_CODE))
+    {
+        return transient.clone();
+    }
+    let any_success = parts.iter().any(|(_, result)| result.success);
+    let mut merged = UsageResult {
+        success: any_success,
+        items: Vec::new(),
+        code: None,
+        message: None,
+    };
+    let mut first_failure: Option<&UsageResult> = None;
+    // 按类别原位拼接：成功的类放它的行，失败的类在同一位置放一条 Invalid 行
+    // （某类在成功/失败之间切换时，其余行不会上下跳）
+    for (_, result) in &parts {
+        if result.success {
+            merged.items.extend(result.items.iter().cloned());
+            continue;
+        }
+        if first_failure.is_none() {
+            first_failure = Some(result);
+        }
+        if any_success {
+            merged.items.push(UsageItem::Invalid {
+                label: None,
+                message: result
+                    .message
+                    .clone()
+                    .unwrap_or_else(|| "query failed".to_string()),
+            });
+        }
+    }
+    if !any_success {
+        let failure = first_failure.expect("all failed means at least one failure");
+        merged.code = failure.code.clone();
+        merged.message = failure.message.clone();
+    }
+    merged
+}
+
+fn is_transient(result: &UsageResult) -> bool {
+    result.code.as_deref() == Some(TRANSIENT_CODE)
+}
+
+/// 统一入口：读 providers.json → 解析凭据（单一实现）→ detect → 逐类查询 → 合并。
+/// `Err` 只用于瞬时传输失败（命令 reject → 前端保留上次成功值）；其余都是 `Ok(UsageResult)`。
+/// 不在本进程查 Broker 才有的东西（ChatGPT 订阅额度留到阶段三）。
+pub(crate) async fn query_provider_usage(provider_id: &str) -> Result<UsageResult, String> {
+    let config = crate::providers::get_providers_config().map_err(|e| e.to_string())?;
+    let Some(provider) = config.providers.iter().find(|p| p.id == provider_id) else {
+        return Ok(UsageResult::unsupported());
+    };
+    // ChatGPT 订阅：额度在 Broker 的登录管理器里（阶段三接）
+    if is_codex_oauth(provider.meta.as_ref()) {
+        return Ok(UsageResult::unsupported());
+    }
+    // Key 提取复用 resolve_provider 单一实现：与 CLI 实际使用的 Key 同源同序
+    let Ok(resolved) = resolve_provider(provider.meta.as_ref(), &provider.settings_config) else {
+        // Key 缺失 / 地址坏：当前无可查额度
+        return Ok(UsageResult::unsupported());
+    };
+    let kinds = detect_usage_kinds(&resolved.base_url);
+    if kinds.is_empty() {
+        return Ok(UsageResult::unsupported());
+    }
+    let mut parts = Vec::with_capacity(kinds.len());
+    for kind in kinds {
+        let result = match kind {
+            UsageKind::Balance => query_balance(&resolved.base_url, &resolved.api_key).await,
+            UsageKind::NewApiQuota => {
+                query_newapi_quota(&resolved.base_url, &resolved.api_key).await
+            }
+        };
+        parts.push((kind, result));
+    }
+    let merged = merge_kind_results(parts);
+    if is_transient(&merged) {
+        return Err("transient network failure".to_string());
+    }
+    Ok(merged)
 }

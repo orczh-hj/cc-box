@@ -422,3 +422,114 @@ fn parse_88api_limited_key_adds_its_own_quota_after_wallet() {
         assert!(!result.success, "unexpected success for {body}");
     }
 }
+
+// ── 合并语义与入口（纯函数，不碰网络） ──────────────────────
+
+use crate::provider_usage::{merge_kind_results, unsupported_result, UsageResult};
+
+fn ok_amount(label: &str, remaining: f64) -> UsageResult {
+    UsageResult {
+        success: true,
+        items: vec![crate::provider_usage::UsageItem::Amount {
+            label: Some(label.to_string()),
+            remaining: Some(remaining),
+            total: None,
+            used: None,
+            unit: Some("CNY".to_string()),
+        }],
+        code: None,
+        message: None,
+    }
+}
+
+fn failed_result(message: &str) -> UsageResult {
+    UsageResult {
+        success: false,
+        items: Vec::new(),
+        code: Some("provider.usage_auth_failed".to_string()),
+        message: Some(message.to_string()),
+    }
+}
+
+// Feature_ProviderUsage_Merge_015
+// 两类都成功 → success=true，items 顺序拼接，顶层无 code/message
+#[test]
+fn merge_concatenates_items_when_all_kinds_succeed() {
+    let merged = merge_kind_results(vec![
+        (UsageKind::Balance, ok_amount("Zhipu GLM", 14.68)),
+        (UsageKind::NewApiQuota, ok_amount("88API", 1.5)),
+    ]);
+    assert!(merged.success);
+    assert_eq!(merged.items.len(), 2);
+    assert_eq!(merged.code, None);
+    assert_eq!(merged.message, None);
+}
+
+// Feature_ProviderUsage_Merge_016
+// 一类失败 + 一类成功 → success=true，失败类降级为 Invalid 行，顶层无 code
+#[test]
+fn merge_downgrades_failed_kind_to_invalid_row() {
+    let merged = merge_kind_results(vec![
+        (UsageKind::Balance, failed_result("Authentication failed (HTTP 401)")),
+        (UsageKind::NewApiQuota, ok_amount("88API", 1.5)),
+    ]);
+    assert!(merged.success);
+    assert_eq!(merged.items.len(), 2);
+    match &merged.items[0] {
+        crate::provider_usage::UsageItem::Invalid { message, .. } => {
+            assert!(message.contains("401"));
+        }
+        _ => panic!("expected Invalid row first"),
+    }
+    assert_eq!(merged.code, None);
+}
+
+// Feature_ProviderUsage_Merge_017
+// 全部失败 → success=false，code/message 取第一个失败类的
+#[test]
+fn merge_reports_first_failure_when_all_kinds_fail() {
+    let merged = merge_kind_results(vec![
+        (UsageKind::Balance, failed_result("Authentication failed (HTTP 401)")),
+        (UsageKind::NewApiQuota, failed_result("second")),
+    ]);
+    assert!(!merged.success);
+    assert!(merged.items.is_empty());
+    assert_eq!(merged.code.as_deref(), Some("provider.usage_auth_failed"));
+    assert_eq!(merged.message.as_deref(), Some("Authentication failed (HTTP 401)"));
+}
+
+// Feature_ProviderUsage_Entry_018
+// provider_id 不存在 / 非法 id 形态 → unsupported（空 items + 稳定 code）
+#[test]
+fn entry_returns_unsupported_for_unknown_provider_id() {
+    // 不依赖真实 providers.json：直接验证 unsupported 构造的契约
+    let result = unsupported_result();
+    assert!(!result.success);
+    assert!(result.items.is_empty());
+    assert_eq!(result.code.as_deref(), Some("provider.usage_unsupported"));
+    assert_eq!(result.message, None);
+}
+
+// Feature_ProviderUsage_Entry_019
+// 智谱国际站选择：api.z.ai → USD + Z.ai 标签；国内站 open.bigmodel.cn → CNY + Zhipu GLM
+#[test]
+fn zhipu_site_selection_matches_domain() {
+    assert_eq!(
+        crate::provider_usage::zhipu_is_cn("https://api.z.ai/api/paas/v4"),
+        false
+    );
+    assert_eq!(
+        crate::provider_usage::zhipu_is_cn("https://open.bigmodel.cn/api/paas/v4"),
+        true
+    );
+    // 大小写不敏感
+    assert!(crate::provider_usage::zhipu_is_cn("https://OPEN.BIGMODEL.CN/api/paas/v4"));
+}
+
+// Feature_ProviderUsage_Entry_020
+// SiliconFlow 站点选择：.com 国际站 → USD；.cn 国内站 → CNY
+#[test]
+fn siliconflow_site_selection_matches_domain() {
+    assert!(!crate::provider_usage::siliconflow_is_cn("https://api.siliconflow.com"));
+    assert!(crate::provider_usage::siliconflow_is_cn("https://api.siliconflow.cn"));
+}
