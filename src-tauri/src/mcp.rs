@@ -138,7 +138,7 @@ impl McpHttpClient {
     pub async fn get_server_detail(&mut self) -> Result<McpServerDetail, String> {
         log::debug!("Fetching HTTP server detail: {}", self.url);
 
-        // 选路（直连 / 系统代理）由出站网关按主机决定，见 `crate::net`
+        // 选路（直连 / 系统代理）由出站网关按主机决定，见 `crate::net`；MCP 地址可能被服务端重定向，所以跟随
         self.fetch_detail().await.map_err(|e| {
             log::error!("HTTP fetch failed for {}: {}", self.url, e);
             e
@@ -245,7 +245,7 @@ impl McpHttpClient {
         };
 
         let response = crate::net::global()
-            .send(&self.url, |client| {
+            .send_following(&self.url, |client| {
                 let mut req = client
                     .post(&self.url)
                     .timeout(Duration::from_secs(10))
@@ -306,7 +306,7 @@ impl McpHttpClient {
         };
 
         crate::net::global()
-            .send(&self.url, |client| {
+            .send_following(&self.url, |client| {
                 let mut req = client
                     .post(&self.url)
                     .timeout(Duration::from_secs(10))

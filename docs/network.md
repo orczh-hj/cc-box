@@ -22,33 +22,36 @@
 2. **其余公网主机** → 按主机记住上次走得通的路（`Route::Direct` / `Route::Proxy`），先走它，连不上换另一条
 3. **没记过的** → 先直连（建连 6 秒不通就换），所以默认按「国内直连」处理；「必须走代理」清单里的主机没记过时**只走代理**，不用先等直连超时
 4. **经代理那条连不上** → 重读系统代理、重建「代理」客户端，只用它再试一次（2 秒节流）
-5. **「连不上」只认建连被拒与超时**。请求已经发出去才失败的错误（TLS 握手完成后的、HTTP 状态、读响应体）原样返回，**不换路重发**——对话请求重发会重复计费
+5. **「连不上」只认建连阶段的失败**：域名解析不了、连接被拒、建连超时（直连 6 秒、代理 10 秒）。请求已经发出去才失败的错误（调用方设的总超时、对端断开、HTTP 状态、读响应体）原样返回，**不换路重发**——对话请求重发会重复计费。守卫测试 `Net_Gateway_NoResendAfterRequestSent_011`
 
-「必须走代理」清单是代码里的常量 `ALWAYS_PROXY_HOSTS`：`chatgpt.com`、`auth.openai.com`、`api.openai.com`、`generativelanguage.googleapis.com`。没有设置项；加新域名改这个数组。系统代理没配时「代理」那条路本身就是直连（TUN 模式、海外网络），照样能通。
+「必须走代理」清单是代码里的常量 `ALWAYS_PROXY_HOSTS`：`chatgpt.com`、`auth.openai.com`、`api.openai.com`、`generativelanguage.googleapis.com`。没有设置项；加新域名改这个数组。系统代理没配时「代理」那条路本身就是直连（TUN 模式、海外网络），照样能通。注意代价：环境里残留一个已死的系统代理、而这些主机其实能直连时（海外网络），没记录的主机每笔都失败、不回退直连。
 
-选路记录落在配置目录的 `net_routes.json`（`{ "主机": "direct" | "proxy" }`），跨重启保留。GUI 进程和 Broker 进程各有一份内存表、写同一个文件，互相覆盖只会丢掉记录（多探测一次），不影响正确性。旧的 `provider_proxy_routes.json` 不再读，首次建网关时顺手删除。
+选路记录落在配置目录的 `net_routes.json`（`{ "主机": "direct" | "proxy" }`），跨重启保留。GUI 进程和 Broker 进程各有一份内存表、写同一个文件，互相覆盖只会丢掉记录（多探测一次），不影响正确性。统一网关之前的 `provider_proxy_routes.json` 格式相同，加载时改名沿用，已经学到的记录不丢。
 
 ## 调用方式
 
 ```rust
-// 异步（tokio 上下文）
+// 异步（tokio 上下文），不跟随重定向：对话转发、token 端点
 net::global().send(url, |client| client.post(url).timeout(t).json(&body)).await?;
 
-// 同步（非 async 上下文：依赖安装、推荐市场列表）
+// 异步，跟随重定向：地址可能被服务端 302 / 301 的（市场、MCP）
+net::global().send_following(url, |client| client.get(url).timeout(t)).await?;
+
+// 同步（非 async 上下文：依赖安装、推荐市场列表），跟随重定向
 net::global().send_blocking(url, |client| client.get(url).timeout(t))?;
 ```
 
-- `build` 闭包拿到客户端后构造请求，**超时在闭包里设**（每条路各调一次）
-- 网关已统一：不跟随重定向；建连超时（直连 6 秒、代理 10 秒）
+- `build` 闭包拿到客户端后构造请求，**超时在闭包里设**（每条路各调一次，只在建连失败时才会走第二条路）
+- 重定向策略是客户端级的，所以网关里有两组客户端：`send` 不跟（跟随会把带着凭据的请求发到别的地址，守卫测试 `ProxyServer_NoRedirect_008`），`send_following` / `send_blocking` 跟（reqwest 默认，市场 / MCP / 依赖安装原来就是这样）。**新加调用方时按它原来的行为选入口**，不要默认挑 `send`
 - `send_blocking` 内部 `block_on`，不能在 tokio 运行时里调用（和原来的 `reqwest::blocking` 一样）；响应体也在它的返回值上同步读
 
 现有调用方：
 
 | 调用方 | 入口 |
 |---|---|
-| Provider 对话转发、拉模型、测连接 | `provider_proxy::forward::UpstreamClients`（薄包装，只多一个测试用的 Codex 后端改指向） |
-| ChatGPT 登录 / 刷新令牌 | `codex_oauth::token::HttpClients` |
-| MCP HTTP 服务器详情 | `mcp.rs` 的 `send_request` / `send_notification` |
+| Provider 对话转发、拉模型、测连接 | `provider_proxy::forward::UpstreamClients`（薄包装，只多一个测试用的 Codex 后端改指向）→ `send` |
+| ChatGPT 登录 / 刷新令牌 | `codex_oauth::token::HttpClients` → `send` |
+| MCP HTTP 服务器详情 | `mcp.rs` 的 `send_request` / `send_notification` → `send_following` |
 | marketplace.json、推荐市场列表 | `store.rs` 的 `http_get_market_json` / `fetch_and_cache_presets`（`send_blocking`） |
 | 依赖安装（Claude / Git 版本信息、下载） | `installer.rs` 的 `oss_get`（`send_blocking`） |
 
@@ -61,10 +64,13 @@ net::global().send_blocking(url, |client| client.get(url).timeout(t))?;
 
 ## 踩坑
 
-- **同步客户端不能放进会在异步上下文析构的结构体**：每个 `reqwest::blocking::Client` 各带一个 tokio 运行时，在 `#[tokio::test]` 里析构会 panic（`Cannot drop a runtime in a context where blocking is not allowed`）。所以同步客户端放在进程级静态量 `BLOCKING` 里，只建一次、永不析构；网关本身随时可以建、可以扔
+- **收敛成统一出口时，逐个核对各调用方原来的默认行为**：第一版把重定向统一成了「不跟随」，可市场、MCP、依赖安装原来都是 reqwest 默认的跟随，GitHub raw 的 marketplace 地址（靠 302 给真文件）直接报 `HTTP 302`。reqwest 的重定向、超时、代理都是客户端级的，各调用方原来的客户端配置不一样，统一后就得把这些差异做成网关的显式入口
+- **同步客户端不能放进会在异步上下文里建、扔的结构体**：每个 `reqwest::blocking::Client` 各带一个 tokio 运行时，在异步上下文里构建、调用、析构都会 panic（`Cannot drop a runtime in a context where blocking is not allowed`）。所以同步客户端放在进程级静态量 `BLOCKING` 里，只建一次、永不析构；网关本身随时可以建、可以扔
 - **`build` 闭包在 `async move` 块里用会被当成 move**：先 `let request = build(&client);` 再 `async move { request.send().await }`
+- **url 库对 IPv6 字面量给出带方括号的主机名**（`http://[::1]:80/` → `"[::1]"`），不去括号解析不成 IP，回环地址会被当成公网主机进选路
+- **测试不要依赖真实 DNS**：`upstream.example` 在开发机上并不是「解析失败」，而是被解析到某个地址后连接挂起。要让某条路确定地连到 mock，就把这条路的客户端用 `resolve` 指过去，并让路由记录先走它
 - 排查时看 `[net]` 日志：每次换路、回退、重建都有一行（主机、哪条路、错误）。没有任何 `[net]` 日志却连不上，说明错误不是建连阶段的，按「不换路重发」的规则原样返回了
 
 ## 测试
 
-`src-tauri/src/tests/net.rs`（`cargo test --lib tests::net`）：选路顺序、记录落盘与损坏文件、私网直连、必须走代理清单、重建节流、连不上重建再试、换另一条路、同步入口、全局单例。真机才能验的（系统代理开关、真实上游）见 [manual-test-cases.md](manual-test-cases.md)「出站网关」。
+`src-tauri/src/tests/net.rs`（`cargo test --lib tests::net`）：选路顺序、记录落盘与损坏文件、旧记录改名沿用、私网与 IPv6 回环直连、必须走代理清单、重建节流、连不上重建再试、换另一条路、总超时不重发、重定向（`send` / `send_following` / `send_blocking`）、同步入口、全局单例。真机才能验的（系统代理开关、真实上游）见 [manual-test-cases.md](manual-test-cases.md)「出站网关」。

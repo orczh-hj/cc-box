@@ -10,10 +10,11 @@
 //! - 其余按主机记住上次走得通的路（落到配置目录的 `net_routes.json`，跨重启保留）；
 //! - 没记过的先直连，连不上换系统代理；「必须走代理」清单里的主机先走代理；
 //! - 经代理连不上就重读系统代理、重建客户端再试一次（2 秒节流）。
-//! 「连不上」只认建连被拒与超时：请求已经发出去才失败的错误原样返回，不重发。
+//! 「连不上」只认建连阶段的失败（域名解析不了、连接被拒、建连超时）：请求已经发出去才失败的错误
+//! 原样返回，不重发——对话请求重发会重复计费。
 //!
-//! 调用方只管地址、请求头、超时，发送一律经 [`Gateway::send`]（异步）或 [`Gateway::send_blocking`]。
-//! 选路变化、回退、重建都记一条 `[net]` 日志。
+//! 调用方只管地址、请求头、超时，发送一律经 [`Gateway::send`] / [`Gateway::send_following`]（异步）
+//! 或 [`Gateway::send_blocking`]（同步）。选路变化、回退、重建都记一条 `[net]` 日志。
 //!
 //! 不经网关的对外连接（各有原因，改动时一并核对）：自动更新（插件内部实现）、
 //! 中继的 WebSocket（直连可达，且不是 HTTP）、`git clone`（子进程，走 git 自己的配置）。
@@ -32,6 +33,9 @@ const PROXY_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REBUILD_INTERVAL: Duration = Duration::from_secs(2);
 /// 选路记录的文件名（在配置目录下）
 pub const ROUTES_FILE: &str = "net_routes.json";
+/// 选路记录在统一网关之前的位置（provider 代理单独记的）。格式相同，同目录下见到它就改名成 `ROUTES_FILE`，
+/// 已经学到的「哪个主机走得通哪条路」不丢
+const LEGACY_ROUTES_FILE: &str = "provider_proxy_routes.json";
 
 /// 国内直连不通、必须走代理的主机：没记过时只走代理，不用先等直连超时。
 /// 系统代理没配时这条「代理」路本身就是直连，照样能通（TUN 模式、海外网络）
@@ -68,6 +72,15 @@ fn is_private_host(host: &str) -> bool {
     })
 }
 
+/// 从地址里取主机名；IPv6 字面量去掉方括号（`http://[::1]:80/` 的主机是 `::1`，不是公网主机）
+fn host_of(url: &str) -> String {
+    reqwest::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_string))
+        .map(|host| host.trim_start_matches('[').trim_end_matches(']').to_string())
+        .unwrap_or_default()
+}
+
 /// 一条路走不通后换另一条
 pub(crate) fn route_order(known: Option<Route>) -> [Route; 2] {
     match known {
@@ -96,6 +109,14 @@ pub(crate) struct RouteMemory {
 
 impl RouteMemory {
     pub(crate) fn load(path: Option<PathBuf>) -> Self {
+        let path = path.map(|path| {
+            let legacy = path.with_file_name(LEGACY_ROUTES_FILE);
+            if !path.exists() && legacy.exists() {
+                // 改名失败说明另一个进程已经改过，读新文件即可
+                let _ = std::fs::rename(&legacy, &path);
+            }
+            path
+        });
         let known = path
             .as_ref()
             .and_then(|path| std::fs::read(path).ok())
@@ -157,68 +178,135 @@ impl<T: Clone> ProxyClientPool<T> {
     }
 }
 
-/// 出站网关。生产代码用 [`global()`]（配置目录下的记录文件）；测试用 [`Gateway::new`] 指定记录文件与代理客户端的构建办法
-pub struct Gateway {
-    direct: reqwest::Client,
-    proxy: Mutex<ProxyClientPool<reqwest::Client>>,
-    routes: Mutex<RouteMemory>,
+/// 是否跟随重定向。对话转发与 token 端点不跟（跟随会把带着凭据的请求发到别的地址，`ProxyServer_NoRedirect_008` 守着）；
+/// 市场、MCP、依赖安装的客户端原来就是 reqwest 默认的跟随（GitHub raw 这类地址靠 302 给出真文件）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Redirect {
+    None,
+    Follow,
 }
 
-/// 同步客户端不放进网关：每个同步客户端各带一个 tokio 运行时，在异步上下文里析构会 panic
-/// （网关本身可能在 `#[tokio::test]` 里建、在里面析构）。进程级只建这一份、永不析构
-static BLOCKING: LazyLock<(reqwest::blocking::Client, Mutex<ProxyClientPool<reqwest::blocking::Client>>)> =
-    LazyLock::new(|| (build_blocking_client(false), Mutex::new(ProxyClientPool::new(|| build_blocking_client(true)))));
+fn build_client(proxy: bool, redirect: Redirect, connect_timeout: Duration) -> reqwest::Client {
+    let policy = match redirect {
+        Redirect::None => reqwest::redirect::Policy::none(),
+        Redirect::Follow => reqwest::redirect::Policy::default(),
+    };
+    let mut builder = reqwest::Client::builder().redirect(policy).connect_timeout(connect_timeout);
+    if !proxy {
+        builder = builder.no_proxy();
+    }
+    builder.build().expect("build an HTTP client")
+}
+
+fn build_blocking_client(proxy: bool, connect_timeout: Duration) -> reqwest::blocking::Client {
+    let mut builder = reqwest::blocking::Client::builder()
+        .redirect(reqwest::redirect::Policy::default())
+        .connect_timeout(connect_timeout);
+    if !proxy {
+        builder = builder.no_proxy();
+    }
+    builder.build().expect("build a blocking HTTP client")
+}
+
+type ClientFactory = Arc<dyn Fn() -> reqwest::Client + Send + Sync>;
+
+/// 同一重定向策略的一对客户端：直连 + 经系统代理（可重建）
+struct Clients {
+    direct: reqwest::Client,
+    proxy: Mutex<ProxyClientPool<reqwest::Client>>,
+}
+
+impl Clients {
+    fn new(redirect: Redirect, proxy_factory: ClientFactory) -> Self {
+        Self {
+            direct: build_client(false, redirect, DIRECT_CONNECT_TIMEOUT),
+            proxy: Mutex::new(ProxyClientPool::new(move || proxy_factory())),
+        }
+    }
+
+    fn client(&self, route: Route) -> reqwest::Client {
+        match route {
+            Route::Direct => self.direct.clone(),
+            // 锁中毒时退化为直连：仍然能发，只是不走代理
+            Route::Proxy => self.proxy.lock().map(|pool| pool.get()).unwrap_or_else(|_| self.direct.clone()),
+        }
+    }
+
+    fn rebuild_proxy(&self) -> bool {
+        self.proxy.lock().map(|mut pool| pool.rebuild()).unwrap_or(false)
+    }
+}
+
+/// 出站网关。生产代码用 [`global()`]（配置目录下的记录文件）；测试用 [`Gateway::with_proxy_factory`]
+/// 指定记录文件与代理客户端的构建办法
+pub struct Gateway {
+    /// 不跟随重定向（对话转发、token 端点）
+    strict: Clients,
+    /// 跟随重定向（市场、MCP）；第一次用到才建
+    following: OnceLock<Clients>,
+    following_proxy_factory: ClientFactory,
+    routes: Mutex<RouteMemory>,
+}
 
 static GLOBAL: OnceLock<Arc<Gateway>> = OnceLock::new();
 
 /// 全局网关：第一次用到时建好，记录落在配置目录下。项目里的对外 HTTP 都从这一个出口走
 pub fn global() -> Arc<Gateway> {
     GLOBAL
-        .get_or_init(|| {
-            let routes_path = crate::store::get_gui_config_dir().ok().map(|dir| {
-                // 选路记录以前由 provider 代理单独记在另一个文件里；统一网关后不再读它，顺手清掉
-                let _ = std::fs::remove_file(dir.join("provider_proxy_routes.json"));
-                dir.join(ROUTES_FILE)
-            });
-            Arc::new(Gateway::new(routes_path, None))
-        })
+        .get_or_init(|| Arc::new(Gateway::new(crate::store::get_gui_config_dir().ok().map(|dir| dir.join(ROUTES_FILE)))))
         .clone()
 }
 
-fn build_client(proxy: bool, connect_timeout: Duration) -> reqwest::Client {
-    let mut builder = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(connect_timeout);
-    if !proxy {
-        builder = builder.no_proxy();
-    }
-    builder.build().unwrap_or_else(|_| reqwest::Client::new())
-}
+/// 同步客户端不放进网关：每个同步客户端各带一个 tokio 运行时，在异步上下文里构建、调用、析构都会 panic
+/// （网关本身可能在 `#[tokio::test]` 里建、在里面析构）。进程级只建这一份、永不析构。
+/// 同步调用方（市场、依赖安装）原来都是跟随重定向的，这里也跟随
+static BLOCKING: LazyLock<(reqwest::blocking::Client, Mutex<ProxyClientPool<reqwest::blocking::Client>>)> = LazyLock::new(|| {
+    (
+        build_blocking_client(false, DIRECT_CONNECT_TIMEOUT),
+        Mutex::new(ProxyClientPool::new(|| build_blocking_client(true, PROXY_CONNECT_TIMEOUT))),
+    )
+});
 
-fn build_blocking_client(proxy: bool) -> reqwest::blocking::Client {
-    let mut builder = reqwest::blocking::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(PROXY_CONNECT_TIMEOUT);
-    if !proxy {
-        builder = builder.no_proxy();
-    }
-    builder.build().unwrap_or_else(|_| reqwest::blocking::Client::new())
+fn production_proxy_factory(redirect: Redirect) -> ClientFactory {
+    Arc::new(move || build_client(true, redirect, PROXY_CONNECT_TIMEOUT))
 }
 
 impl Gateway {
-    /// `proxy_factory`：构建「经系统代理」客户端的办法；每次重建都重新调用，让它重读当前系统代理设置。
-    /// 传 `None` 用生产实现
-    pub(crate) fn new(
+    pub(crate) fn new(routes_path: Option<PathBuf>) -> Self {
+        Self::build(
+            routes_path,
+            Arc::new(|redirect: Redirect| production_proxy_factory(redirect)),
+        )
+    }
+
+    /// 测试用：`proxy_factory` 按「是否跟随重定向」给出「经系统代理」客户端的构建办法，每次重建都会重新调用
+    #[cfg(test)]
+    pub(crate) fn with_proxy_factory(
         routes_path: Option<PathBuf>,
-        proxy_factory: Option<Arc<dyn Fn() -> reqwest::Client + Send + Sync>>,
+        proxy_factory: impl Fn() -> reqwest::Client + Send + Sync + 'static,
     ) -> Self {
-        let proxy_factory = proxy_factory.unwrap_or_else(|| Arc::new(|| build_client(true, PROXY_CONNECT_TIMEOUT)));
-        let factory = Arc::clone(&proxy_factory);
+        let proxy_factory: ClientFactory = Arc::new(proxy_factory);
+        Self::build(
+            routes_path,
+            Arc::new(move |_redirect: Redirect| Arc::clone(&proxy_factory) as ClientFactory),
+        )
+    }
+
+    fn build(
+        routes_path: Option<PathBuf>,
+        proxy_factory: Arc<dyn Fn(Redirect) -> ClientFactory + Send + Sync>,
+    ) -> Self {
         Self {
-            direct: build_client(false, DIRECT_CONNECT_TIMEOUT),
-            proxy: Mutex::new(ProxyClientPool::new(move || factory())),
+            strict: Clients::new(Redirect::None, proxy_factory(Redirect::None)),
+            following: OnceLock::new(),
+            following_proxy_factory: proxy_factory(Redirect::Follow),
             routes: Mutex::new(RouteMemory::load(routes_path)),
         }
+    }
+
+    fn following(&self) -> &Clients {
+        self.following
+            .get_or_init(|| Clients::new(Redirect::Follow, Arc::clone(&self.following_proxy_factory)))
     }
 
     fn remember(&self, host: &str, route: Route) {
@@ -229,20 +317,13 @@ impl Gateway {
 
     /// 选路与重试只有这一份：`attempt` 负责用某条路的客户端发一次请求。
     /// 同步调用方把自己的发送包成立即完成的 future，经 `futures_executor::block_on` 走同一个函数
-    async fn dispatch<T, F, Fut>(
-        &self,
-        url: &str,
-        attempt: F,
-        rebuild_proxy: impl Fn() -> bool,
-    ) -> Result<T, reqwest::Error>
+    async fn dispatch<C, T, F, Fut>(&self, clients: &C, url: &str, attempt: F) -> Result<T, reqwest::Error>
     where
+        C: RouteClients,
         F: Fn(Route) -> Fut,
         Fut: std::future::Future<Output = Result<T, reqwest::Error>>,
     {
-        let host = reqwest::Url::parse(url)
-            .ok()
-            .and_then(|u| u.host_str().map(str::to_string))
-            .unwrap_or_default();
+        let host = host_of(url);
         if is_private_host(&host) {
             // 解析不出主机名也按私网处理：只有直连这一条路可走，不去猜代理
             return attempt(Route::Direct).await;
@@ -258,7 +339,8 @@ impl Gateway {
                     return Ok(value);
                 }
                 Err(e) => {
-                    if !(e.is_connect() || e.is_timeout()) {
+                    // 只认建连阶段的失败。请求已经发出去才失败的（超时、对端断开、HTTP 状态）原样返回，不换路重发
+                    if !e.is_connect() {
                         return Err(e);
                     }
                     log::info!("[net] {host}: {route:?} unreachable ({e})");
@@ -274,7 +356,7 @@ impl Gateway {
         }
         // 系统代理设置可能变了（开关、换端口）：重读一次、重建客户端，只用它再试
         if proxy_failed {
-            let rebuilt = rebuild_proxy();
+            let rebuilt = clients.rebuild_proxy();
             log::info!("[net] {host}: retrying via system proxy after a rebuild (rebuilt={rebuilt})");
             match attempt(Route::Proxy).await {
                 Ok(value) => {
@@ -287,48 +369,88 @@ impl Gateway {
         Err(last_error.expect("every failed attempt records its error"))
     }
 
-    /// 发一个异步请求。`build` 拿到客户端后构造请求，每条路各调一次；超时由 `build` 里设
+    /// 发一个异步请求，不跟随重定向（对话转发、token 端点）。`build` 拿到客户端后构造请求，每条路各调一次；
+    /// 超时在 `build` 里设，每条路各算一次
     pub async fn send(
         &self,
         url: &str,
         build: impl Fn(&reqwest::Client) -> reqwest::RequestBuilder,
     ) -> Result<reqwest::Response, reqwest::Error> {
-        self.dispatch(
-            url,
-            |route| {
-                let client = match route {
-                    Route::Direct => self.direct.clone(),
-                    Route::Proxy => self.proxy.lock().map(|pool| pool.get()).unwrap_or_else(|_| self.direct.clone()),
-                };
-                let request = build(&client);
-                async move { request.send().await }
-            },
-            || self.proxy.lock().map(|mut pool| pool.rebuild()).unwrap_or(false),
-        )
+        self.dispatch(&self.strict, url, |route| {
+            let request = build(&self.strict.client(route));
+            async move { request.send().await }
+        })
         .await
     }
 
-    /// 发一个同步请求（非 async 上下文用，例如依赖安装、市场列表）。选路与重试和异步版完全相同
+    /// 同 [`send`](Self::send)，但跟随重定向（市场、MCP 这类地址靠 302 给出真文件）
+    pub async fn send_following(
+        &self,
+        url: &str,
+        build: impl Fn(&reqwest::Client) -> reqwest::RequestBuilder,
+    ) -> Result<reqwest::Response, reqwest::Error> {
+        let following = self.following();
+        self.dispatch(following, url, |route| {
+            let request = build(&following.client(route));
+            async move { request.send().await }
+        })
+        .await
+    }
+
+    /// 发一个同步请求（非 async 上下文用，例如依赖安装、市场列表），跟随重定向。选路与重试和异步版完全相同
     pub fn send_blocking(
         &self,
         url: &str,
         build: impl Fn(&reqwest::blocking::Client) -> reqwest::blocking::RequestBuilder,
     ) -> Result<reqwest::blocking::Response, reqwest::Error> {
         // 只能在同步上下文调用：内部要 block_on，读响应体也在这个客户端的运行时上完成
-        let (blocking_direct, blocking_proxy) = &*BLOCKING;
-        futures_executor::block_on(self.dispatch(
-            url,
-            |route| {
-                let client = match route {
-                    Route::Direct => blocking_direct.clone(),
-                    Route::Proxy => blocking_proxy.lock().map(|pool| pool.get()).unwrap_or_else(|_| blocking_direct.clone()),
-                };
-                // 同步发送：这个 future 第一次轮询就完成
-                let response = build(&client).send();
-                async move { response }
-            },
-            || blocking_proxy.lock().map(|mut pool| pool.rebuild()).unwrap_or(false),
-        ))
+        futures_executor::block_on(self.dispatch(&BlockingClients, url, |route| {
+            let request = build(&BlockingClients.client(route));
+            // 同步发送：这个 future 第一次轮询就完成
+            let response = request.send();
+            async move { response }
+        }))
+    }
+}
+
+/// 选路要用到的「一组客户端」：按路取一个，经代理那条连不上时重建。异步、同步各一份实现，`dispatch` 不区分
+trait RouteClients: std::marker::Sync {
+    type Client;
+
+    fn client(&self, route: Route) -> Self::Client;
+
+    fn rebuild_proxy(&self) -> bool;
+}
+
+impl RouteClients for Clients {
+    type Client = reqwest::Client;
+
+    fn client(&self, route: Route) -> reqwest::Client {
+        Clients::client(self, route)
+    }
+
+    fn rebuild_proxy(&self) -> bool {
+        Clients::rebuild_proxy(self)
+    }
+}
+
+/// 同步那一组：客户端在进程级静态量里
+struct BlockingClients;
+
+impl RouteClients for BlockingClients {
+    type Client = reqwest::blocking::Client;
+
+    fn client(&self, route: Route) -> reqwest::blocking::Client {
+        let (direct, proxy) = &*BLOCKING;
+        match route {
+            Route::Direct => direct.clone(),
+            // 锁中毒时退化为直连：仍然能发，只是不走代理
+            Route::Proxy => proxy.lock().map(|pool| pool.get()).unwrap_or_else(|_| direct.clone()),
+        }
+    }
+
+    fn rebuild_proxy(&self) -> bool {
+        BLOCKING.1.lock().map(|mut pool| pool.rebuild()).unwrap_or(false)
     }
 }
 

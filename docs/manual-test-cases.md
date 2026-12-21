@@ -2283,6 +2283,17 @@
 
 **预期**：都能加载；关闭系统代理后系统代理设置残留死端口时也不受影响（直连优先）。
 
+### Net_Gateway_Redirects_001 — 靠重定向给出真文件的地址
+
+**前置**：已安装新版。无法自动化（要真实的外部站点）。
+
+**步骤**：
+1. 插件 → 市场 → 添加自定义市场，地址填 GitHub raw 的 marketplace.json（如 `https://github.com/<owner>/<repo>/raw/main/.claude-plugin/marketplace.json`）
+2. 扩展 → MCP，添加一个 `http://` 开头、或服务端会 301 / 302 到别的地址的远程 HTTP 服务器，刷新详情
+3. 开着系统代理重复步骤 1、2
+
+**预期**：都能加载，不出现 `HTTP 302 Found` / `HTTP error 301`。
+
 ### Net_Gateway_OssNoProxy_001 — 系统代理残留时 OSS 请求仍直连
 
 见下方 `ClaudeCli_OssNoProxy_001`（步骤不变）。

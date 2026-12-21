@@ -65,7 +65,7 @@ impl UpstreamClients {
     #[cfg(test)]
     pub(crate) fn with_options(codex_backend: Option<String>, routes_path: Option<std::path::PathBuf>) -> Self {
         Self {
-            gateway: std::sync::Arc::new(crate::net::Gateway::new(routes_path, None)),
+            gateway: std::sync::Arc::new(crate::net::Gateway::new(routes_path)),
             codex_backend,
         }
     }
