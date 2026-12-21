@@ -37,9 +37,9 @@
   statsProjectTitle: '项目 Token 用量',
   statsProjectDesc: '当前尺度内，前 10 个，单位 M',
   statsHourlyTitle: '一天内的工作强度',
-  statsHourlyDesc: '各小时的历史日均用量，单位 M token',
+  statsHourlyDesc: '所选时长内，各小时的日均用量，单位 M token',
   statsWeekdayTitle: '一周内的工作强度',
-  statsWeekdayDesc: '各星期几的历史日均用量，单位 M token',
+  statsWeekdayDesc: '所选时长内，各星期几的日均用量，单位 M token',
   statsProjectCount: '共 {count} 个项目',
 
   // Remote（IconBar 按钮 + 二维码弹窗）

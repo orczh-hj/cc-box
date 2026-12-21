@@ -110,3 +110,31 @@ fn stats_build_averages_and_project_order() {
 fn day_map(entries: &[(&str, [u64; 24])]) -> crate::stats::DayBuckets {
     entries.iter().map(|(d, b)| (d.to_string(), *b)).collect()
 }
+
+/// 小时/星期几图按时长过滤：只聚合范围内的日期，分母是范围内有记录的天数
+#[test]
+fn stats_build_filters_hourly_weekday_by_range() {
+    use std::collections::BTreeMap;
+    let days = day_map(&[
+        ("2026-12-01", buckets(&[(5, 20)])),  // 周二，近 30 天内、近 7 天外
+        ("2026-12-10", buckets(&[(3, 70)])),  // 周四，近 7 天内
+    ]);
+    let s = build_stats(&days, &BTreeMap::new(), date("2026-12-12"), false);
+
+    // 今日（12-12）无数据：全 0
+    assert!(s.hours_today.iter().all(|&v| v == 0));
+    assert!(s.weekdays_today.iter().all(|&v| v == 0));
+    // 近 7 天（12-06 起）：只有 12-10，分母 1 天
+    assert_eq!(s.hours_week[3], 70);
+    assert_eq!(s.hours_week[5], 0);
+    assert_eq!(s.weekdays_week, vec![0, 0, 0, 70, 0, 0, 0]); // 周四 70
+    // 近 30 天（11-13 起）：两天都有，分母 2 天
+    assert_eq!(s.hours_month[3], 35); // 70/2
+    assert_eq!(s.hours_month[5], 10); // 20/2
+    assert_eq!(s.weekdays_month, vec![0, 20, 0, 70, 0, 0, 0]); // 周二 20，周四 70
+    // 全部：两天 ÷ 2
+    assert_eq!(s.hours[3], 35);
+    assert_eq!(s.hours[5], 10);
+    assert_eq!(s.weekdays[1], 20);
+    assert_eq!(s.all.total, 90);
+}

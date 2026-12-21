@@ -37,9 +37,9 @@
   statsProjectTitle: 'Tokens by project',
   statsProjectDesc: 'Current range, top 10, in M',
   statsHourlyTitle: 'Intensity within a day',
-  statsHourlyDesc: 'Daily average by hour, in M tokens',
+  statsHourlyDesc: 'Daily average by hour within the selected range, in M tokens',
   statsWeekdayTitle: 'Intensity within a week',
-  statsWeekdayDesc: 'Daily average by weekday, in M tokens',
+  statsWeekdayDesc: 'Daily average by weekday within the selected range, in M tokens',
   statsProjectCount: '{count} projects in total',
 
   // Remote（IconBar button + QR modal）

@@ -34,10 +34,18 @@ export interface UsageStats {
   week: UsageRange
   month: UsageRange
   all: UsageRange
-  /** 0–23 点的日均用量 */
+  /** 0–23 点的日均用量（全部尺度） */
   hours: number[]
-  /** 周一–周日的日均用量 */
+  /** 周一–周日的日均用量（全部尺度） */
   weekdays: number[]
+  /** 各尺度的小时日均（0–23 点），小时图随尺度切换；hours/weekdays 为「全部」，旧前端仍可读 */
+  hoursToday: number[]
+  hoursWeek: number[]
+  hoursMonth: number[]
+  /** 各尺度的星期几日均（周一–周日），星期图随尺度切换 */
+  weekdaysToday: number[]
+  weekdaysWeek: number[]
+  weekdaysMonth: number[]
   /** 各尺度下的项目用量（降序），项目图随尺度切换 */
   projectsToday: { path: string; total: number }[]
   projectsWeek: { path: string; total: number }[]

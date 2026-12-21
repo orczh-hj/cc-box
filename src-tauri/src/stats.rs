@@ -315,10 +315,19 @@ pub struct UsageStats {
     pub month: RangeStats,
     /// 全部历史：从首个有用量的日期到今天
     pub all: RangeStats,
-    /// 0–23 点，每小时的日均用量（÷ 有用量的天数）
+    /// 0–23 点，每小时的日均用量（全部尺度；÷ 范围内的天数）
     pub hours: Vec<u64>,
-    /// 周一–周日，各星期几的日均用量（÷ 该星期几里有用量的天数）
+    /// 周一–周日，各星期几的日均用量（全部尺度；÷ 该星期几内的天数）
     pub weekdays: Vec<u64>,
+    /// 各尺度的小时日均（0–23 点），小时图随尺度切换；`hours`/`weekdays` 保留为
+    /// 「全部」尺度，旧前端仍可读
+    pub hours_today: Vec<u64>,
+    pub hours_week: Vec<u64>,
+    pub hours_month: Vec<u64>,
+    /// 各尺度的星期几日均（周一–周日），星期图随尺度切换
+    pub weekdays_today: Vec<u64>,
+    pub weekdays_week: Vec<u64>,
+    pub weekdays_month: Vec<u64>,
     /// 各尺度下的项目用量（降序），项目图随尺度切换
     pub projects_today: Vec<ProjectStat>,
     pub projects_week: Vec<ProjectStat>,
@@ -367,6 +376,32 @@ fn projects_from(project_days: &BTreeMap<String, DayBuckets>, start: chrono::Nai
     projects
 }
 
+/// `start`（含）之后的小时与星期几日均：小时 ÷ 范围内的天数，星期几 ÷ 该星期几
+/// 内的天数（分母都是范围内有记录的日期数）
+fn hours_weekdays_from(days: &DayBuckets, start: chrono::NaiveDate) -> (Vec<u64>, Vec<u64>) {
+    let start_key = start.format("%Y-%m-%d").to_string();
+    let mut hours = vec![0u64; 24];
+    let mut range_days = 0u64;
+    let mut weekday_sum = [0u64; 7];
+    let mut weekday_days = [0u64; 7];
+    for (date, buckets) in days.range(start_key..) {
+        let Some(w) = weekday_of(date) else { continue };
+        for (h, v) in buckets.iter().enumerate() {
+            hours[h] += v;
+        }
+        range_days += 1;
+        weekday_sum[w] += buckets.iter().sum::<u64>();
+        weekday_days[w] += 1;
+    }
+    for h in hours.iter_mut() {
+        *h /= range_days.max(1);
+    }
+    let weekdays = (0..7)
+        .map(|w| weekday_sum[w] / weekday_days[w].max(1))
+        .collect();
+    (hours, weekdays)
+}
+
 /// 汇总成前端结构。`day_totals` 是全部文件之和，`project_days` 是各项目自己的
 /// 「日期 → 24 小时桶」
 pub(crate) fn build_stats(
@@ -375,32 +410,13 @@ pub(crate) fn build_stats(
     today: chrono::NaiveDate,
     scanning: bool,
 ) -> UsageStats {
-    let active_days = day_totals.len() as u64;
-
-    let mut hours = vec![0u64; 24];
-    for buckets in day_totals.values() {
-        for (h, v) in buckets.iter().enumerate() {
-            hours[h] += v;
-        }
-    }
-    for h in hours.iter_mut() {
-        *h /= active_days.max(1);
-    }
-
-    let mut weekday_sum = [0u64; 7];
-    let mut weekday_days = [0u64; 7];
-    for (date, buckets) in day_totals {
-        if let Some(w) = weekday_of(date) {
-            weekday_sum[w] += buckets.iter().sum::<u64>();
-            weekday_days[w] += 1;
-        }
-    }
-    let weekdays = (0..7)
-        .map(|w| weekday_sum[w] / weekday_days[w].max(1))
-        .collect();
-
     let all_start = first_day(day_totals).unwrap_or(today);
     let r = |d: i64| range_stats(day_totals, today - chrono::Duration::days(d), today);
+    let hw = |d: i64| hours_weekdays_from(day_totals, today - chrono::Duration::days(d));
+    let (hours_today, weekdays_today) = hw(0);
+    let (hours_week, weekdays_week) = hw(6);
+    let (hours_month, weekdays_month) = hw(29);
+    let (hours, weekdays) = hours_weekdays_from(day_totals, all_start);
 
     UsageStats {
         today: r(0),
@@ -409,6 +425,12 @@ pub(crate) fn build_stats(
         all: range_stats(day_totals, all_start, today),
         hours,
         weekdays,
+        hours_today,
+        hours_week,
+        hours_month,
+        weekdays_today,
+        weekdays_week,
+        weekdays_month,
         projects_today: projects_from(project_days, today),
         projects_week: projects_from(project_days, today - chrono::Duration::days(6)),
         projects_month: projects_from(project_days, today - chrono::Duration::days(29)),

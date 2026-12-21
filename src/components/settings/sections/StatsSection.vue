@@ -77,14 +77,14 @@
             <polyline :points="linePoints" class="line-stroke" />
             <circle
               v-if="hoverHour !== null"
-              :cx="xScale(hoverHour)" :cy="yScale(stats.hours[hoverHour], hourlyMax)"
+              :cx="xScale(hoverHour)" :cy="yScale(hourlyData[hoverHour], hourlyMax)"
               r="4" class="line-dot"
             />
             <text
               v-if="hoverHour !== null"
               :x="hoverTextX" :y="PAD.top + 4"
               class="hover-value"
-            >{{ axisM(stats.hours[hoverHour]) }} M</text>
+            >{{ axisM(hourlyData[hoverHour]) }} M</text>
             <text
               v-for="h in X_TICKS"
               :key="h"
@@ -100,7 +100,7 @@
             >{{ hoverHour + 1 }}</text>
             <!-- 每列一个透明热区，指针进入即响应 -->
             <rect
-              v-for="(_, h) in stats.hours" :key="h"
+              v-for="(_, h) in hourlyData" :key="h"
               :x="xScale(h) - colW / 2" :y="0" :width="colW" :height="CHART_H - PAD.bottom"
               class="hit-area"
               @pointerenter="hoverHour = h"
@@ -110,8 +110,8 @@
         </div>
       </div>
 
-      <!-- 图 3：周一至周日强度 -->
-      <div class="chart-card">
+      <!-- 图 3：周一至周日强度（今日只有一天，星期几分布无意义，不展示） -->
+      <div v-if="range !== 'today'" class="chart-card">
         <h3 class="chart-title">{{ t('statsWeekdayTitle') }}</h3>
         <p class="chart-desc">{{ t('statsWeekdayDesc') }}</p>
         <div class="chart-body">
@@ -125,16 +125,16 @@
               <text :x="PAD.left - 6" :y="yScale(tick, weekdayMax)" class="axis-text">{{ axisM(tick) }}</text>
             </g>
             <rect
-              v-for="(v, w) in stats.weekdays" :key="w"
+              v-for="(v, w) in weekdaysData" :key="w"
               :x="barX(w)" :y="yScale(v, weekdayMax)" :width="barW" :height="barH(v)" rx="3"
               class="bar"
               :class="{ lit: hoverWeekday === w }"
             />
             <text
               v-if="hoverWeekday !== null"
-              :x="barX(hoverWeekday) + barW / 2" :y="yScale(stats.weekdays[hoverWeekday], weekdayMax) - 6"
+              :x="barX(hoverWeekday) + barW / 2" :y="yScale(weekdaysData[hoverWeekday], weekdayMax) - 6"
               class="hover-value"
-            >{{ axisM(stats.weekdays[hoverWeekday]) }} M</text>
+            >{{ axisM(weekdaysData[hoverWeekday]) }} M</text>
             <text
               v-for="(label, w) in weekdayLabels" :key="label"
               :x="barX(w) + barW / 2" :y="CHART_H - 6"
@@ -143,7 +143,7 @@
             >{{ label }}</text>
             <!-- 每个星期几一整列热区（柱子只有一半宽，按列响应更好点） -->
             <rect
-              v-for="(_, w) in stats.weekdays" :key="w"
+              v-for="(_, w) in weekdaysData" :key="w"
               :x="slotX(w)" :y="0" :width="slotW" :height="CHART_H - PAD.bottom"
               class="hit-area"
               @pointerenter="hoverWeekday = w"
@@ -257,8 +257,11 @@ watch(hourlyEl, (el) => {
   resizeObserver.observe(el)
 })
 
-const hourly = (): number[] => stats.value?.hours ?? []
-const weekdays = (): number[] => stats.value?.weekdays ?? []
+// 尺度 → 对应的小时 / 星期几用量列表（hours/weekdays 是「全部」尺度）
+const HOURS_KEY = { today: 'hoursToday', week: 'hoursWeek', month: 'hoursMonth', all: 'hours' } as const
+const WEEKDAYS_KEY = { today: 'weekdaysToday', week: 'weekdaysWeek', month: 'weekdaysMonth', all: 'weekdays' } as const
+const hourlyData = computed<number[]>(() => stats.value?.[HOURS_KEY[range.value]] ?? [])
+const weekdaysData = computed<number[]>(() => stats.value?.[WEEKDAYS_KEY[range.value]] ?? [])
 
 /** 纵轴最大值：取「好看的」上界（1 / 2 / 5 × 10^n），全 0 时给 1 避免除零 */
 function niceMax(values: number[]): number {
@@ -272,8 +275,8 @@ function niceMax(values: number[]): number {
 }
 
 // 两张图量级差别大（小时均值远小于星期均值），纵轴各自独立
-const hourlyMax = computed(() => niceMax(hourly()))
-const weekdayMax = computed(() => niceMax(weekdays()))
+const hourlyMax = computed(() => niceMax(hourlyData.value))
+const weekdayMax = computed(() => niceMax(weekdaysData.value))
 
 const ticksOf = (max: number) => [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(f * max))
 const hourlyTicks = computed(() => ticksOf(hourlyMax.value))
@@ -295,11 +298,11 @@ function xScale(hour: number): number {
 const colW = computed(() => innerW() / 23)
 
 const linePoints = computed(() =>
-  hourly().map((v, h) => `${xScale(h)},${yScale(v, hourlyMax.value)}`).join(' ')
+  hourlyData.value.map((v, h) => `${xScale(h)},${yScale(v, hourlyMax.value)}`).join(' ')
 )
 
 const areaPath = computed(() => {
-  const hours = hourly()
+  const hours = hourlyData.value
   if (!hours.length) return ''
   const max = hourlyMax.value
   const bottom = yScale(0, max)
