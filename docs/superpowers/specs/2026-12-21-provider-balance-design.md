@@ -1,7 +1,7 @@
 # Provider 额度呈现：统一查询接口，分类处理（设计方案）
 
 日期：2026-12-21（v3：纳入 C5 子集，用户已批准「把能做的做了」）
-状态：已批准，待实施计划
+状态：阶段一已实施（机制正本已落 `docs/provider-management.md`「额度查询」）；阶段二 / 三 / 四待续，本稿保留作后续阶段的依据
 
 ## 意图
 
@@ -110,13 +110,15 @@
 ### 后端命令（唯一入口）
 
 ```
-query_provider_usage(providerId) -> UsageResult
-  1) 读 providers.json 取 base_url + key——Key 复用 provider_protocol::resolve_provider/extract_api_key
-     单一实现（AUTH_TOKEN 优先，与 CLI 实际用 Key 同源同序；不另写选择逻辑）
+query_provider_usage(providerId) -> Result<UsageResult, String>
+  1) 读 providers.json；凭据与地址取自 build_activation_snapshot（effective = 通用配置 +
+     Provider 覆盖层 → resolve_provider），与本地代理 / 测连接同一份实现——CLI 用哪把
+     Key、哪个地址，这里就是同一个。不直接读 Provider 原始 settings_config（通用层的值看不到）
   2) detect_usage_kinds(base_url) -> Vec<UsageKind>   // C1/C2/C3 可同时命中多类；host 匹配需新写（本项目无现成函数）
   3) 空集 → success:false, code=provider.usage_unsupported（前端记住，不再查、不显示）
   4) 逐类查询（net::global() 出站，15s 超时），items 合并返回
-  5) 单类失败不拖垮整体：该类记 Invalid 行，其余类照常展示
+  5) 单类失败不拖垮整体：该类在原位记 Invalid 行，其余类照常展示
+  6) 任一类瞬时传输失败 → 命令返回 Err（invoke reject），前端保留上次成功值
 ```
 
 **多类合并语义**：

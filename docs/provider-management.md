@@ -303,6 +303,58 @@ ProviderEditPanel 的 `jsonContent` 持有当前展示内容：
 - 测连接走与真实请求完全相同的 `forward`（代理协议）或直连 `POST /v1/messages`（anthropic），收到 `message_start` 即成功
 - 结果 `{success, code, latencyMs}`：`code` 是稳定错误码（成功 `ok`），前端按 `providerError_<code 点换下划线>` 渲染，没有文案的错误码或旧后端的自由文本原样显示（`src/utils/provider-errors.ts`）
 
+### 额度查询（`src-tauri/src/provider_usage.rs`）
+
+**定位**：让用户在 Provider 卡片上直接看到「还剩多少」，不用登录厂商控制台。按 Provider 地址自动识别可查的厂商，零配置。设计稿与分期：[docs/superpowers/specs/2026-12-21-provider-balance-design.md](superpowers/specs/2026-12-21-provider-balance-design.md)。
+
+**组织方式（加厂商只动两处）**：
+- `detect_usage_kinds(base_url)` 是识别表：每家厂商一组官方主机名（host 标签边界匹配，子域认、同注册域的其他主机名如 `xapi.deepseek.com` 不认）
+- 每家一个自包含的解析纯函数（`parse_*_balance(&Value) -> UsageResult`），端点 URL、鉴权形态、单位换算都跟着它；测试样例用厂商实测响应原文
+- 前端只认统一的行结构，后端加厂商不改前端
+
+**已支持（阶段一，推理 Key 直查）**
+
+| 厂商 | 识别主机名 | 端点 | 要点 |
+|---|---|---|---|
+| DeepSeek | `api.deepseek.com` | `GET /user/balance` | 多币种钱包，另一币种有钱时空钱包行不显示 |
+| StepFun | `api.stepfun.ai` `.com` | `GET /v1/accounts` | CNY |
+| SiliconFlow | `api.siliconflow.cn` `.com` | `GET /v1/user/info` | 国内站 CNY、国际站 USD |
+| OpenRouter | `openrouter.ai` | `GET /api/v1/credits` | 剩余 = total_credits − total_usage，可为负 |
+| Novita AI | `api.novita.ai` | `GET /v3/user/balance` | 单位 0.0001 USD |
+| 小米 MiMo | `api.xiaomimimo.com` | `GET /v1/platform/balance` | 可用 = total_available − frozen_balance |
+| 智谱 | `open.bigmodel.cn`、`api.z.ai` | `GET /api/biz/account/query-customer-account-report` | 鉴权是裸 `Authorization`（无 Bearer）；无公开文档，国内站实测 |
+| 88API（New API 通用） | `88api.ai` `.net` 及子域，**仅 https** | `GET {origin}/api/usage/token/` | 500000 额度 = ¥1；钱包行 + 限额 Key 行；Key 没开「允许查询用户额度」时返回指引文案 |
+
+**统一入口 `query_provider_usage(providerId)`**（本进程直连厂商官方端点，不经 Broker——不需要本地代理路由和 ChatGPT 登录）：
+1. 凭据与地址取自 `build_activation_snapshot`（effective = 通用配置 + 覆盖层），与本地代理、测连接是同一份实现——CLI 用哪把 Key、哪个地址，这里就是同一个
+2. `detect_usage_kinds` 为空、ChatGPT 订阅、Key 缺失 / 地址坏 → `success:false` + `provider.usage_unsupported`（前端记住，不再查、不显示）
+3. 逐类查询（`net::global()` 出站，不跟随重定向，15s 超时）→ `merge_kind_results` 合并
+4. 出站只认上表的官方主机名：中转站地址里嵌着这些域名（路径、query、伪造后缀）一律不识别，**Key 绝不发往非官方域**
+
+**返回结构**（serde camelCase，`kind` 区分行形态）：`UsageResult{success, items[], code?, message?}`；`items` 是 `amount{label, remaining, total, used, unit}` / `percent{…}`（阶段四产生）/ `invalid{message}` 三种。金额字段数字与字符串都认，NaN / 无穷 / 非法值整条拒绝，不显示假余额。
+
+**合并语义**：
+- 至少一类成功 → `success:true`，失败的类在原位降级为一条 `invalid` 行（其余行不跳位），顶层不带 code
+- 全部失败 → `success:false`，code / message 取第一个失败的：401/403 → `provider.usage_auth_failed`，其余非 2xx / 非 JSON → `provider.usage_http_error`
+- 任一类瞬时传输失败（请求没完成）→ 命令 `Err`（invoke reject），前端保留上次成功值
+
+**余额为 0 或负数不是 Key 失效**：照常返回数字，前端红字显示；只有 401/403 才算鉴权失败。
+
+**前端**（`src/utils/provider-usage.ts`、`src/stores/providers.ts` 的 `usage`）：
+- 缓存纯内存、不落盘；成功值 5 分钟内不重查；`unsupported` 本次运行内不重查
+- 空 Key（预设占位符）不发起查询、不渲染——和不支持的厂商同样「完全无感」
+- keep-last-good：已有成功值时任何失败（reject 或上游 5xx）都保留旧值不闪失败态，并清掉时间戳让下次挂载立刻重试；首次就失败才显示可重试的失败行
+- 缓存失效：`update` / `remove` 清单条；通用配置变更清全部；重载配置时逐个比对 `settingsConfig`，变了的清、没变的留（进面板就会重载，不能一重载全清）
+- 卡片是纯展示组件（`usage` prop + `refreshUsage` 事件），store 在 `ProviderList` 接线；查询的触发点是列表层的 `watch`，不是卡片的 `onMounted`
+- 刷新单位是 Provider 整个（点击额度区），不做行级重试；行数最多 3 条；金额两位小数，CNY / USD 用货币符号，label 与单位相同（DeepSeek 的币种）不重复显示
+
+**踩坑**：
+- 凭据别直接读 Provider 的原始 `settings_config`：通用配置层给的地址 / Key 会看不到，和 CLI 实际用的不是同一个。一律走 `build_activation_snapshot`
+- 面板挂载时 `loadProvidersConfig()` 还没返回、列表是空的，触发写在卡片 `onMounted` 会在首次打开时永远不查
+- 88API 限额 Key 行三个字段必须齐全合法，缺一个整条拒绝——照抄 cc-switch 的 Option 透传会显示一条假成功的空行
+
+**扩展路径（未做）**：Claude 官方订阅额度（读 CLI 的 OAuth 凭据查 `api.anthropic.com/api/oauth/usage`）、ChatGPT 订阅额度（`chatgpt.com/backend-api/wham/usage`，access token 在 Broker，需新增 Broker op）、套餐档位 9 家（Kimi / 智谱 / MiniMax M Plan / ZenMux / Opencode Go / CommandCode / Ollama Cloud / MiMo Token Plan / OpenKodo，产生 `percent` 行）。需要额外凭据的（火山 AK/SK、MiniMax Admin Key、智谱团队版、阿里 / 百度 / 腾讯云签名）与 xAI / Copilot（CC-Box 没有对应登录体系）不做；脚本引擎（rquickjs）不做。
+
 ### ChatGPT 订阅（Codex）登录（`src-tauri/src/codex_oauth/`）
 
 - 浏览器授权码 + PKCE（S256）+ 固定回调 `http://localhost:1455/auth/callback`，与官方 Codex 客户端同一流程；**不依赖 Codex CLI**，不读写 `~/.codex/`
@@ -560,7 +612,7 @@ interface ImportResult {
 ```
 ProvidersSection.vue          # 主面板容器
 ├── ProviderList.vue          # Provider 列表（useDraggable 排序）
-│   └── ProviderCard.vue      # 单个卡片（图标 + 名称 + 备注 + 操作按钮；非 anthropic 协议带协议标识，ChatGPT 订阅显示登录状态）
+│   └── ProviderCard.vue      # 单个卡片（图标 + 名称 + 备注 + 额度行 + 操作按钮；非 anthropic 协议带协议标识，ChatGPT 订阅显示登录状态）。纯展示：额度经 `usage` prop 传入、刷新发事件，store 在 ProviderList 接线
 ├── ProviderPresetPanel.vue   # 预设选择面板（分类筛选 + 网格布局）
 ├── ProviderEditPanel.vue     # 全屏编辑面板
 │   ├── 基本信息表单           # 名称、备注、官网
@@ -614,6 +666,7 @@ ProvidersSection.vue          # 主面板容器
 | `import_from_cc_switch` | — | ImportResult | 从 cc-switch 导入 |
 | `test_provider_connection` | providerId | TestConnectionResult{success, message, code?, latencyMs} | 按协议测连接；`code` 为稳定错误码 |
 | `fetch_provider_models` | providerId | string[] | 拉上游模型列表（四协议），只返回模型 ID |
+| `query_provider_usage` | providerId | UsageResult{success, items[], code?, message?} | 查额度（余额 / 令牌额度）；只读、不含凭据；`Err` 仅表示瞬时传输失败 |
 | `codex_oauth_get_status` | — | CodexOAuthPublicStatus | ChatGPT 登录状态（不含令牌） |
 | `codex_oauth_start` | riskVersion | CodexOauthStarted{flowId, authorizationUrl, expiresAtMs} | 启动登录，返回授权链接（不开浏览器） |
 | `codex_oauth_poll` | flowId | CodexOAuthPublicStatus | 轮询登录流程 |
@@ -682,6 +735,8 @@ Broker IPC（`BrokerOp`）新增：`providerProxyActivate{providerId}`（返回 
 | `src-tauri/src/provider_proxy/` | 本地代理：`routes`（激活快照与路由）、`forward`（转发）、`server`（loopback 服务）、`probe`（模型列表 / 测连接）、`runtime`（Broker 单例 + IPC 操作）、`transform/`（协议转换） |
 | `src-tauri/src/codex_oauth/` | ChatGPT 订阅登录：`browser`（授权 / 回调）、`token`（换 / 刷新 / 失效判定）、`store`（落盘） |
 | `src/utils/provider-errors.ts` | 稳定错误码解析与 i18n 映射 |
+| `src-tauri/src/provider_usage.rs` | 额度查询：识别表 + 各厂商解析 + 统一入口与合并（见「额度查询」） |
+| `src/utils/provider-usage.ts` | 额度缓存 → 卡片显示行的纯函数（货币符号、标红、行数上限） |
 | `src/stores/codex-oauth.ts` | ChatGPT 登录状态 Store（轮询节奏；不接触令牌） |
 | `third_party/cc-switch/` | cc-switch 的 MIT 许可与来源说明 |
 | `src/components/settings/sections/ProvidersSection.vue` | 主面板 |
