@@ -5,7 +5,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { uuid } from '@/utils/uuid'
-import type { Provider, ProvidersConfig, CommonConfig, AppliedSettings, ImportResult, TestConnectionResult, ProviderMeta } from '@/types/provider'
+import type { Provider, ProvidersConfig, CommonConfig, AppliedSettings, ImportResult, TestConnectionResult, ProviderMeta, UsageItem } from '@/types/provider'
 import {
   getProvidersConfig,
   saveProvidersConfig,
@@ -17,13 +17,30 @@ import {
   updateCommonConfig,
   checkCcSwitchDbExists,
   importFromCcSwitch,
-  testProviderConnection
+  testProviderConnection,
+  queryProviderUsage
 } from '@/api/provider'
 import { providerPresets } from '@/config/providerPresets'
 import type { ProviderPreset } from '@/types/provider'
 import { replaceInSettings } from '@/utils/json'
-import { stripEmptyCoreEnv, stripCcStateFields } from '@/utils/provider-config'
+import { resolveEffective, stripEmptyCoreEnv, stripCcStateFields } from '@/utils/provider-config'
 import { useSidebarStore } from '@/stores/sidebar'
+
+/** 额度查询结果超过这个时间视为过期，下次挂载重新查询 */
+const USAGE_STALE_MS = 5 * 60 * 1000
+
+/** 不支持的稳定错误码：记住后本次运行不再重查（改了配置会清缓存重新识别） */
+const USAGE_UNSUPPORTED_CODE = 'provider.usage_unsupported'
+
+/** 单个 Provider 的额度缓存（纯内存，不落盘） */
+export interface UsageEntry {
+  state: 'loading' | 'ok' | 'failed' | 'unsupported'
+  items?: UsageItem[]
+  code?: string
+  message?: string
+  /** 最近一次出结果的时间；保留上次成功值时清空，让下次挂载立刻重试 */
+  queriedAt?: number
+}
 
 export const useProvidersStore = defineStore('providers', () => {
   const providers = ref<Provider[]>([])
@@ -37,6 +54,77 @@ export const useProvidersStore = defineStore('providers', () => {
   const isLoading = ref(false)
   const hasCcSwitchDb = ref(false)
   const presets = ref<ProviderPreset[]>(providerPresets)
+  const usage = ref<Record<string, UsageEntry>>({})
+
+  /** 预检 effective 配置里有没有 Key（与后端 build_activation_snapshot 同一来源）；
+   *  只判断「有没有」，用哪把由后端单一实现决定 */
+  function hasUsableKey(provider: Provider): boolean {
+    const effective = resolveEffective(commonConfig.value, provider.settingsConfig, provider.meta)
+    const env = effective?.env
+    if (!env || typeof env !== 'object') return false
+    return [env.ANTHROPIC_AUTH_TOKEN, env.ANTHROPIC_API_KEY].some(
+      value => typeof value === 'string' && value.trim() !== ''
+    )
+  }
+
+  /** 发起查询并落缓存。失败时若已有成功值则保留（keep-last-good），不闪成失败态 */
+  async function fetchUsage(id: string) {
+    const previous = usage.value[id]
+    if (!previous) usage.value[id] = { state: 'loading' }
+
+    let result = null
+    let failureMessage = ''
+    try {
+      result = await queryProviderUsage(id)
+    } catch (err) {
+      failureMessage = err instanceof Error ? err.message : String(err)
+    }
+    // 等待期间 Provider 被编辑 / 删除：缓存已清，丢弃这次迟到的结果
+    if (!usage.value[id]) return
+
+    if (result?.success) {
+      usage.value[id] = { state: 'ok', items: result.items, queriedAt: Date.now() }
+      return
+    }
+    if (result?.code === USAGE_UNSUPPORTED_CODE) {
+      usage.value[id] = { state: 'unsupported' }
+      return
+    }
+    const kept = usage.value[id]
+    if (kept?.items?.length) {
+      usage.value[id] = { ...kept, queriedAt: undefined }
+      return
+    }
+    usage.value[id] = {
+      state: 'failed',
+      code: result?.code,
+      message: failureMessage || result?.message,
+      queriedAt: Date.now(),
+    }
+  }
+
+  /** 挂载 / 进面板时调用：无缓存或已过期才查；不支持的厂商与空 Key 不查 */
+  async function ensureUsage(id: string) {
+    const provider = providers.value.find(p => p.id === id)
+    if (!provider || !hasUsableKey(provider)) return
+    const entry = usage.value[id]
+    if (entry?.state === 'unsupported' || entry?.state === 'loading') return
+    if (entry?.queriedAt !== undefined && Date.now() - entry.queriedAt < USAGE_STALE_MS) return
+    await fetchUsage(id)
+  }
+
+  /** 用户点击刷新：忽略缓存强制重查（不支持的厂商不重查） */
+  async function refreshUsage(id: string) {
+    const provider = providers.value.find(p => p.id === id)
+    if (!provider || !hasUsableKey(provider)) return
+    if (usage.value[id]?.state === 'unsupported') return
+    await fetchUsage(id)
+  }
+
+  /** Provider 被编辑 / 删除后清掉缓存，下次挂载按新配置重新识别 */
+  function clearUsage(id: string) {
+    delete usage.value[id]
+  }
 
   const activeProvider = computed(() => {
     if (!activeProviderId.value) return null
@@ -59,8 +147,22 @@ export const useProvidersStore = defineStore('providers', () => {
     isLoading.value = true
     try {
       const config = await getProvidersConfig()
+      // 重载前后比对：别的窗口改过的 Provider、通用配置变化 → 清掉对应额度缓存
+      // （缓存按 id 记，底层配置变了它就是第二份状态）；没变的保留，进面板不重复查询
+      const before = new Map(providers.value.map(p => [p.id, p]))
+      const commonChanged = JSON.stringify(commonConfig.value) !== JSON.stringify(config.commonConfig)
       providers.value = config.providers
       commonConfig.value = config.commonConfig
+      if (commonChanged) {
+        usage.value = {}
+      } else {
+        for (const id of Object.keys(usage.value)) {
+          const next = config.providers.find(p => p.id === id)
+          if (!next || JSON.stringify(before.get(id)?.settingsConfig) !== JSON.stringify(next.settingsConfig)) {
+            delete usage.value[id]
+          }
+        }
+      }
       activeProviderId.value = config.activeProviderId
       schemaVersion.value = config.schemaVersion ?? 2
       appliedSettings.value = config.appliedSettings ?? { providerId: null, paths: [] }
@@ -188,6 +290,7 @@ export const useProvidersStore = defineStore('providers', () => {
       if (index >= 0) {
         providers.value[index] = provider
       }
+      clearUsage(id)
 
       return provider
     } catch (err) {
@@ -205,6 +308,7 @@ export const useProvidersStore = defineStore('providers', () => {
       if (index >= 0) {
         providers.value.splice(index, 1)
       }
+      clearUsage(id)
       if (activeProviderId.value === id) {
         activeProviderId.value = null
       }
@@ -248,6 +352,8 @@ export const useProvidersStore = defineStore('providers', () => {
       // 后端落盘前会剥离 CC 状态字段（hooks/enabledPlugins 等）：本地镜像
       // 用同一规则剥离，避免抑制回环后编辑器显示未被剥离的原始输入
       commonConfig.value = { enabled: true, settings: stripCcStateFields(settings) }
+      // 通用配置是所有 Provider effective 的一部分：变了就全部重新查
+      usage.value = {}
     } catch (err) {
       useSidebarStore().cancelSelfWrite('providers')
       console.error('Failed to update common config:', err)
@@ -299,6 +405,7 @@ export const useProvidersStore = defineStore('providers', () => {
     isLoading,
     hasCcSwitchDb,
     presets,
+    usage,
     activeProvider,
     providersByCategory,
     loadProvidersConfig,
@@ -312,6 +419,10 @@ export const useProvidersStore = defineStore('providers', () => {
     updateCommon,
     importCcSwitch,
     getPresetByCategory,
-    testConnection
+    testConnection,
+    ensureUsage,
+    refreshUsage,
+    clearUsage,
+    hasUsableKey
   }
 })

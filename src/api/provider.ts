@@ -3,13 +3,14 @@
  * 封装 Tauri invoke 调用（经 transport 统一层，浏览器远程模式走 rpc.call）
  */
 import { transport } from './transport'
+import type { InvokeOpts } from './transport'
 import type {
   Provider, ProvidersConfig, ImportResult, ProviderMeta, TestConnectionResult, AppliedSettings,
-  CodexOAuthPublicStatus, CodexOauthStarted,
+  CodexOAuthPublicStatus, CodexOauthStarted, UsageResult,
 } from '@/types/provider'
 
-const invoke = <T,>(cmd: string, args?: Record<string, unknown>): Promise<T> =>
-  transport.invoke<T>(cmd, args);
+const invoke = <T,>(cmd: string, args?: Record<string, unknown>, opts?: InvokeOpts): Promise<T> =>
+  transport.invoke<T>(cmd, args, opts);
 
 /** 获取 Provider 配置 */
 export async function getProvidersConfig(): Promise<ProvidersConfig> {
@@ -105,6 +106,15 @@ export async function testProviderConnection(providerId: string): Promise<TestCo
 /** 拉上游模型列表（四种协议；ChatGPT 订阅打 Codex 后端的模型列表）。只返回模型 ID */
 export async function fetchProviderModels(providerId: string): Promise<string[]> {
   return invoke('fetch_provider_models', { providerId })
+}
+
+/**
+ * 查 Provider 额度（余额 / 令牌额度），只读。
+ * reject 仅表示瞬时传输失败（调用方保留上次成功值）。
+ * 出站查询每类上限 15s、远程 rpc 默认也是 15s，显式放宽避免慢查询被误判失败
+ */
+export async function queryProviderUsage(providerId: string): Promise<UsageResult> {
+  return invoke('query_provider_usage', { providerId }, { timeoutMs: 30000 })
 }
 
 /** ChatGPT 登录状态（不含令牌） */

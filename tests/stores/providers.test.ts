@@ -16,6 +16,7 @@ vi.mock('@/api/provider', () => ({
   updateCommonConfig: vi.fn(),
   checkCcSwitchDbExists: vi.fn(),
   importFromCcSwitch: vi.fn(),
+  queryProviderUsage: vi.fn(),
 }))
 
 // Mock @/config/providerPresets (large static data, not needed here)

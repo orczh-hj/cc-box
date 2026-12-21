@@ -130,6 +130,44 @@ export interface TestConnectionResult {
   latencyMs: number | null
 }
 
+/**
+ * 额度查询的单条行，与 Rust `provider_usage::UsageItem`（serde tag=kind, camelCase）同构。
+ * 后端加厂商不改这个结构；`percent` 由套餐档位类产生
+ */
+export type UsageItem =
+  | {
+      kind: 'amount'
+      /** 后端给的行标签（厂商名 / 币种 / "88API Key"），前端原样显示 */
+      label: string | null
+      remaining: number | null
+      total: number | null
+      used: number | null
+      unit: string | null
+    }
+  | {
+      kind: 'percent'
+      label: string | null
+      utilization: number
+      resetsAt?: string
+      usedAmount?: number
+      totalAmount?: number
+      amountUnit?: string
+    }
+  | {
+      /** 该类别查询失败（其余类别的行照常显示） */
+      kind: 'invalid'
+      label?: string
+      message: string
+    }
+
+/** 额度查询结果：`success:false` 时 `code` 是稳定错误码（`provider.usage_*`） */
+export interface UsageResult {
+  success: boolean
+  items: UsageItem[]
+  code?: string
+  message?: string
+}
+
 /** ChatGPT（Codex）登录的公开状态：不含任何令牌，可下发到远程 Web UI */
 export interface CodexOAuthPublicStatus {
   loggedIn: boolean
