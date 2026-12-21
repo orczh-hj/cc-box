@@ -2301,6 +2301,44 @@
 
 见下方 `ClaudeCli_OssNoProxy_001`（步骤不变）。
 
+## Provider 额度查询
+
+> 机制见 [docs/provider-management.md](provider-management.md)「额度查询」。解析逻辑有厂商实测响应原文的自动测试兜底；下面是只有真 Key、真界面才能验的部分。
+
+### Provider_Usage_RealKey_001 — 真实余额与厂商控制台一致（需真 Key）
+
+**前置**：本机 `~/.claude` 已登录或已配置 Claude Code；至少一家受支持厂商（DeepSeek / SiliconFlow / OpenRouter / 智谱 / 88API 等）的 Provider 卡已填真实 Key
+
+**操作步骤**：
+1. 打开 设置 → Provider
+2. 看对应卡片的额度行；打开厂商控制台核对余额
+3. 点击额度行刷新；等待超过 5 分钟后切走再切回 Provider 页
+
+**预期结果**：
+- 首次进面板自动出现额度行，金额与控制台一致（两位小数；CNY / USD 显示为 ¥ / $）
+- 点击额度行数字可刷新；5 分钟后回到页面会自动重查，5 分钟内不重复请求
+- 多币种账户（如 DeepSeek 的 CNY + USD 钱包）只显示有钱的那个；余额为 0 或欠费显示红字
+- 88API 的 Key 没开「允许查询用户额度」时，卡片显示开通指引而不是「查询失败」
+- 自定义中转站卡、没填 Key 的卡：没有任何额度行，也没有报错
+
+### Provider_Usage_BadKey_001 — Key 失效后不再显示旧余额
+
+**前置**：某张受支持厂商的卡已显示余额
+
+**操作步骤**：
+1. 编辑该 Provider，把 Key 改成无效值并保存
+2. 重新进入 Provider 页，等额度行出现
+
+**预期结果**：额度行变为「额度查询失败 · Authentication failed (HTTP 401)」，不残留之前的余额
+
+### Provider_Usage_OldDesktop_001 — 新网页配旧版桌面不出现失败行
+
+**前置**：宿主机桌面版未更新到含额度查询的版本，网页端（浏览器 / 手机）是新部署的版本
+
+**操作步骤**：网页端打开 设置 → Provider，逐张查看有 Key 的卡
+
+**预期结果**：所有卡片都没有额度行（旧桌面不认识这个命令，按「不支持」处理），不出现「额度查询失败」
+
 ## Provider 多协议与 ChatGPT 订阅（本地代理）
 
 > 机制见 [provider-management.md](provider-management.md)「多协议与本地代理」。

@@ -323,7 +323,7 @@ ProviderEditPanel 的 `jsonContent` 持有当前展示内容：
 | OpenRouter | `openrouter.ai` | `GET /api/v1/credits` | 剩余 = total_credits − total_usage，可为负 |
 | Novita AI | `api.novita.ai` | `GET /v3/user/balance` | 单位 0.0001 USD |
 | 小米 MiMo | `api.xiaomimimo.com` | `GET /v1/platform/balance` | 可用 = total_available − frozen_balance |
-| 智谱 | `open.bigmodel.cn`、`api.z.ai` | `GET /api/biz/account/query-customer-account-report` | 鉴权是裸 `Authorization`（无 Bearer）；无公开文档，国内站实测 |
+| 智谱 | `open.bigmodel.cn`、`api.z.ai` | `GET /api/biz/account/query-customer-account-report` | 鉴权是裸 `Authorization`（无 Bearer）、带 `Accept-Language: en-US,en`；无公开文档，国内站实测 |
 | 88API（New API 通用） | `88api.ai` `.net` 及子域，**仅 https** | `GET {origin}/api/usage/token/` | 500000 额度 = ¥1；钱包行 + 限额 Key 行；Key 没开「允许查询用户额度」时返回指引文案 |
 
 **统一入口 `query_provider_usage(providerId)`**（本进程直连厂商官方端点，不经 Broker——不需要本地代理路由和 ChatGPT 登录）：
@@ -349,7 +349,10 @@ ProviderEditPanel 的 `jsonContent` 持有当前展示内容：
 - 首次就遇到瞬时失败 → 失败行且不记时间戳，网络恢复后重进面板立刻重试；首次遇到确定性失败 → 失败行记时间戳，5 分钟内不自动重查（点击可重试）
 - 缓存失效：`update` / `remove` 清单条；`updateCommon` 清全部并**立刻重查**（通用配置面板是覆盖层，列表不重挂、本窗口的写又被回环抑制，不主动重查余额行会一直空白到退出再进面板）；重载配置时逐个比对 `settingsConfig`，变了的清、没变的留（进面板就会重载，不能一重载全清）
 - 卡片是纯展示组件（`usage` prop + `refreshUsage` 事件），store 在 `ProviderList` 接线；查询的触发点是列表层的 `watch`，不是卡片的 `onMounted`
-- 刷新单位是 Provider 整个（点击额度区），不做行级重试；行数最多 3 条；金额两位小数，CNY / USD 用货币符号，label 与单位相同（DeepSeek 的币种）不重复显示；失败行 / 失效行单行省略，全文放在 `title` 里（88API 的开通指引要读得到）
+- 刷新单位是 Provider 整个（点击额度区），不做行级重试；查询进行中忽略点击、不叠加请求（与 cc-switch 同规则）
+- 行数最多 3 条；金额两位小数，CNY / USD 用货币符号（`¥12.34`，欠费 `-¥24.96`，负零归成 `0.00`——与 cc-switch 同规则），label 与单位相同（DeepSeek 的币种）不重复显示
+- 失败行 / 失效行折行显示、最多 3 行，全文另放 `title`：触屏（微信内置浏览器 / Safari）不弹 title，原因和 88API 的开通指引必须直接读得到；金额行保持单行省略
+- 手机布局实测（真实组件挂临时页，320 / 375 / 1280 视口）：整页与卡片无横向溢出，金额行不截断，每多一条额度行卡片高约 19px；操作按钮按卡片既有规则换到第二行
 
 **踩坑**：
 - 凭据别直接读 Provider 的原始 `settings_config`：通用配置层给的地址 / Key 会看不到，和 CLI 实际用的不是同一个。一律走 `build_activation_snapshot`
