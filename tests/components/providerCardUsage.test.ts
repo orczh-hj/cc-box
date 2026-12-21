@@ -103,6 +103,25 @@ describe('ProviderCard 额度行', () => {
     await wrapper.find('.provider-usage').trigger('click')
     expect(wrapper.emitted('refreshUsage')).toEqual([['p1']])
   })
+
+  // 失败行 / 失效行被单行省略，全文放在 title 里（88API 的开通指引、上游原因要读得到）
+  it('ProviderUsage_CardFailureTitle_007', () => {
+    const guidance = '在 88API 控制台为该 Key 打开「允许查询用户额度」后才能显示钱包余额'
+    const failed = mountCard(provider('p1'), {
+      state: 'failed',
+      code: 'provider.usage_http_error',
+      message: guidance,
+    })
+    expect(failed.find('.provider-usage-row').attributes('title')).toBe(guidance)
+
+    const partial = mountCard(provider('p2'), {
+      state: 'ok',
+      items: [AMOUNT, { kind: 'invalid', message: 'Authentication failed (HTTP 401)' }],
+    })
+    const rows = partial.findAll('.provider-usage-row')
+    expect(rows[0].attributes('title')).toBeUndefined()
+    expect(rows[1].attributes('title')).toBe('Authentication failed (HTTP 401)')
+  })
 })
 
 // ---------- 列表层：接 store、触发查询 ----------

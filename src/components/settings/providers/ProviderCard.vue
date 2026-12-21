@@ -27,6 +27,7 @@
           :key="index"
           class="provider-usage-row"
           :class="{ negative: row.negative }"
+          :title="row.kind === 'amount' ? undefined : row.message || undefined"
         >
           <template v-if="row.kind === 'amount'">{{ row.text }}</template>
           <template v-else-if="row.kind === 'querying'">{{ t('providerUsageQuerying') }}</template>

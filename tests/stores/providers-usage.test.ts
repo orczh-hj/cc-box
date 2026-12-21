@@ -358,18 +358,102 @@ describe('重载配置后的缓存', () => {
     expect(mockedQuery).toHaveBeenCalledTimes(1)
   })
 
-  // 通用配置变了（影响所有 Provider 的 effective）→ 全部缓存清掉
+  // 通用配置变了（影响所有 Provider 的 effective）→ 缓存全部作废并立刻重查：
+  // 连「不支持」的记忆也清掉（地址可能刚被通用配置改成了可查的厂商）
+  // （观测点只能是查询函数：store 内部调用不走 store 上的属性，spy 拦不到）
   it('ProviderUsage_StoreClearOnCommonChange_015', async () => {
     const { updateCommonConfig } = await import('@/api/provider')
     const store = useProvidersStore()
     store.providers = [deepseekProvider('p1')]
-    mockedQuery.mockResolvedValue(OK_RESULT)
+    mockedQuery.mockResolvedValueOnce(UNSUPPORTED)
     await store.ensureUsage('p1')
-    expect(store.usage.p1?.state).toBe('ok')
+    expect(store.usage.p1.state).toBe('unsupported')
+
+    mockedQuery.mockResolvedValue(OK_RESULT)
+    vi.mocked(updateCommonConfig).mockResolvedValueOnce(undefined)
+    await store.updateCommon({ env: { CLAUDE_CODE_SCROLL_SPEED: '5' } })
+
+    expect(mockedQuery).toHaveBeenCalledTimes(2)
+    expect(store.usage.p1.state).toBe('ok')
+  })
+
+  // 重查覆盖所有 Provider：通用配置面板是覆盖层，列表不重挂、本窗口的写又被回环抑制，
+  // 不主动重查的话所有余额行会一直空白到退出再进面板
+  it('ProviderUsage_StoreRequeryAfterCommonChange_016', async () => {
+    const { updateCommonConfig } = await import('@/api/provider')
+    const store = useProvidersStore()
+    store.providers = [deepseekProvider('p1'), deepseekProvider('p2')]
+    // 两张卡都有 5 分钟内的新鲜缓存：正常情况下 ensureUsage 会跳过它们
+    store.usage = {
+      p1: { state: 'ok', items: [AMOUNT_ITEM], queriedAt: Date.now() },
+      p2: { state: 'ok', items: [AMOUNT_ITEM], queriedAt: Date.now() },
+    }
+    mockedQuery.mockResolvedValue(OK_RESULT)
 
     vi.mocked(updateCommonConfig).mockResolvedValueOnce(undefined)
     await store.updateCommon({ env: { CLAUDE_CODE_SCROLL_SPEED: '5' } })
 
-    expect(store.usage.p1).toBeUndefined()
+    expect(mockedQuery).toHaveBeenCalledTimes(2)
+    expect(mockedQuery).toHaveBeenCalledWith('p1')
+    expect(mockedQuery).toHaveBeenCalledWith('p2')
+  })
+})
+
+// ---------- 兼容：新 WebUI + 旧桌面 ----------
+
+describe('旧桌面不认识这个命令', () => {
+  // 旧版桌面的 rpc 白名单拒绝（command not allowed）→ 记成 unsupported、不再显示、不再重查；
+  // 不能当成查询失败——否则每张有 Key 的卡（含中转站卡）都会显示失败行
+  it('ProviderUsage_StoreCommandNotAllowed_017', async () => {
+    const store = useProvidersStore()
+    store.providers = [deepseekProvider('p1')]
+    mockedQuery.mockRejectedValueOnce(new Error('command not allowed: query_provider_usage'))
+
+    await store.ensureUsage('p1')
+    expect(store.usage.p1.state).toBe('unsupported')
+
+    await store.ensureUsage('p1')
+    await store.refreshUsage('p1')
+    expect(mockedQuery).toHaveBeenCalledTimes(1)
+  })
+})
+
+// ---------- 失败后的自愈 ----------
+
+describe('首次失败', () => {
+  // 首次就遇到瞬时失败（开机早于代理就绪是常态）→ 失败行，但不记时间戳：
+  // 网络恢复后重进面板立刻重试，而不是等 5 分钟
+  it('ProviderUsage_StoreTransientRetriesOnNextMount_018', async () => {
+    const store = useProvidersStore()
+    store.providers = [deepseekProvider('p1')]
+    mockedQuery.mockRejectedValueOnce(new Error('Network error: timeout'))
+    await store.ensureUsage('p1')
+    expect(store.usage.p1.state).toBe('failed')
+    expect(store.usage.p1.queriedAt).toBeUndefined()
+
+    mockedQuery.mockResolvedValueOnce(OK_RESULT)
+    await store.ensureUsage('p1')
+    expect(store.usage.p1.state).toBe('ok')
+    expect(mockedQuery).toHaveBeenCalledTimes(2)
+  })
+
+  // 鉴权失败（401/403）是上游的确定答复，不是抖动：Key 被吊销 / 轮换后不能一直显示旧余额
+  it('ProviderUsage_StoreAuthFailureOverridesLastGood_019', async () => {
+    const store = useProvidersStore()
+    store.providers = [deepseekProvider('p1')]
+    mockedQuery.mockResolvedValueOnce(OK_RESULT)
+    await store.ensureUsage('p1')
+
+    mockedQuery.mockResolvedValueOnce({
+      success: false,
+      items: [],
+      code: 'provider.usage_auth_failed',
+      message: 'Authentication failed (HTTP 401)',
+    })
+    await store.refreshUsage('p1')
+
+    expect(store.usage.p1.state).toBe('failed')
+    expect(store.usage.p1.code).toBe('provider.usage_auth_failed')
+    expect(store.usage.p1.items).toBeUndefined()
   })
 })

@@ -32,6 +32,12 @@ const USAGE_STALE_MS = 5 * 60 * 1000
 /** 不支持的稳定错误码：记住后本次运行不再重查（改了配置会清缓存重新识别） */
 const USAGE_UNSUPPORTED_CODE = 'provider.usage_unsupported'
 
+/** 鉴权失败的稳定错误码：不走「保留上次成功值」 */
+const USAGE_AUTH_FAILED_CODE = 'provider.usage_auth_failed'
+
+/** 旧版桌面 rpc 白名单拒绝时的报错（`rpc_dispatch.rs`：`command not allowed: <name>`） */
+const COMMAND_NOT_ALLOWED = /^command not allowed\b/
+
 export const useProvidersStore = defineStore('providers', () => {
   const providers = ref<Provider[]>([])
   const commonConfig = ref<CommonConfig>({
@@ -76,12 +82,15 @@ export const useProvidersStore = defineStore('providers', () => {
       usage.value[id] = { state: 'ok', items: result.items, queriedAt: Date.now() }
       return
     }
-    if (result?.code === USAGE_UNSUPPORTED_CODE) {
+    // 旧版桌面的 rpc 白名单不认识这个命令：按「不支持」处理，而不是当成查询失败
+    // （否则新 WebUI 配旧桌面时，每张有 Key 的卡都会显示失败行）
+    if (result?.code === USAGE_UNSUPPORTED_CODE || COMMAND_NOT_ALLOWED.test(failureMessage)) {
       usage.value[id] = { state: 'unsupported' }
       return
     }
     const kept = usage.value[id]
-    if (kept?.items?.length) {
+    // 鉴权失败是上游的确定答复（Key 被吊销 / 轮换），不能一直显示旧余额
+    if (kept?.items?.length && result?.code !== USAGE_AUTH_FAILED_CODE) {
       usage.value[id] = { ...kept, queriedAt: undefined }
       return
     }
@@ -89,7 +98,8 @@ export const useProvidersStore = defineStore('providers', () => {
       state: 'failed',
       code: result?.code,
       message: failureMessage || result?.message,
-      queriedAt: Date.now(),
+      // 瞬时失败（reject）不记时间：下次挂载立刻重试，网络恢复后自愈
+      queriedAt: result ? Date.now() : undefined,
     }
   }
 
@@ -349,6 +359,9 @@ export const useProvidersStore = defineStore('providers', () => {
       console.error('Failed to update common config:', err)
       throw err
     }
+    // 清掉的缓存要马上补回来：通用配置面板是覆盖层，列表不重挂、本窗口的写又被
+    // 回环抑制，不主动重查的话余额行会一直空白到退出再进面板
+    for (const provider of providers.value) void ensureUsage(provider.id)
     // 重新激活当前 Provider，让新的默认值写入 settings.json。
     // 激活返回更新后的 appliedSettings（托管路径），无需全量拉取；
     // 第二次写命令各登记一次回环抑制
