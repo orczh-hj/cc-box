@@ -456,4 +456,21 @@ describe('首次失败', () => {
     expect(store.usage.p1.code).toBe('provider.usage_auth_failed')
     expect(store.usage.p1.items).toBeUndefined()
   })
+
+  // 查询进行中再次点击刷新不叠加请求（与 cc-switch 同规则：进行中忽略点击）
+  it('ProviderUsage_StoreRefreshIgnoredWhileLoading_020', async () => {
+    const store = useProvidersStore()
+    store.providers = [deepseekProvider('p1')]
+    let resolveFirst!: (value: UsageResult) => void
+    mockedQuery.mockReturnValueOnce(new Promise<UsageResult>(resolve => { resolveFirst = resolve }))
+    const first = store.ensureUsage('p1')
+    expect(store.usage.p1.state).toBe('loading')
+
+    await store.refreshUsage('p1')
+    expect(mockedQuery).toHaveBeenCalledTimes(1)
+
+    resolveFirst(OK_RESULT)
+    await first
+    expect(store.usage.p1.state).toBe('ok')
+  })
 })

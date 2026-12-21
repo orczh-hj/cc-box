@@ -21,13 +21,13 @@ describe('usageRows 金额行', () => {
 
     const usd = usageRows(
       { state: 'ok', items: [amount({ label: 'OpenRouter', remaining: 74.5, unit: 'USD' })] },
-      'zh-CN',
+      'zh',
     )
     expect(usd[0].text).toBe('OpenRouter $74.50')
 
     const other = usageRows(
       { state: 'ok', items: [amount({ label: 'Xiaomi MiMo', unit: 'credits' })] },
-      'zh-CN',
+      'zh',
     )
     expect(other[0].text).toBe('Xiaomi MiMo 12.34 credits')
   })
@@ -36,7 +36,7 @@ describe('usageRows 金额行', () => {
   it('ProviderUsage_RowsLabelEqualsUnit_002', () => {
     const rows = usageRows(
       { state: 'ok', items: [amount({ label: 'USD', unit: 'USD', remaining: 12.34 })] },
-      'zh-CN',
+      'zh',
     )
     expect(rows[0].text).toBe('$12.34')
   })
@@ -52,12 +52,14 @@ describe('usageRows 金额行', () => {
           amount({ label: 'DeepSeek', remaining: -24.96 }),
         ],
       },
-      'zh-CN',
+      'zh',
     )
     expect(rows[0].text).toBe('88API Key ¥5.00 / ¥10.00')
     expect(rows[0].negative).toBe(false)
     expect(rows[1].text).toBe('DeepSeek ¥0.00')
     expect(rows[1].negative).toBe(true)
+    // 欠费：负号在货币符号前面
+    expect(rows[2].text).toBe('DeepSeek -¥24.96')
     expect(rows[2].negative).toBe(true)
   })
 
@@ -65,9 +67,18 @@ describe('usageRows 金额行', () => {
   it('ProviderUsage_RoundsToTwoDecimals_004', () => {
     const rows = usageRows(
       { state: 'ok', items: [amount({ label: '88API', remaining: 784048.235866 })] },
-      'zh-CN',
+      'zh',
     )
     expect(rows[0].text).toBe('88API ¥784,048.24')
+  })
+
+  // 负零归成 0：欠费充值后余额是 -0.00，不能显示「-0.00」（与 cc-switch 同规则）
+  it('ProviderUsage_RowsNegativeZero_009', () => {
+    const rows = usageRows(
+      { state: 'ok', items: [amount({ label: 'DeepSeek', remaining: -0 })] },
+      'zh',
+    )
+    expect(rows[0].text).toBe('DeepSeek ¥0.00')
   })
 
   // 最多 3 行，其余折叠（防长列表把卡片撑开）
@@ -86,7 +97,7 @@ describe('usageRows 金额行', () => {
           { kind: 'percent', label: '5h', utilization: 23 },
         ],
       },
-      'zh-CN',
+      'zh',
     )
     expect(rows).toHaveLength(1)
     expect(rows[0].kind).toBe('invalid')

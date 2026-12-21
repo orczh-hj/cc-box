@@ -113,11 +113,12 @@ export const useProvidersStore = defineStore('providers', () => {
     await fetchUsage(id)
   }
 
-  /** 用户点击刷新：忽略缓存强制重查（不支持的厂商不重查） */
+  /** 用户点击刷新：忽略缓存强制重查（不支持的厂商不重查；查询进行中忽略点击，不叠加请求） */
   async function refreshUsage(id: string) {
     const provider = providers.value.find(p => p.id === id)
     if (!provider || !hasUsableKey(provider)) return
-    if (usage.value[id]?.state === 'unsupported') return
+    const entry = usage.value[id]
+    if (entry?.state === 'unsupported' || entry?.state === 'loading') return
     await fetchUsage(id)
   }
 

@@ -582,6 +582,28 @@ async fn query_endpoint_classifies_upstream_replies() {
     assert_eq!(transient.message, None);
 }
 
+// Feature_ProviderUsage_Entry_026
+// 各厂商的附加请求头（与 cc-switch 一致）：智谱余额接口带 Accept-Language，其余没有
+#[test]
+fn extra_headers_match_cc_switch() {
+    use crate::provider_usage::{extra_headers, Vendor};
+    assert_eq!(
+        extra_headers(Vendor::Zhipu),
+        &[("accept-language", "en-US,en")]
+    );
+    for vendor in [
+        Vendor::DeepSeek,
+        Vendor::StepFun,
+        Vendor::SiliconFlow,
+        Vendor::OpenRouter,
+        Vendor::Novita,
+        Vendor::Mimo,
+        Vendor::Api88,
+    ] {
+        assert!(extra_headers(vendor).is_empty(), "{vendor:?}");
+    }
+}
+
 // Feature_ProviderUsage_HttpErrorText_023
 // 非 2xx 的文案：JSON 错误体取里面的 message（顶层或 error.message），
 // 否则带状态码 + 截断的原文——不把整页 HTML 塞进卡片行

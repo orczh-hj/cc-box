@@ -26,20 +26,22 @@ const CURRENCY_SYMBOLS: Record<string, string> = { CNY: '¥', USD: '$' }
 const MAX_ROWS = 3
 
 function money(value: number, locale: string): string {
+  // 负零归成 0：欠费充值后余额是 -0.00，不能显示「-0.00」（与 cc-switch 同规则）
+  const safe = value === 0 ? 0 : value
   return new Intl.NumberFormat(locale, {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  }).format(value)
+  }).format(safe)
 }
 
 function amountRow(item: Extract<UsageItem, { kind: 'amount' }>, locale: string): UsageRow {
   const unit = item.unit ?? ''
   const symbol = CURRENCY_SYMBOLS[unit]
-  // 认识的币种：符号在前（¥12.34）；其他单位原样跟在后面（12.34 credits）
+  // 认识的币种：符号在前（¥12.34，欠费 -¥24.96）；其他单位原样跟在后面（12.34 credits）
   const show = (value: number) => {
     const formatted = money(value, locale)
-    if (symbol) return `${symbol}${formatted}`
-    return unit === '' ? formatted : `${formatted} ${unit}`
+    if (!symbol) return unit === '' ? formatted : `${formatted} ${unit}`
+    return value < 0 ? `-${symbol}${money(-value, locale)}` : `${symbol}${formatted}`
   }
   const label = item.label && item.label !== unit ? `${item.label} ` : ''
   let text: string

@@ -26,7 +26,7 @@
           v-for="(row, index) in usageRowList"
           :key="index"
           class="provider-usage-row"
-          :class="{ negative: row.negative }"
+          :class="{ negative: row.negative, 'usage-failed': row.kind === 'invalid' || row.kind === 'failed' }"
           :title="row.kind === 'amount' ? undefined : row.message || undefined"
         >
           <template v-if="row.kind === 'amount'">{{ row.text }}</template>
@@ -278,8 +278,21 @@ function onUsageClick() {
   color: var(--text-secondary);
 }
 
-/* 余额用尽：数字醒目（不是 Key 失效，但要看得到） */
-.provider-usage-row.negative {
+/* 失败 / 失效行：原因要读得到——触屏上 title 不会弹出，所以折行显示（最多 3 行）。
+   88API 的开通指引、鉴权失败原因都是用户要照着操作的信息 */
+.provider-usage-row.usage-failed {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+/* 余额用尽：数字醒目（不是 Key 失效，但要看得到）。选择器带 .provider-usage-row，
+   特异性高于上面的 hover 规则，悬停时红字不会变灰 */
+.provider-usage-row.negative,
+.provider-usage:hover .provider-usage-row.negative {
   color: var(--status-error);
 }
 

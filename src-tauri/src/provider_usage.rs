@@ -489,9 +489,22 @@ fn coded_failure(code: &str, message: impl Into<String>) -> UsageResult {
     }
 }
 
+/// 各厂商的附加请求头（与 cc-switch 一致）。智谱余额接口带 `Accept-Language`，与它的套餐接口相同
+pub(crate) fn extra_headers(vendor: Vendor) -> &'static [(&'static str, &'static str)] {
+    match vendor {
+        Vendor::Zhipu => &[("accept-language", "en-US,en")],
+        _ => &[],
+    }
+}
+
 /// 发一个 GET 读 JSON；超时在 build 闭包里设（每条选路各算一次）
-async fn fetch_json(url: &str, shape: AuthShape, key: &str) -> Result<JsonReply, String> {
-    let header = match shape {
+async fn fetch_json(
+    url: &str,
+    auth: AuthShape,
+    key: &str,
+    extra_headers: &'static [(&'static str, &'static str)],
+) -> Result<JsonReply, String> {
+    let header = match auth {
         AuthShape::Bearer => format!("Bearer {key}"),
         AuthShape::Raw => key.to_string(),
     };
@@ -499,11 +512,15 @@ async fn fetch_json(url: &str, shape: AuthShape, key: &str) -> Result<JsonReply,
     let owned_url = url.to_string();
     let response = crate::net::global()
         .send(url, move |client| {
-            client
+            let mut request = client
                 .get(owned_url.clone())
                 .header("authorization", header.clone())
                 .header("accept", "application/json")
-                .timeout(Duration::from_secs(15))
+                .timeout(Duration::from_secs(15));
+            for (name, value) in extra_headers {
+                request = request.header(*name, *value);
+            }
+            request
         })
         .await
         .map_err(|e| format!("Network error: {e}"))?;
@@ -616,7 +633,7 @@ async fn query_vendor(vendor: Vendor, base_url: &str, key: &str) -> UsageResult 
     let Some((url, auth)) = endpoint(vendor, base_url) else {
         return UsageResult::unsupported();
     };
-    let fetch = fetch_json(&url, auth, key);
+    let fetch = fetch_json(&url, auth, key, extra_headers(vendor));
     match vendor {
         Vendor::DeepSeek => query_endpoint(fetch, parse_deepseek_balance).await,
         Vendor::StepFun => query_endpoint(fetch, parse_stepfun_balance).await,
