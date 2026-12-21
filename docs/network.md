@@ -68,6 +68,7 @@ net::global().send_blocking(url, |client| client.get(url).timeout(t))?;
 - **同步客户端不能放进会在异步上下文里建、扔的结构体**：每个 `reqwest::blocking::Client` 各带一个 tokio 运行时，在异步上下文里构建、调用、析构都会 panic（`Cannot drop a runtime in a context where blocking is not allowed`）。所以同步客户端放在进程级静态量 `BLOCKING` 里，只建一次、永不析构；网关本身随时可以建、可以扔
 - **`build` 闭包在 `async move` 块里用会被当成 move**：先 `let request = build(&client);` 再 `async move { request.send().await }`
 - **url 库对 IPv6 字面量给出带方括号的主机名**（`http://[::1]:80/` → `"[::1]"`），不去括号解析不成 IP，回环地址会被当成公网主机进选路
+- **重定向只在 307 / 308 下对 POST 有意义**：301 / 302 跟随后 POST 变 GET（fetch 规范），MCP 这类 JSON-RPC 端点会报 Parse error——跟不跟随都不可能成功，实测 `http://mcp.exa.ai/mcp`（301）就是如此；`http://mcp.firecrawl.dev/mcp`（308）能完成握手。另外跨 scheme / 跨主机跟随时 reqwest 会去掉 `Authorization` / `Cookie`，依赖这些头的地址别指望靠重定向
 - **测试不要依赖真实 DNS**：`upstream.example` 在开发机上并不是「解析失败」，而是被解析到某个地址后连接挂起。要让某条路确定地连到 mock，就把这条路的客户端用 `resolve` 指过去，并让路由记录先走它
 - 排查时看 `[net]` 日志：每次换路、回退、重建都有一行（主机、哪条路、错误）。没有任何 `[net]` 日志却连不上，说明错误不是建连阶段的，按「不换路重发」的规则原样返回了
 

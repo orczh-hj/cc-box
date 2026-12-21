@@ -2287,12 +2287,14 @@
 
 **前置**：已安装新版。无法自动化（要真实的外部站点）。
 
-**步骤**：
-1. 插件 → 市场 → 添加自定义市场，地址填 GitHub raw 的 marketplace.json（如 `https://github.com/<owner>/<repo>/raw/main/.claude-plugin/marketplace.json`）
-2. 扩展 → MCP，添加一个 `http://` 开头、或服务端会 301 / 302 到别的地址的远程 HTTP 服务器，刷新详情
+**步骤**（地址均在 mac 测试机上实测过确实返回重定向）：
+1. 插件 → 市场 → 添加自定义市场，地址填 `https://gitee.com/orczh/ccbox-market/raw/main/.claude-plugin/marketplace.json`（302 → raw.giteeusercontent.com，国内直连）；需要代理的例子：`https://github.com/anthropics/claude-plugins-official/raw/main/.claude-plugin/marketplace.json`（302 → raw.githubusercontent.com）
+2. 扩展 → MCP，添加类型为 HTTP 的服务器，地址填 `http://mcp.firecrawl.dev/mcp`（308 → `https://mcp.firecrawl.dev/mcp`，不需要 Key 就能列出工具），获取详情
 3. 开着系统代理重复步骤 1、2
 
-**预期**：都能加载，不出现 `HTTP 302 Found` / `HTTP error 301`。
+**预期**：都能加载，不出现 `HTTP 302 Found` / `HTTP error 308`；MCP 能列出工具。
+
+**不用测的**：回 301 / 302 的 MCP 地址（如 `http://mcp.exa.ai/mcp`）跟随后 POST 会变成 GET，服务器报 Parse error——跟不跟随都不可能成功，不是网关的问题。
 
 ### Net_Gateway_OssNoProxy_001 — 系统代理残留时 OSS 请求仍直连
 
