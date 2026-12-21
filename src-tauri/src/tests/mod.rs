@@ -3,6 +3,8 @@ mod providers;
 #[cfg(test)]
 mod provider_protocol;
 #[cfg(test)]
+mod provider_usage;
+#[cfg(test)]
 mod provider_proxy_chat;
 #[cfg(test)]
 mod provider_proxy_gemini;

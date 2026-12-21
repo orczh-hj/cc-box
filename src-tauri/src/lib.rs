@@ -15,6 +15,7 @@ mod hook_config;
 mod installer;
 mod providers;
 mod provider_protocol;
+mod provider_usage;
 mod provider_proxy;
 mod net;
 mod platform;
