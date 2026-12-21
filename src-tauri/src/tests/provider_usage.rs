@@ -5,7 +5,12 @@
 //! - host 匹配规则：host 标签边界（`a.deepseek.com` 认、`xapi.deepseek.com` /
 //!   `api.deepseek.com.evil.com` 不认），与推理 Key 的安全边界一致
 
-use crate::provider_usage::{detect_usage_kinds, host_matches, UsageKind};
+use serde_json::json;
+
+use crate::provider_usage::{
+    detect_usage_kinds, host_matches, parse_deepseek_balance, parse_openrouter_balance,
+    parse_siliconflow_balance, parse_stepfun_balance, UsageKind,
+};
 
 // Feature_ProviderUsage_HostBoundary_001
 // host 标签边界匹配：官方主机名/其子域/端口/大写/末尾点/无 scheme 认出
@@ -79,4 +84,131 @@ fn detect_maps_hosts_to_usage_kinds() {
     assert!(detect_usage_kinds("https://88api.net.example.com/v1").is_empty());
     assert!(detect_usage_kinds("https://api.anthropic.com").is_empty());
     assert!(detect_usage_kinds("https://relay.example.com/v1").is_empty());
+}
+
+// Feature_ProviderUsage_ParseDeepSeek_004
+// 多币种钱包：另一币种有钱时空钱包行不显示；负余额照常返回数字（不算失败）
+#[test]
+fn parse_deepseek_hides_empty_wallets_when_another_has_funds() {
+    let result = parse_deepseek_balance(&json!({
+        "is_available": true,
+        "balance_infos": [
+            { "currency": "CNY", "total_balance": "0.00" },
+            { "currency": "USD", "total_balance": "12.34" }
+        ]
+    }));
+    assert!(result.success);
+    assert_eq!(result.items.len(), 1);
+    match &result.items[0] {
+        crate::provider_usage::UsageItem::Amount { label, remaining, total, used, unit } => {
+            assert_eq!(label.as_deref(), Some("USD"));
+            assert_eq!(*remaining, Some(12.34));
+            assert_eq!(*total, None);
+            assert_eq!(*used, None);
+            assert_eq!(unit.as_deref(), Some("USD"));
+        }
+        _ => panic!("expected Amount item"),
+    }
+}
+
+// Feature_ProviderUsage_ParseDeepSeek_005
+// 全空或全有钱 → 全部保留；全空时 remaining 0 照常显示；缺 balance_infos → 失败
+#[test]
+fn parse_deepseek_keeps_every_wallet_when_none_or_all_have_funds() {
+    let all_zero = parse_deepseek_balance(&json!({
+        "balance_infos": [
+            { "currency": "CNY", "total_balance": "0.00" },
+            { "currency": "USD", "total_balance": "0.00" }
+        ]
+    }));
+    assert!(all_zero.success);
+    assert_eq!(all_zero.items.len(), 2);
+
+    let missing = parse_deepseek_balance(&json!({}));
+    assert!(!missing.success);
+    assert!(missing.items.is_empty());
+}
+
+// Feature_ProviderUsage_ParseStepFun_006
+// {"balance": "88.5"} → Amount{remaining 88.5, unit CNY, label StepFun}
+#[test]
+fn parse_stepfun_reads_balance_field() {
+    let result = parse_stepfun_balance(&json!({ "balance": "88.5" }));
+    assert!(result.success);
+    match &result.items[0] {
+        crate::provider_usage::UsageItem::Amount { label, remaining, unit, .. } => {
+            assert_eq!(label.as_deref(), Some("StepFun"));
+            assert_eq!(*remaining, Some(88.5));
+            assert_eq!(unit.as_deref(), Some("CNY"));
+        }
+        _ => panic!("expected Amount item"),
+    }
+}
+
+// Feature_ProviderUsage_ParseSiliconFlow_007
+// {"data":{"totalBalance":"42.10"}} → 42.1 CNY；缺 data → 失败
+#[test]
+fn parse_siliconflow_reads_total_balance() {
+    let result = parse_siliconflow_balance(&json!({ "data": { "totalBalance": "42.10" } }), true);
+    assert!(result.success);
+    match &result.items[0] {
+        crate::provider_usage::UsageItem::Amount { remaining, unit, .. } => {
+            assert_eq!(*remaining, Some(42.1));
+            assert_eq!(unit.as_deref(), Some("CNY"));
+        }
+        _ => panic!("expected Amount item"),
+    }
+
+    let missing = parse_siliconflow_balance(&json!({}), true);
+    assert!(!missing.success);
+    assert!(missing.items.is_empty());
+}
+
+// Feature_ProviderUsage_ParseOpenRouter_008
+// remaining = total_credits - total_usage；数字/字符串都认；无 data 包装也认
+#[test]
+fn parse_openrouter_computes_remaining_from_credits_and_usage() {
+    let result = parse_openrouter_balance(&json!({
+        "data": { "total_credits": "100.00", "total_usage": "25.50" }
+    }));
+    assert!(result.success);
+    match &result.items[0] {
+        crate::provider_usage::UsageItem::Amount { label, remaining, total, used, unit } => {
+            assert_eq!(label.as_deref(), Some("OpenRouter"));
+            assert_eq!(*remaining, Some(74.5));
+            assert_eq!(*total, Some(100.0));
+            assert_eq!(*used, Some(25.5));
+            assert_eq!(unit.as_deref(), Some("USD"));
+        }
+        _ => panic!("expected Amount item"),
+    }
+
+    // 顶层无 data 包装、超支为负：照常返回
+    let unwrapped = parse_openrouter_balance(&json!({ "total_credits": 100, "total_usage": 105 }));
+    assert!(unwrapped.success);
+    match &unwrapped.items[0] {
+        crate::provider_usage::UsageItem::Amount { remaining, .. } => assert_eq!(*remaining, Some(-5.0)),
+        _ => panic!("expected Amount item"),
+    }
+}
+
+// Feature_ProviderUsage_ParseOpenRouter_009
+// 非法值整条拒绝：缺失/null/"NaN"/"inf"/相减溢出 → success=false 且 items 空
+#[test]
+fn parse_openrouter_rejects_missing_or_invalid_amounts() {
+    for body in [
+        json!({}),
+        json!({ "data": null }),
+        json!({ "data": { "limit": 100, "limit_remaining": 100 } }),
+        json!({ "data": { "total_credits": 100 } }),
+        json!({ "data": { "total_usage": 0 } }),
+        json!({ "data": { "total_credits": null, "total_usage": 0 } }),
+        json!({ "data": { "total_credits": "NaN", "total_usage": 0 } }),
+        json!({ "data": { "total_credits": "inf", "total_usage": 0 } }),
+        json!({ "data": { "total_credits": 1e308, "total_usage": -1e308 } }),
+    ] {
+        let result = parse_openrouter_balance(&body);
+        assert!(!result.success, "unexpected success for {body}");
+        assert!(result.items.is_empty());
+    }
 }

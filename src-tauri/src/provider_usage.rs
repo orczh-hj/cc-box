@@ -167,3 +167,110 @@ pub(crate) fn parse_f64(value: &Value) -> Option<f64> {
         _ => None,
     }
 }
+
+fn field_f64(obj: &Value, field: &str) -> Option<f64> {
+    obj.get(field).and_then(parse_f64)
+}
+
+fn amount(label: &str, remaining: Option<f64>, unit: &str) -> UsageItem {
+    UsageItem::Amount {
+        label: Some(label.to_string()),
+        remaining,
+        total: None,
+        used: None,
+        unit: Some(unit.to_string()),
+    }
+}
+
+fn failed(message: impl Into<String>) -> UsageResult {
+    UsageResult {
+        success: false,
+        items: Vec::new(),
+        code: None,
+        message: Some(message.into()),
+    }
+}
+
+fn ok_result(items: Vec<UsageItem>) -> UsageResult {
+    UsageResult {
+        success: true,
+        items,
+        code: None,
+        message: None,
+    }
+}
+
+// ── C1 解析（纯函数：JSON in → UsageResult out） ─────────────
+
+/// DeepSeek `GET /user/balance` → `balance_infos[]`。
+/// 同一账号列 CNY/USD 两个钱包，扣费走有钱的那个：任一币种有余额时不再列出
+/// 空钱包（否则空行红字还会把卡片撑开）。零/负余额照常返回数字，不算查询失败。
+pub(crate) fn parse_deepseek_balance(body: &Value) -> UsageResult {
+    let Some(infos) = body.get("balance_infos").and_then(Value::as_array) else {
+        return failed("Missing balance_infos in DeepSeek response");
+    };
+    let mut rows: Vec<UsageItem> = infos
+        .iter()
+        .filter_map(|info| {
+            let total = field_f64(info, "total_balance")?;
+            let currency = info
+                .get("currency")
+                .and_then(Value::as_str)
+                .unwrap_or("CNY");
+            Some(amount(currency, Some(total), currency))
+        })
+        .collect();
+    if rows.iter().any(|row| match row {
+        UsageItem::Amount { remaining, .. } => remaining.is_some_and(|v| v > 0.0),
+        _ => false,
+    }) {
+        rows.retain(|row| match row {
+            UsageItem::Amount { remaining, .. } => remaining.is_none_or(|v| v > 0.0),
+            _ => true,
+        });
+    }
+    if rows.is_empty() {
+        return failed("DeepSeek response has no wallet rows");
+    }
+    ok_result(rows)
+}
+
+/// StepFun `GET /v1/accounts` → 顶层 `balance`（缺失按 0，照常显示）。
+pub(crate) fn parse_stepfun_balance(body: &Value) -> UsageResult {
+    let balance = field_f64(body, "balance").unwrap_or(0.0);
+    ok_result(vec![amount("StepFun", Some(balance), "CNY")])
+}
+
+/// SiliconFlow `GET /v1/user/info` → `data.totalBalance`；国内站 CNY、国际站 USD。
+pub(crate) fn parse_siliconflow_balance(body: &Value, is_cn: bool) -> UsageResult {
+    let Some(data) = body.get("data").filter(|d| d.is_object()) else {
+        return failed("Missing 'data' field in SiliconFlow response");
+    };
+    let total = field_f64(data, "totalBalance").unwrap_or(0.0);
+    let label = if is_cn { "SiliconFlow" } else { "SiliconFlow (EN)" };
+    ok_result(vec![amount(label, Some(total), if is_cn { "CNY" } else { "USD" })])
+}
+
+/// OpenRouter `GET /api/v1/credits` → `data.total_credits / total_usage`。
+/// `/key` 的 limit_remaining 是消费上限不是余额，不用。超支为负数照常返回：
+/// 免费账户 0 余额还能用免费模型，不判 Key 失效。
+pub(crate) fn parse_openrouter_balance(body: &Value) -> UsageResult {
+    let data = body.get("data").unwrap_or(body);
+    let (Some(total_credits), Some(total_usage)) = (
+        field_f64(data, "total_credits"),
+        field_f64(data, "total_usage"),
+    ) else {
+        return failed("Missing or invalid OpenRouter credit amounts");
+    };
+    let remaining = total_credits - total_usage;
+    if !remaining.is_finite() {
+        return failed("Invalid OpenRouter credit balance");
+    }
+    ok_result(vec![UsageItem::Amount {
+        label: Some("OpenRouter".to_string()),
+        remaining: Some(remaining),
+        total: Some(total_credits),
+        used: Some(total_usage),
+        unit: Some("USD".to_string()),
+    }])
+}
