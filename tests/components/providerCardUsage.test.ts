@@ -97,6 +97,22 @@ describe('ProviderCard 额度行', () => {
     expect(text).toContain('API error (HTTP 500)')
   })
 
+  // 套餐档位：两行百分比（5 小时 / 每周），快用完的那行标红
+  it('ProviderUsage_CardPercentRows_008', () => {
+    const wrapper = mountCard(provider('p1'), {
+      state: 'ok',
+      items: [
+        { kind: 'percent', label: 'five_hour', utilization: 23 },
+        { kind: 'percent', label: 'weekly', utilization: 92 },
+      ],
+    })
+    const rows = wrapper.findAll('.provider-usage-row')
+    // t 直接回 key：档位名与「剩余」是插值文案
+    expect(rows[0].text()).toBe('providerUsageTier_five_hour providerUsageRemaining')
+    expect(rows[0].classes()).not.toContain('negative')
+    expect(rows[1].classes()).toContain('negative')
+  })
+
   // 点击额度区 → 向外发 refreshUsage(id)（卡片不碰 store；触屏无 hover 也可达）
   it('ProviderUsage_CardClickRefresh_004', async () => {
     const wrapper = mountCard(provider('p1'), { state: 'ok', items: [AMOUNT] })

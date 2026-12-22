@@ -457,6 +457,23 @@ describe('首次失败', () => {
     expect(store.usage.p1.items).toBeUndefined()
   })
 
+  // ChatGPT 订阅的 Provider 没有 Key：不受「空 Key 不查」预检约束，额度由 Broker 代查
+  it('ProviderUsage_StoreCodexNeedsNoKey_021', async () => {
+    const codex: Provider = {
+      ...deepseekProvider('p1', ''),
+      settingsConfig: {},
+      meta: { commonConfigEnabled: true, providerType: 'codex_oauth' },
+    }
+    mockedQuery.mockResolvedValueOnce(OK_RESULT)
+    const store = useProvidersStore()
+    store.providers = [codex]
+
+    await store.ensureUsage('p1')
+
+    expect(mockedQuery).toHaveBeenCalledWith('p1')
+    expect(store.usage.p1.state).toBe('ok')
+  })
+
   // 查询进行中再次点击刷新不叠加请求（与 cc-switch 同规则：进行中忽略点击）
   it('ProviderUsage_StoreRefreshIgnoredWhileLoading_020', async () => {
     const store = useProvidersStore()

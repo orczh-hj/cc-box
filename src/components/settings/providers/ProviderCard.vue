@@ -29,7 +29,7 @@
           :class="{ negative: row.negative, 'usage-failed': row.kind === 'invalid' || row.kind === 'failed' }"
           :title="row.kind === 'amount' ? undefined : row.message || undefined"
         >
-          <template v-if="row.kind === 'amount'">{{ row.text }}</template>
+          <template v-if="row.kind === 'amount' || row.kind === 'percent'">{{ row.text }}</template>
           <template v-else-if="row.kind === 'querying'">{{ t('providerUsageQuerying') }}</template>
           <template v-else>
             {{ t(row.kind === 'failed' ? 'providerUsageFailed' : 'providerUsageInvalid') }}
@@ -95,7 +95,7 @@ const codexStatusText = computed(() => {
 })
 
 /** 额度行：缓存里的条目 → 显示行；unsupported / 无缓存 → 空数组（不渲染） */
-const usageRowList = computed(() => usageRows(props.usage, locale.value))
+const usageRowList = computed(() => usageRows(props.usage, t, locale.value))
 
 function onUsageClick() {
   emit('refreshUsage', props.provider.id)

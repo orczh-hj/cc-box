@@ -53,8 +53,10 @@ export const useProvidersStore = defineStore('providers', () => {
   const usage = ref<Record<string, UsageEntry>>({})
 
   /** 预检 effective 配置里有没有 Key（与后端 build_activation_snapshot 同一来源）；
-   *  只判断「有没有」，用哪把由后端单一实现决定 */
+   *  只判断「有没有」，用哪把由后端单一实现决定。
+   *  ChatGPT 订阅没有 Key，额度由 Broker 代查，不受这个预检约束 */
   function hasUsableKey(provider: Provider): boolean {
+    if (provider.meta?.providerType === 'codex_oauth') return true
     const effective = resolveEffective(commonConfig.value, provider.settingsConfig, provider.meta)
     const env = effective?.env
     if (!env || typeof env !== 'object') return false
