@@ -147,8 +147,11 @@ export type UsageItem =
   | {
       kind: 'percent'
       label: string | null
+      /** 已用百分比 */
       utilization: number
       resetsAt?: string
+      /** 周期总时长（秒）：与 resetsAt 一起算「已过时间占比」，判定消耗是否比时间快 */
+      windowSeconds?: number
       usedAmount?: number
       totalAmount?: number
       amountUnit?: string

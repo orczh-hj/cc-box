@@ -85,12 +85,16 @@ pub enum UsageItem {
         used: Option<f64>,
         unit: Option<String>,
     },
-    /// 档位百分比行（阶段四 C3 用；本阶段不产生）
+    /// 档位百分比行（套餐档位 / 订阅额度）。`utilization` 是已用百分比；
+    /// `window_seconds` 是周期总时长，前端拿它和 `resets_at` 算「已过时间占比」，
+    /// 判定消耗是否比时间快（标红的依据）
     Percent {
         label: Option<String>,
         utilization: f64,
         #[serde(skip_serializing_if = "Option::is_none")]
         resets_at: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        window_seconds: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         used_amount: Option<f64>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -421,11 +425,12 @@ fn unix_to_iso(secs: i64) -> Option<String> {
     chrono::DateTime::from_timestamp(secs, 0).map(|dt| dt.to_rfc3339())
 }
 
-fn percent(label: &str, utilization: f64, resets_at: Option<String>) -> UsageItem {
+fn percent(label: &str, utilization: f64, resets_at: Option<String>, window_seconds: Option<i64>) -> UsageItem {
     UsageItem::Percent {
         label: Some(label.to_string()),
         utilization,
         resets_at,
+        window_seconds,
         used_amount: None,
         total_amount: None,
         amount_unit: None,
@@ -503,9 +508,13 @@ pub(crate) fn parse_zhipu_plan(
     unclassified.sort_by_key(|(reset, _, _)| (reset.is_some(), reset.unwrap_or(i64::MIN)));
     let mut fallback = unclassified.into_iter();
     let mut rows = Vec::new();
-    for (name, slot) in [("five_hour", five_hour), ("weekly", weekly)] {
+    // 周期时长：智谱的 5 小时 / 每周两个窗口
+    for (name, seconds, slot) in [
+        ("five_hour", 18000, five_hour),
+        ("weekly", 604800, weekly),
+    ] {
         if let Some((_, percentage, resets_at)) = slot.or_else(|| fallback.next()) {
-            rows.push(percent(name, percentage, resets_at));
+            rows.push(percent(name, percentage, resets_at, Some(seconds)));
         }
     }
     // 一条都没有：按没有套餐处理（调用方改查余额）
@@ -523,9 +532,8 @@ pub(crate) fn parse_codex_usage(body: &Value) -> UsageResult {
             .filter_map(|key| rate_limit.get(key))
         {
             if let Some(used) = field_f64(window, "used_percent") {
-                let tier = window
-                    .get("limit_window_seconds")
-                    .and_then(Value::as_i64)
+                let window_seconds = window.get("limit_window_seconds").and_then(Value::as_i64);
+                let tier = window_seconds
                     .map(window_seconds_to_tier)
                     .unwrap_or_else(|| "unknown".to_string());
                 let resets_at = if used == 0.0 {
@@ -533,7 +541,7 @@ pub(crate) fn parse_codex_usage(body: &Value) -> UsageResult {
                 } else {
                     window.get("reset_at").and_then(Value::as_i64).and_then(unix_to_iso)
                 };
-                rows.push(percent(&tier, used, resets_at));
+                rows.push(percent(&tier, used, resets_at, window_seconds));
             }
         }
     }

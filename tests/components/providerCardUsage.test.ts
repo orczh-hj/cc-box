@@ -97,18 +97,24 @@ describe('ProviderCard 额度行', () => {
     expect(text).toContain('API error (HTTP 500)')
   })
 
-  // 套餐档位：两行百分比（5 小时 / 每周），快用完的那行标红
+  // 套餐档位：两行百分比（5 小时 / 每周）；比时间进度用得快的那行标红，按进度走的不标
   it('ProviderUsage_CardPercentRows_008', () => {
+    const queriedAt = new Date(2026, 11, 22, 12, 0).getTime()
+    const DAY = 86400_000
     const wrapper = mountCard(provider('p1'), {
       state: 'ok',
+      queriedAt,
       items: [
-        { kind: 'percent', label: 'five_hour', utilization: 23 },
-        { kind: 'percent', label: 'weekly', utilization: 92 },
+        // 5 小时窗口还剩 3 小时（已过 40%），只用了 23%：不红
+        { kind: 'percent', label: 'five_hour', utilization: 23, windowSeconds: 18000, resetsAt: new Date(queriedAt + 3 * 3600_000).toISOString() },
+        // 每周窗口才过 2 天（29%），已用 80%：比时间快，红
+        { kind: 'percent', label: 'weekly', utilization: 80, windowSeconds: 604800, resetsAt: new Date(queriedAt + 5 * DAY).toISOString() },
       ],
     })
     const rows = wrapper.findAll('.provider-usage-row')
     // t 直接回 key：档位名与「剩余」是插值文案
-    expect(rows[0].text()).toBe('providerUsageTier_five_hour providerUsageRemaining')
+    expect(rows[0].text()).toContain('providerUsageTier_five_hour providerUsageRemaining')
+    expect(rows[0].text()).toContain('providerUsageResetsAt')
     expect(rows[0].classes()).not.toContain('negative')
     expect(rows[1].classes()).toContain('negative')
   })

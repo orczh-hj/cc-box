@@ -17,7 +17,7 @@ const T: Translate = (key, params) =>
     providerUsageResetsAt: `${params?.time} 重置`,
   })[key] ?? key
 
-const rows = (entry: UsageEntry | undefined, locale = 'zh') => usageRows(entry, T, locale)
+const rows = (entry: UsageEntry | undefined, locale = 'zh', now?: number) => usageRows(entry, T, locale, now)
 
 const amount = (over: Partial<Extract<UsageItem, { kind: 'amount' }>> = {}): UsageItem => ({
   kind: 'amount',
@@ -29,12 +29,12 @@ const amount = (over: Partial<Extract<UsageItem, { kind: 'amount' }>> = {}): Usa
   ...over,
 })
 
-const percent = (label: string | null, utilization: number, resetsAt?: string): UsageItem => ({
-  kind: 'percent',
-  label,
-  utilization,
-  resetsAt,
-})
+const percent = (
+  label: string | null,
+  utilization: number,
+  resetsAt?: string,
+  windowSeconds?: number,
+): UsageItem => ({ kind: 'percent', label, utilization, resetsAt, windowSeconds })
 
 // 行格式化：金额 → 货币符号 + 两位小数；label 与单位相同则省略（DeepSeek 的 label 是币种）
 describe('usageRows 金额行', () => {
@@ -122,19 +122,29 @@ describe('usageRows 百分比行', () => {
     expect(row.negative).toBe(false)
   })
 
-  // 每周窗口；剩余 ≤ 20% 标红（快用完了要醒目）；已用超过 100 不显示负的剩余
+  // 标红看的是「用得比时间快」，不是「剩得少」：已用% 比周期已过时间% 高出 2 个点以上才红
+  // （规则与 cc-switch 的配速判定一致，容差 2 个点防止窗口边缘来回跳）
   it('ProviderUsage_RowsPercent_011', () => {
-    const [weekly] = rows({ state: 'ok', items: [percent('weekly', 85)] })
-    expect(weekly.text).toBe('每周 剩余 15%')
-    expect(weekly.negative).toBe(true)
+    const NOW = new Date(2026, 11, 22, 12, 0).getTime()
+    const HOUR = 3600_000
+    const inHours = (h: number) => new Date(NOW + h * HOUR).toISOString()
+    const red = (item: UsageItem) => rows({ state: 'ok', items: [item] }, 'zh', NOW)[0].negative
 
-    // 刚好 20% 仍算快用完；21% 不标红
-    expect(rows({ state: 'ok', items: [percent('weekly', 80)] })[0].negative).toBe(true)
-    expect(rows({ state: 'ok', items: [percent('weekly', 79)] })[0].negative).toBe(false)
+    // 5 小时窗口已过 2 小时（40%），只用了 23%：低于进度，不红
+    expect(red(percent('five_hour', 23, inHours(3), 18000))).toBe(false)
+    // 已过 40%，已用 45%：超出 5 个点，红
+    expect(red(percent('five_hour', 45, inHours(3), 18000))).toBe(true)
+    // 刚好超出 2 个点算持平，不红；3 个点才红
+    expect(red(percent('five_hour', 42, inHours(3), 18000))).toBe(false)
+    expect(red(percent('five_hour', 43, inHours(3), 18000))).toBe(true)
 
-    const [over] = rows({ state: 'ok', items: [percent('weekly', 120)] })
-    expect(over.text).toBe('每周 剩余 0%')
-    expect(over.negative).toBe(true)
+    // 每周窗口只剩 8%，但时间也只剩 10 分钟：按进度走到的，不红
+    expect(red(percent('weekly', 92, inHours(1 / 6), 604800))).toBe(false)
+
+    // 算不出进度的永远不红：没有重置时间、没有周期时长、已过重置点
+    expect(red(percent('five_hour', 90, undefined, 18000))).toBe(false)
+    expect(red(percent('five_hour', 90, inHours(3), undefined))).toBe(false)
+    expect(red(percent('five_hour', 90, inHours(-1), 18000))).toBe(false)
   })
 
   // 档位名：固定名走文案表；N 小时 / N 天按模板生成；认不出的档位和没有档位用通用名

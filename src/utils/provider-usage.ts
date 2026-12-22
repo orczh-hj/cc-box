@@ -6,7 +6,8 @@
  * - label 与单位相同则省略 label（DeepSeek 多币种钱包的 label 就是币种）
  * - 余额 ≤ 0 标红：余额用尽不是 Key 失效，但要醒目
  * - 百分比行（套餐档位 / 订阅额度）：后端给「已用百分比」，这里换算成「剩余 xx%」，
- *   剩余 ≤ 20% 标红；重置时间换成本地时间跟在后面
+ *   重置时间换成本地时间跟在后面。标红看的是「用得比时间快」，不是「剩得少」：
+ *   已用% 比周期已过时间% 高出 2 个点以上才红（规则与 cc-switch 的配速判定一致）
  * - 最多 3 行；不支持的厂商 / 无缓存：不产生任何行，卡片不渲染额度区
  */
 import type { UsageEntry, UsageItem } from '@/types/provider'
@@ -27,9 +28,6 @@ const CURRENCY_SYMBOLS: Record<string, string> = { CNY: '¥', USD: '$' }
 
 /** 最多显示的行数（防长列表把卡片撑开） */
 const MAX_ROWS = 3
-
-/** 档位剩余百分比低于等于这个值标红 */
-const LOW_REMAINING_PERCENT = 20
 
 /** 有固定文案的档位名（其余按 N 小时 / N 天生成） */
 const NAMED_TIERS = ['five_hour', 'weekly', 'monthly', 'unknown']
@@ -94,21 +92,54 @@ function resetTime(iso: string, locale: string): string | null {
   return `${day.format(date)} ${time.format(date)}`
 }
 
+/** 已用与时间进度相差在这个百分点以内算持平（防止窗口边缘来回跳色） */
+const PACE_TOLERANCE_PERCENT = 2
+
+/**
+ * 消耗是否比时间快：已用百分比 − 周期已过时间百分比 > 容差。
+ * 需要同时有重置时间和周期时长；已过重置点、剩余时间超出周期、算不出进度的一律不算。
+ * `asOf` 是判断时刻（用查询时刻，旧快照不随时间漂移把「超出」变成「低于」）
+ */
+export function isOverPace(
+  item: Pick<Extract<UsageItem, { kind: 'percent' }>, 'utilization' | 'resetsAt' | 'windowSeconds'>,
+  asOf: number,
+): boolean {
+  if (!item.resetsAt || !item.windowSeconds || item.windowSeconds <= 0) return false
+  const resetMs = Date.parse(item.resetsAt)
+  if (!Number.isFinite(resetMs)) return false
+  const windowMs = item.windowSeconds * 1000
+  const remainingMs = resetMs - asOf
+  if (remainingMs <= 0 || remainingMs >= windowMs) return false
+  const elapsedPercent = ((windowMs - remainingMs) / windowMs) * 100
+  if (elapsedPercent <= 0 || elapsedPercent >= 100) return false
+  const used = Math.max(0, Math.min(100, Math.round(item.utilization)))
+  return used - Math.round(elapsedPercent) > PACE_TOLERANCE_PERCENT
+}
+
 function percentRow(
   item: Extract<UsageItem, { kind: 'percent' }>,
   t: Translate,
   locale: string,
+  asOf: number,
 ): UsageRow {
   // 后端给已用百分比；剩余取整、不低于 0
   const remaining = Math.max(0, Math.round(100 - item.utilization))
   let text = `${tierLabel(item.label, t)} ${t('providerUsageRemaining', { percent: remaining })}`
   const reset = item.resetsAt ? resetTime(item.resetsAt, locale) : null
   if (reset) text += ` · ${t('providerUsageResetsAt', { time: reset })}`
-  return { kind: 'percent', text, message: '', negative: remaining <= LOW_REMAINING_PERCENT }
+  return { kind: 'percent', text, message: '', negative: isOverPace(item, asOf) }
 }
 
-/** 把缓存条目变成要显示的行；不该显示的状态返回空数组 */
-export function usageRows(entry: UsageEntry | undefined, t: Translate, locale: string): UsageRow[] {
+/**
+ * 把缓存条目变成要显示的行；不该显示的状态返回空数组。
+ * `asOf`：配速判定的基准时刻，传查询时刻（缓存 5 分钟不变色）
+ */
+export function usageRows(
+  entry: UsageEntry | undefined,
+  t: Translate,
+  locale: string,
+  asOf = Date.now(),
+): UsageRow[] {
   if (!entry) return []
   switch (entry.state) {
     case 'unsupported':
@@ -122,7 +153,7 @@ export function usageRows(entry: UsageEntry | undefined, t: Translate, locale: s
       for (const item of entry.items ?? []) {
         if (rows.length >= MAX_ROWS) break
         if (item.kind === 'amount') rows.push(amountRow(item, locale))
-        else if (item.kind === 'percent') rows.push(percentRow(item, t, locale))
+        else if (item.kind === 'percent') rows.push(percentRow(item, t, locale, asOf))
         else if (item.kind === 'invalid')
           rows.push({ kind: 'invalid', text: '', message: item.message, negative: false })
       }

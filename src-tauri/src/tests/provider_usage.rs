@@ -608,15 +608,16 @@ fn extra_headers_match_cc_switch() {
 
 use crate::provider_usage::{parse_codex_usage, parse_zhipu_plan, window_seconds_to_tier};
 
-/// 取出 Percent 行的 (label, utilization, resets_at)
-fn percent_rows(result: &UsageResult) -> Vec<(Option<String>, f64, Option<String>)> {
+/// 取出 Percent 行的 (label, utilization, resets_at, window_seconds)；window_seconds 是周期总时长，
+/// 前端拿它和重置时间算「已过时间占比」，判定消耗是否比时间快
+fn percent_rows(result: &UsageResult) -> Vec<(Option<String>, f64, Option<String>, Option<i64>)> {
     result
         .items
         .iter()
         .filter_map(|item| match item {
-            crate::provider_usage::UsageItem::Percent { label, utilization, resets_at, .. } => {
-                Some((label.clone(), *utilization, resets_at.clone()))
-            }
+            crate::provider_usage::UsageItem::Percent {
+                label, utilization, resets_at, window_seconds, ..
+            } => Some((label.clone(), *utilization, resets_at.clone(), *window_seconds)),
             _ => None,
         })
         .collect()
@@ -652,8 +653,9 @@ fn zhipu_plan_classifies_windows_by_unit() {
     assert_eq!(
         percent_rows(&UsageResult { success: true, items: result, code: None, message: None }),
         vec![
-            (Some("five_hour".to_string()), 53.0, Some("2001-09-09T01:46:40+00:00".to_string())),
-            (Some("weekly".to_string()), 44.0, Some("2033-05-18T03:33:20+00:00".to_string())),
+            // 周期时长随档位带上：5 小时 = 18000 秒、每周 = 604800 秒
+            (Some("five_hour".to_string()), 53.0, Some("2001-09-09T01:46:40+00:00".to_string()), Some(18000)),
+            (Some("weekly".to_string()), 44.0, Some("2033-05-18T03:33:20+00:00".to_string()), Some(604800)),
         ]
     );
 }
@@ -675,8 +677,10 @@ fn zhipu_plan_falls_back_without_unit() {
     let rows = percent_rows(&UsageResult { success: true, items: result, code: None, message: None });
     assert_eq!(rows[0].0.as_deref(), Some("five_hour"));
     assert_eq!(rows[0].1, 44.0);
+    assert_eq!(rows[0].3, Some(18000));
     assert_eq!(rows[1].0.as_deref(), Some("weekly"));
     assert_eq!(rows[1].1, 53.0);
+    assert_eq!(rows[1].3, Some(604800));
 
     // 老套餐只有一条：只显示 5 小时
     let single = parse_zhipu_plan(&json!({
@@ -716,8 +720,8 @@ fn codex_usage_maps_windows_to_tiers() {
     assert_eq!(
         percent_rows(&result),
         vec![
-            (Some("five_hour".to_string()), 23.0, Some("2023-11-14T22:13:20+00:00".to_string())),
-            (Some("weekly".to_string()), 0.0, None),
+            (Some("five_hour".to_string()), 23.0, Some("2023-11-14T22:13:20+00:00".to_string()), Some(18000)),
+            (Some("weekly".to_string()), 0.0, None, Some(604800)),
         ]
     );
 }

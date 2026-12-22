@@ -95,7 +95,10 @@ const codexStatusText = computed(() => {
 })
 
 /** 额度行：缓存里的条目 → 显示行；unsupported / 无缓存 → 空数组（不渲染） */
-const usageRowList = computed(() => usageRows(props.usage, t, locale.value))
+/** 配速判定以查询时刻为准：缓存 5 分钟内不会因为时间流逝而变色 */
+const usageRowList = computed(() =>
+  usageRows(props.usage, t, locale.value, props.usage?.queriedAt ?? Date.now()),
+)
 
 function onUsageClick() {
   emit('refreshUsage', props.provider.id)

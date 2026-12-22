@@ -275,6 +275,7 @@ fn GatewayProto_UsagePayload_11() {
                     label: Some("five_hour".into()),
                     utilization: 23.0,
                     resets_at: Some("2023-11-14T22:13:20+00:00".into()),
+                    window_seconds: Some(18000),
                     used_amount: None,
                     total_amount: None,
                     amount_unit: None,
@@ -298,7 +299,7 @@ fn GatewayProto_UsagePayload_11() {
             "result": {
                 "success": true,
                 "items": [
-                    { "kind": "percent", "label": "five_hour", "utilization": 23.0, "resetsAt": "2023-11-14T22:13:20+00:00" },
+                    { "kind": "percent", "label": "five_hour", "utilization": 23.0, "resetsAt": "2023-11-14T22:13:20+00:00", "windowSeconds": 18000 },
                     { "kind": "amount", "label": "88API", "remaining": 1.5, "total": null, "used": null, "unit": "CNY" }
                 ]
             }
