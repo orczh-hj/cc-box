@@ -56,6 +56,7 @@ pub fn handles(op: &BrokerOp) -> bool {
             | BrokerOp::CodexOauthPoll { .. }
             | BrokerOp::CodexOauthCancel { .. }
             | BrokerOp::CodexOauthLogout
+            | BrokerOp::CodexOauthUsage
     )
 }
 
@@ -144,6 +145,25 @@ pub async fn control(op: BrokerOp) -> Result<Option<BrokerPayload>, ProviderErro
             let codex = require_codex().await?;
             codex.logout().await.map_err(|e| ProviderError::new(e.code, e.detail))?;
             codex_status(Some(&codex))
+        }
+        // ChatGPT 订阅额度：在这里取 access token（必要时刷新），拿去查上游。
+        // 未登录不是错误：卡片本来就显示「未登录」，额度按「不支持」处理、不出行
+        BrokerOp::CodexOauthUsage => {
+            let codex = require_codex().await?;
+            let result = match codex.access_context().await {
+                Ok(access) => {
+                    crate::provider_usage::query_codex_quota(&access.access_token, &access.account_id)
+                        .await
+                        // 瞬时失败在 Broker IPC 里也只能变成一个结果：带瞬时标记码，
+                        // GUI 侧据此让命令 reject（前端保留上次成功值）
+                        .unwrap_or_else(|_| crate::provider_usage::transient_result())
+                }
+                Err(e) if e.code == "codex_oauth.not_logged_in" => {
+                    crate::provider_usage::UsageResult::unsupported()
+                }
+                Err(e) => crate::provider_usage::UsageResult::failed("codex_oauth.token_invalid", e.detail),
+            };
+            Ok(Some(BrokerPayload::Usage { result }))
         }
         _ => Err(ProviderError::new(codes::BROKER_ERROR, "not a provider-proxy operation")),
     }

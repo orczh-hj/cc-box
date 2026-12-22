@@ -225,6 +225,8 @@ pub enum BrokerOp {
     CodexOauthPoll { flow_id: String },
     CodexOauthCancel { flow_id: String },
     CodexOauthLogout,
+    /// 查 ChatGPT 订阅额度：access token 只在 Broker 的登录管理器里，查询必须在 Broker 里做
+    CodexOauthUsage,
 }
 
 /// Broker 代为执行的 Provider 探测
@@ -258,6 +260,10 @@ pub enum BrokerPayload {
         /// 仅 `codexOauthStart` 返回：授权链接与流程 ID
         #[serde(default, skip_serializing_if = "Option::is_none")]
         started: Option<CodexOauthStarted>,
+    },
+    /// 额度查询结果（与命令 `query_provider_usage` 同一个结构，不含任何令牌）
+    Usage {
+        result: crate::provider_usage::UsageResult,
     },
 }
 

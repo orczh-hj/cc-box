@@ -251,11 +251,61 @@ fn GatewayProto_ProviderProxyOps_7() {
             BrokerOp::CodexOauthCancel { flow_id: "f1".into() },
         ),
         (r#"{"op":"codexOauthLogout"}"#, BrokerOp::CodexOauthLogout),
+        // ChatGPT 订阅额度：access token 只在 Broker，查询必须在 Broker 里做
+        (r#"{"op":"codexOauthUsage"}"#, BrokerOp::CodexOauthUsage),
     ];
     for (wire, op) in cases {
         assert_eq!(serde_json::from_str::<BrokerOp>(wire).unwrap(), op, "decode {wire}");
         assert_eq!(serde_json::to_string(&op).unwrap(), wire, "encode {wire}");
     }
+}
+
+/// 额度查询的 Broker 返回：与命令 `query_provider_usage` 同一个结构（行按 kind 区分），
+/// 不含任何令牌；能在线上格式与结构体之间往返
+#[test]
+fn GatewayProto_UsagePayload_11() {
+    use crate::gateway_proto::BrokerPayload;
+    use crate::provider_usage::{UsageItem, UsageResult};
+
+    let payload = BrokerPayload::Usage {
+        result: UsageResult {
+            success: true,
+            items: vec![
+                UsageItem::Percent {
+                    label: Some("five_hour".into()),
+                    utilization: 23.0,
+                    resets_at: Some("2023-11-14T22:13:20+00:00".into()),
+                    used_amount: None,
+                    total_amount: None,
+                    amount_unit: None,
+                },
+                UsageItem::Amount {
+                    label: Some("88API".into()),
+                    remaining: Some(1.5),
+                    total: None,
+                    used: None,
+                    unit: Some("CNY".into()),
+                },
+            ],
+            code: None,
+            message: None,
+        },
+    };
+    assert_eq!(
+        serde_json::to_value(&payload).unwrap(),
+        serde_json::json!({
+            "kind": "usage",
+            "result": {
+                "success": true,
+                "items": [
+                    { "kind": "percent", "label": "five_hour", "utilization": 23.0, "resetsAt": "2023-11-14T22:13:20+00:00" },
+                    { "kind": "amount", "label": "88API", "remaining": 1.5, "total": null, "used": null, "unit": "CNY" }
+                ]
+            }
+        })
+    );
+    let wire = serde_json::to_string(&payload).unwrap();
+    assert_eq!(serde_json::from_str::<BrokerPayload>(&wire).unwrap(), payload);
 }
 
 /// 管理响应可以带 payload（代理路由 / 模型列表 / 连接测试 / ChatGPT 登录）；

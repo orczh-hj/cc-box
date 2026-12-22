@@ -604,6 +604,139 @@ fn extra_headers_match_cc_switch() {
     }
 }
 
+// ── 套餐档位（百分比行） ────────────────────────────────────
+
+use crate::provider_usage::{parse_codex_usage, parse_zhipu_plan, window_seconds_to_tier};
+
+/// 取出 Percent 行的 (label, utilization, resets_at)
+fn percent_rows(result: &UsageResult) -> Vec<(Option<String>, f64, Option<String>)> {
+    result
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            crate::provider_usage::UsageItem::Percent { label, utilization, resets_at, .. } => {
+                Some((label.clone(), *utilization, resets_at.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+// 2026-10-18 智谱国内站按量 Key 实测：账户没有 Coding Plan 时 HTTP 200 + 业务错误
+const ZHIPU_NO_PLAN_BODY: &str = r#"{"code":500,"msg":"当前用户不存在coding plan","success":false}"#;
+
+// Feature_ProviderUsage_PlanZhipu_027
+// 没有套餐 → Ok(None)：调用方据此改查余额（按量 Key 的套餐接口就是这样回的）
+#[test]
+fn zhipu_plan_without_plan_falls_back_to_balance() {
+    let body: serde_json::Value = serde_json::from_str(ZHIPU_NO_PLAN_BODY).unwrap();
+    assert!(parse_zhipu_plan(&body).unwrap().is_none());
+}
+
+// Feature_ProviderUsage_PlanZhipu_028
+// 有套餐：limits[] 按 unit 分类（3 = 5 小时、6 = 每周），percentage 是已用百分比，
+// nextResetTime 是毫秒时间戳。其他 type 的条目忽略
+#[test]
+fn zhipu_plan_classifies_windows_by_unit() {
+    let result = parse_zhipu_plan(&json!({
+        "success": true,
+        "data": { "level": "Pro", "limits": [
+            { "type": "TOKENS_LIMIT", "unit": 6, "percentage": 44.0, "nextResetTime": 2_000_000_000_000_i64 },
+            { "type": "TIME_LIMIT", "unit": 3, "percentage": 99.0, "nextResetTime": 1_000_000_000_000_i64 },
+            { "type": "TOKENS_LIMIT", "unit": 3, "percentage": 53.0, "nextResetTime": 1_000_000_000_000_i64 }
+        ]}
+    }))
+    .unwrap()
+    .expect("has a plan");
+    // 1_000_000_000_000 ms = 2001-09-09T01:46:40Z；2_000_000_000_000 ms = 2033-05-18T03:33:20Z
+    assert_eq!(
+        percent_rows(&UsageResult { success: true, items: result, code: None, message: None }),
+        vec![
+            (Some("five_hour".to_string()), 53.0, Some("2001-09-09T01:46:40+00:00".to_string())),
+            (Some("weekly".to_string()), 44.0, Some("2033-05-18T03:33:20+00:00".to_string())),
+        ]
+    );
+}
+
+// Feature_ProviderUsage_PlanZhipu_029
+// unit 缺失时的兜底：没有 nextResetTime 的先归 5 小时，其余按重置时间升序补空位；
+// 周期末尾每周窗口可能比 5 小时窗口更早重置，所以有 unit 时绝不能按时间排序
+#[test]
+fn zhipu_plan_falls_back_without_unit() {
+    let result = parse_zhipu_plan(&json!({
+        "success": true,
+        "data": { "limits": [
+            { "type": "TOKENS_LIMIT", "percentage": 53.0, "nextResetTime": 2_000_000_000_000_i64 },
+            { "type": "TOKENS_LIMIT", "percentage": 44.0, "nextResetTime": 1_000_000_000_000_i64 }
+        ]}
+    }))
+    .unwrap()
+    .expect("has a plan");
+    let rows = percent_rows(&UsageResult { success: true, items: result, code: None, message: None });
+    assert_eq!(rows[0].0.as_deref(), Some("five_hour"));
+    assert_eq!(rows[0].1, 44.0);
+    assert_eq!(rows[1].0.as_deref(), Some("weekly"));
+    assert_eq!(rows[1].1, 53.0);
+
+    // 老套餐只有一条：只显示 5 小时
+    let single = parse_zhipu_plan(&json!({
+        "success": true,
+        "data": { "limits": [{ "type": "CREDIT_LIMIT", "percentage": 25.0, "nextResetTime": 2_000_000_000_000_i64 }] }
+    }))
+    .unwrap()
+    .expect("has a plan");
+    assert_eq!(single.len(), 1);
+}
+
+// Feature_ProviderUsage_PlanZhipu_030
+// 套餐接口的其他业务错误（不是「没有套餐」）是失败，不能当成没套餐去显示余额
+#[test]
+fn zhipu_plan_reports_other_business_errors() {
+    let result = parse_zhipu_plan(&json!({ "code": 401, "msg": "令牌已过期或验证不正确", "success": false }));
+    assert!(result.is_err());
+    let result = parse_zhipu_plan(&json!({ "success": true }));
+    assert!(result.is_err());
+}
+
+// Feature_ProviderUsage_PlanCodex_031
+// ChatGPT wham/usage：primary / secondary 窗口按 limit_window_seconds 命名，
+// 已用 0 时不带重置时间（上游此时回的是占位时间）
+#[test]
+fn codex_usage_maps_windows_to_tiers() {
+    let result = parse_codex_usage(&json!({
+        "plan_type": "plus",
+        "rate_limit": {
+            "primary_window": { "used_percent": 23.0, "limit_window_seconds": 18000, "reset_at": 1_700_000_000_i64 },
+            "secondary_window": { "used_percent": 0.0, "limit_window_seconds": 604800, "reset_at": 1_700_000_000_i64 }
+        },
+        "credits": { "has_credits": false, "balance": "0" }
+    }));
+    assert!(result.success);
+    // 1_700_000_000 s = 2023-11-14T22:13:20Z
+    assert_eq!(
+        percent_rows(&result),
+        vec![
+            (Some("five_hour".to_string()), 23.0, Some("2023-11-14T22:13:20+00:00".to_string())),
+            (Some("weekly".to_string()), 0.0, None),
+        ]
+    );
+}
+
+// Feature_ProviderUsage_PlanCodex_032
+// 窗口命名：5 小时 / 7 天 / 30 天是固定名，其余按小时或天数生成；没有 rate_limit 也算成功（没有行）
+#[test]
+fn codex_window_names_and_empty_usage() {
+    assert_eq!(window_seconds_to_tier(18000), "five_hour");
+    assert_eq!(window_seconds_to_tier(604800), "weekly");
+    assert_eq!(window_seconds_to_tier(2_592_000), "monthly");
+    assert_eq!(window_seconds_to_tier(7200), "2_hour");
+    assert_eq!(window_seconds_to_tier(3 * 86400), "3_day");
+
+    let empty = parse_codex_usage(&json!({ "plan_type": "free" }));
+    assert!(empty.success);
+    assert!(empty.items.is_empty());
+}
+
 // Feature_ProviderUsage_HttpErrorText_023
 // 非 2xx 的文案：JSON 错误体取里面的 message（顶层或 error.message），
 // 否则带状态码 + 截断的原文——不把整页 HTML 塞进卡片行
