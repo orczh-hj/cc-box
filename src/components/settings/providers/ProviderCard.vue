@@ -15,13 +15,9 @@
       <!-- ChatGPT 订阅：登录状态（不是 API Key） -->
       <span v-if="codexStatusText" class="provider-notes codex-status">{{ codexStatusText }}</span>
       <!-- 额度（余额 / 令牌额度）：不支持的厂商、还没查过、没填 Key 时不渲染任何 DOM。
-           整个额度区可点刷新（触屏无 hover 也可达）；刷新单位是 Provider 整体，不做行级重试 -->
-      <div
-        v-if="usageRowList.length"
-        class="provider-usage"
-        :title="t('providerUsageRefresh')"
-        @click.stop="onUsageClick"
-      >
+           文字区不可点（不做 hover 变化）；刷新是行尾的小图标，点击旋转并刷新，
+           刷新单位是 Provider 整体，不做行级重试 -->
+      <div v-if="usageRowList.length" class="provider-usage">
         <span
           v-for="(row, index) in usageRowList"
           :key="index"
@@ -36,6 +32,17 @@
             <span v-if="row.message">· {{ row.message }}</span>
           </template>
         </span>
+        <button
+          class="usage-refresh"
+          :class="{ spinning: usage?.state === 'loading' }"
+          :title="t('providerUsageRefresh')"
+          @click.stop="onUsageClick"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+            <path d="M21 3v6h-6" />
+          </svg>
+        </button>
       </div>
     </div>
     <div class="card-actions">
@@ -259,14 +266,15 @@ function onUsageClick() {
   color: var(--text-tertiary);
 }
 
-/* 额度区：与备注行同款字号；每条一行、超长省略，不把卡片撑高撑宽 */
+/* 额度区：与备注行同款字号；每条一行、超长省略，不把卡片撑高撑宽。
+   右侧留出刷新图标的位置；文字可选中的普通文本（不做 hover 变化） */
 .provider-usage {
   display: flex;
   flex-direction: column;
   gap: 1px;
   min-width: 0;
-  cursor: pointer;
-  user-select: none;
+  position: relative;
+  padding-right: 18px;
 }
 
 .provider-usage-row {
@@ -277,8 +285,44 @@ function onUsageClick() {
   white-space: nowrap;
 }
 
-.provider-usage:hover .provider-usage-row {
-  color: var(--text-secondary);
+/* 行尾刷新图标：额度区唯一的刷新入口，查询进行中旋转 */
+.usage-refresh {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-family: var(--font-sans);
+}
+
+.usage-refresh svg {
+  width: 13px;
+  height: 13px;
+}
+
+@media (hover: hover) {
+  .usage-refresh:hover {
+    color: var(--text-secondary);
+  }
+}
+
+.usage-refresh.spinning svg {
+  animation: usage-refresh-spin 0.9s linear infinite;
+}
+
+@keyframes usage-refresh-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 
 /* 失败 / 失效行：原因要读得到——触屏上 title 不会弹出，所以折行显示（最多 3 行）。
@@ -292,10 +336,8 @@ function onUsageClick() {
   -webkit-line-clamp: 3;
 }
 
-/* 余额用尽：数字醒目（不是 Key 失效，但要看得到）。选择器带 .provider-usage-row，
-   特异性高于上面的 hover 规则，悬停时红字不会变灰 */
-.provider-usage-row.negative,
-.provider-usage:hover .provider-usage-row.negative {
+/* 余额用尽：数字醒目（不是 Key 失效，但要看得到） */
+.provider-usage-row.negative {
   color: var(--status-error);
 }
 

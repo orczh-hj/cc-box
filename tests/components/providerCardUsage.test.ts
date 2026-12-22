@@ -119,11 +119,23 @@ describe('ProviderCard 额度行', () => {
     expect(rows[1].classes()).toContain('negative')
   })
 
-  // 点击额度区 → 向外发 refreshUsage(id)（卡片不碰 store；触屏无 hover 也可达）
+  // 刷新入口是行尾小图标：点图标 → 发 refreshUsage(id)；
+  // 额度文字区不可点（不做 hover 变化，点文字不发事件）
   it('ProviderUsage_CardClickRefresh_004', async () => {
     const wrapper = mountCard(provider('p1'), { state: 'ok', items: [AMOUNT] })
+    expect(wrapper.find('.usage-refresh').exists()).toBe(true)
     await wrapper.find('.provider-usage').trigger('click')
+    expect(wrapper.emitted('refreshUsage')).toBeUndefined()
+    await wrapper.find('.usage-refresh').trigger('click')
     expect(wrapper.emitted('refreshUsage')).toEqual([['p1']])
+  })
+
+  // 查询进行中：刷新图标带 spinning 类（点击旋转的视觉反馈）
+  it('ProviderUsage_CardRefreshSpin_009', () => {
+    const loading = mountCard(provider('p1'), { state: 'loading' })
+    expect(loading.find('.usage-refresh').classes()).toContain('spinning')
+    const idle = mountCard(provider('p2'), { state: 'ok', items: [AMOUNT] })
+    expect(idle.find('.usage-refresh').classes()).not.toContain('spinning')
   })
 
   // 失败行 / 失效行被单行省略，全文放在 title 里（88API 的开通指引、上游原因要读得到）
@@ -185,7 +197,7 @@ describe('ProviderList 额度接线', () => {
     expect(cards[0].find('.provider-usage').exists()).toBe(true)
     expect(cards[1].find('.provider-usage').exists()).toBe(false)
 
-    await cards[0].find('.provider-usage').trigger('click')
+    await cards[0].find('.usage-refresh').trigger('click')
     expect(refresh).toHaveBeenCalledTimes(1)
     expect(refresh).toHaveBeenCalledWith('p1')
   })
