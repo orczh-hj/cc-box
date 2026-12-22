@@ -351,7 +351,7 @@ ProviderEditPanel 的 `jsonContent` 持有当前展示内容：
 4. 逐家查询（`net::global()` 出站，不跟随重定向，15s 超时）→ `merge_kind_results` 合并
 5. 出站只认注册表里的官方主机名：中转站地址里嵌着这些域名（路径、query、伪造后缀）一律不识别，**Key 绝不发往非官方域**
 
-**返回结构**（serde camelCase，`kind` 区分行形态）：`UsageResult{success, items[], code?, message?}`；`items` 是 `amount{label, remaining, total, used, unit}` / `percent{label, utilization, resetsAt?}`（`label` 是档位代码，`utilization` 是**已用**百分比）/ `invalid{message}` 三种。金额字段数字与字符串都认，缺失 / NaN / 无穷 / 非法值整条拒绝——余额未知不是余额为零，不显示假余额或红色的「余额用尽」。
+**返回结构**（serde camelCase，`kind` 区分行形态）：`UsageResult{success, items[], code?, message?}`；`items` 是 `amount{label, remaining, total, used, unit}` / `percent{label, utilization, resetsAt?, windowSeconds?}`（`label` 是档位代码，`utilization` 是**已用**百分比，`windowSeconds` 是周期总时长）/ `invalid{message}` 三种。金额字段数字与字符串都认，缺失 / NaN / 无穷 / 非法值整条拒绝——余额未知不是余额为零，不显示假余额或红色的「余额用尽」。
 
 **合并语义**：
 - 至少一类成功 → `success:true`，失败的类在原位降级为一条 `invalid` 行（其余行不跳位），顶层不带 code
@@ -370,7 +370,8 @@ ProviderEditPanel 的 `jsonContent` 持有当前展示内容：
 - 卡片是纯展示组件（`usage` prop + `refreshUsage` 事件），store 在 `ProviderList` 接线；查询的触发点是列表层的 `watch`，不是卡片的 `onMounted`
 - 刷新单位是 Provider 整个（点击额度区），不做行级重试；查询进行中忽略点击、不叠加请求（与 cc-switch 同规则）
 - 行数最多 3 条；金额两位小数，CNY / USD 用货币符号（`¥12.34`，欠费 `-¥24.96`，负零归成 `0.00`——与 cc-switch 同规则），label 与单位相同（DeepSeek 的币种）不重复显示
-- 百分比行显示**剩余**：`5 小时 剩余 77% · 14:05 重置`（重置时间换成本地时刻，不是今天就带月日）；档位代码 → `providerUsageTier_*` 文案（`five_hour` / `weekly` / `monthly` 固定，`{n}_hour` / `{n}_day` 按模板，认不出的用「额度」）；剩余 ≤ 20% 标红。320 宽下最长的一行（带月日的重置时间）刚好放得下
+- 百分比行显示**剩余**：`5 小时 剩余 77% · 14:05 重置`（重置时间换成本地时刻，不是今天就带月日）；档位代码 → `providerUsageTier_*` 文案（`five_hour` / `weekly` / `monthly` 固定，`{n}_hour` / `{n}_day` 按模板，认不出的用「额度」）。320 宽下最长的一行（带月日的重置时间）刚好放得下
+- 百分比行标红看的是「**用得比时间快**」，不是「剩得少」：`已用% − 周期已过时间% > 2` 才红（容差 2 个点防止窗口边缘来回跳色；规则取自 cc-switch 的配速判定，它把超出再分成「偏快」黄、「极快 ≥ 20」红，这里超出即红）。周期时长由后端的 `windowSeconds` 给，已过时间按 `resetsAt` 与**查询时刻**算（缓存 5 分钟内不随时间变色）。算不出进度的（没有重置时间 / 周期时长、已过重置点）永不标红。例：每周窗口只剩 8% 但时间也只剩 10 分钟 → 不红；每周才过 2 天已用 80% → 红
 - 失败行 / 失效行折行显示、最多 3 行，全文另放 `title`：触屏（微信内置浏览器 / Safari）不弹 title，原因和 88API 的开通指引必须直接读得到；金额行保持单行省略
 - 手机布局实测（真实组件挂临时页，320 / 375 / 1280 视口）：整页与卡片无横向溢出，金额行不截断，每多一条额度行卡片高约 19px；操作按钮按卡片既有规则换到第二行
 
