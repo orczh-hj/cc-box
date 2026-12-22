@@ -2339,6 +2339,28 @@
 
 **预期结果**：所有卡片都没有额度行（旧桌面不认识这个命令，按「不支持」处理），不出现「额度查询失败」
 
+### Provider_Usage_ZhipuPlan_001 — 智谱套餐显示 5 小时 / 每周剩余百分比
+
+**前置**：一张智谱卡填的是 Coding Plan（套餐）Key；另一张填按量 Key（没有套餐）
+
+**操作步骤**：打开 设置 → Provider，查看两张智谱卡
+
+**预期结果**：
+- 套餐 Key：两行「5 小时 剩余 xx% · HH:mm 重置」「每周 剩余 xx% · …」，与智谱控制台的用量一致；**不显示「余额 ¥0.00」**
+- 按量 Key：一行账户余额，没有百分比
+- 剩余 ≤ 20% 的那一行是红字
+
+### Provider_Usage_Codex_001 — ChatGPT 订阅额度
+
+**前置**：一张 `providerType = codex_oauth` 的 Provider 卡，ChatGPT 已登录
+
+**操作步骤**：打开 设置 → Provider，查看该卡；点额度行刷新
+
+**预期结果**：
+- 两行「5 小时 剩余 xx%」「每周 剩余 xx%」，与 Codex CLI `/status` 的已用百分比相加为 100
+- 未登录时没有额度行（卡片只显示「未登录 ChatGPT」）
+- 网页端（手机）同样能查到：由宿主机 Broker 代查，页面不出现任何令牌
+
 ## Provider 多协议与 ChatGPT 订阅（本地代理）
 
 > 机制见 [provider-management.md](provider-management.md)「多协议与本地代理」。

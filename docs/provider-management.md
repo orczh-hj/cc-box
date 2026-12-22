@@ -311,9 +311,10 @@ ProviderEditPanel 的 `jsonContent` 持有当前展示内容：
 - `REGISTRY` 是识别表：每家厂商一组官方主机名（host 标签边界匹配，子域认、同注册域的其他主机名如 `xapi.deepseek.com` 不认），识别与分发共用这一份，不散落第二处
 - `endpoint(vendor, base_url)` 给出该厂商的官方端点与鉴权形态——端点主机名全部写死，用户地址只决定「认不认」和站点（SiliconFlow / 智谱的国内外站、88API 的 origin）
 - 每家一个自包含的解析纯函数（`parse_*_balance(&Value) -> UsageResult`），单位换算跟着它；测试样例用厂商实测响应原文
-- 加一家厂商：`Vendor` 加变体、`REGISTRY` 加一行、写解析函数、`query_vendor` 接上；前端只认统一的行结构，不改
+- 有套餐档位的厂商另有 `plan_endpoint(vendor, base_url)`（与余额端点分开：智谱同一个 Key 既能查按量余额也能查套餐）
+- 加一家厂商：`Vendor` 加变体、`REGISTRY` 加一行、写解析函数、`query_vendor` 接上（有套餐的再加 `plan_endpoint` 一行）；前端只认统一的行结构，不改
 
-**已支持（阶段一，推理 Key 直查）**
+**已支持：按量余额（推理 Key 直查）**
 
 | 厂商 | 识别主机名 | 端点 | 要点 |
 |---|---|---|---|
@@ -323,16 +324,34 @@ ProviderEditPanel 的 `jsonContent` 持有当前展示内容：
 | OpenRouter | `openrouter.ai` | `GET /api/v1/credits` | 剩余 = total_credits − total_usage，可为负 |
 | Novita AI | `api.novita.ai` | `GET /v3/user/balance` | 单位 0.0001 USD |
 | 小米 MiMo | `api.xiaomimimo.com` | `GET /v1/platform/balance` | 可用 = total_available − frozen_balance |
-| 智谱 | `open.bigmodel.cn`、`api.z.ai` | `GET /api/biz/account/query-customer-account-report` | 鉴权是裸 `Authorization`（无 Bearer）、带 `Accept-Language: en-US,en`；无公开文档，国内站实测 |
+| 智谱 | `open.bigmodel.cn`、`api.z.ai` | `GET /api/biz/account/query-customer-account-report` | 鉴权是裸 `Authorization`（无 Bearer）、带 `Accept-Language: en-US,en`；无公开文档，国内站实测。**先查套餐，有套餐只显示档位、不显示这一行**（见下） |
 | 88API（New API 通用） | `88api.ai` `.net` 及子域，**仅 https** | `GET {origin}/api/usage/token/` | 500000 额度 = ¥1；钱包行 + 限额 Key 行；Key 没开「允许查询用户额度」时返回指引文案 |
 
-**统一入口 `query_provider_usage(providerId)`**（本进程直连厂商官方端点，不经 Broker——不需要本地代理路由和 ChatGPT 登录）：
-1. 凭据与地址取自 `build_activation_snapshot`（effective = 通用配置 + 覆盖层），与本地代理、测连接是同一份实现——CLI 用哪把 Key、哪个地址，这里就是同一个
-2. 识别不出厂商、ChatGPT 订阅、Key 缺失 / 地址坏 → `success:false` + `provider.usage_unsupported`（前端记住，不再查、不显示）
-3. 逐家查询（`net::global()` 出站，不跟随重定向，15s 超时）→ `merge_kind_results` 合并
-4. 出站只认注册表里的官方主机名：中转站地址里嵌着这些域名（路径、query、伪造后缀）一律不识别，**Key 绝不发往非官方域**
+**套餐档位（百分比行，推理 Key 直查）**：同一个 Key 既可能是有套餐的、也可能是按量的，所以有套餐端点的厂商**先查套餐**（`plan_endpoint`）：
 
-**返回结构**（serde camelCase，`kind` 区分行形态）：`UsageResult{success, items[], code?, message?}`；`items` 是 `amount{label, remaining, total, used, unit}` / `percent{…}`（阶段四产生）/ `invalid{message}` 三种。金额字段数字与字符串都认，缺失 / NaN / 无穷 / 非法值整条拒绝——余额未知不是余额为零，不显示假余额或红色的「余额用尽」。
+| 厂商 | 套餐端点 | 解析 |
+|---|---|---|
+| 智谱 | `GET {open.bigmodel.cn \| api.z.ai}/api/monitor/usage/quota/limit`（裸 `Authorization`、`Accept-Language: en-US,en`） | `data.limits[]` 里 `type` 为 `TOKENS_LIMIT` / `CREDIT_LIMIT` 的条目，按 `unit` 分类：3 = 5 小时、6 = 每周；`percentage` 是**已用**百分比，`nextResetTime` 毫秒 |
+
+- `Ok(Some(行))`：有套餐 → 只显示档位。套餐 Key 的按量钱包本来就是 0，再显示一行余额是噪音
+- `Ok(None)`：没有套餐 → 回落查余额。只认「`success:false` 且 `msg` 提到 coding plan 且说没有」这一种（按量 Key 实测：`当前用户不存在coding plan`）
+- `Err`：其余业务错误 / 缺字段是失败，**不能当成没套餐去显示余额**
+- `unit` 缺失时兜底：没有 `nextResetTime` 的先归 5 小时，其余按重置时间升序补空位。有 `unit` 时绝不能按时间排序——周期末尾每周窗口会比 5 小时窗口更早重置，两桶会标反
+
+**ChatGPT 订阅额度（`percent` 行，经 Broker）**：`providerType = codex_oauth` 的 Provider 没有 Key，access token 只在 Broker 的登录管理器里，所以走新增的 Broker 操作 `CodexOauthUsage`（`runtime::control` 里取 token → `query_codex_quota` → `BrokerPayload::Usage`），不和其他厂商一样在本进程直连。
+- 端点 `GET https://chatgpt.com/backend-api/wham/usage`，请求头与 Codex CLI 一致（`Bearer` + `User-Agent: codex-cli` + `ChatGPT-Account-Id`）
+- `rate_limit.primary_window` / `secondary_window`：`limit_window_seconds` 定档位名（18000 = `five_hour`、604800 = `weekly`、2592000 = `monthly`，其余 `{n}_hour` / `{n}_day`），`used_percent` 是已用百分比。已用为 0 时不带重置时间（上游此时回的是占位时间）
+- 未登录 → `unsupported`（卡片本来就显示「未登录」，不出行）；登录态失效 → 失败行；旧版 Broker 不认识这个操作、后台没在跑 → `unsupported`
+- 前端对 ChatGPT 订阅的卡不做「空 Key 不查」预检
+
+**统一入口 `query_provider_usage(providerId)`**（本进程直连厂商官方端点，不经 Broker——不需要本地代理路由；ChatGPT 订阅是唯一例外）：
+1. ChatGPT 订阅 → 请 Broker 代查（上一段）
+2. 凭据与地址取自 `build_activation_snapshot`（effective = 通用配置 + 覆盖层），与本地代理、测连接是同一份实现——CLI 用哪把 Key、哪个地址，这里就是同一个
+3. 识别不出厂商、Key 缺失 / 地址坏 → `success:false` + `provider.usage_unsupported`（前端记住，不再查、不显示）
+4. 逐家查询（`net::global()` 出站，不跟随重定向，15s 超时）→ `merge_kind_results` 合并
+5. 出站只认注册表里的官方主机名：中转站地址里嵌着这些域名（路径、query、伪造后缀）一律不识别，**Key 绝不发往非官方域**
+
+**返回结构**（serde camelCase，`kind` 区分行形态）：`UsageResult{success, items[], code?, message?}`；`items` 是 `amount{label, remaining, total, used, unit}` / `percent{label, utilization, resetsAt?}`（`label` 是档位代码，`utilization` 是**已用**百分比）/ `invalid{message}` 三种。金额字段数字与字符串都认，缺失 / NaN / 无穷 / 非法值整条拒绝——余额未知不是余额为零，不显示假余额或红色的「余额用尽」。
 
 **合并语义**：
 - 至少一类成功 → `success:true`，失败的类在原位降级为一条 `invalid` 行（其余行不跳位），顶层不带 code
@@ -351,6 +370,7 @@ ProviderEditPanel 的 `jsonContent` 持有当前展示内容：
 - 卡片是纯展示组件（`usage` prop + `refreshUsage` 事件），store 在 `ProviderList` 接线；查询的触发点是列表层的 `watch`，不是卡片的 `onMounted`
 - 刷新单位是 Provider 整个（点击额度区），不做行级重试；查询进行中忽略点击、不叠加请求（与 cc-switch 同规则）
 - 行数最多 3 条；金额两位小数，CNY / USD 用货币符号（`¥12.34`，欠费 `-¥24.96`，负零归成 `0.00`——与 cc-switch 同规则），label 与单位相同（DeepSeek 的币种）不重复显示
+- 百分比行显示**剩余**：`5 小时 剩余 77% · 14:05 重置`（重置时间换成本地时刻，不是今天就带月日）；档位代码 → `providerUsageTier_*` 文案（`five_hour` / `weekly` / `monthly` 固定，`{n}_hour` / `{n}_day` 按模板，认不出的用「额度」）；剩余 ≤ 20% 标红。320 宽下最长的一行（带月日的重置时间）刚好放得下
 - 失败行 / 失效行折行显示、最多 3 行，全文另放 `title`：触屏（微信内置浏览器 / Safari）不弹 title，原因和 88API 的开通指引必须直接读得到；金额行保持单行省略
 - 手机布局实测（真实组件挂临时页，320 / 375 / 1280 视口）：整页与卡片无横向溢出，金额行不截断，每多一条额度行卡片高约 19px；操作按钮按卡片既有规则换到第二行
 
@@ -358,8 +378,9 @@ ProviderEditPanel 的 `jsonContent` 持有当前展示内容：
 - 凭据别直接读 Provider 的原始 `settings_config`：通用配置层给的地址 / Key 会看不到，和 CLI 实际用的不是同一个。一律走 `build_activation_snapshot`
 - 面板挂载时 `loadProvidersConfig()` 还没返回、列表是空的，触发写在卡片 `onMounted` 会在首次打开时永远不查
 - 88API 限额 Key 行三个字段必须齐全合法，缺一个整条拒绝——照抄 cc-switch 的 Option 透传会显示一条假成功的空行
+- enum 上的 `rename_all` 只管变体名，变体里的字段要另加 `rename_all_fields`：少了它 `percent` 行的 `resetsAt` 会序列化成 `resets_at`（`amount` 的字段都是单词，一直没暴露）。协议往返测试 `GatewayProto_UsagePayload_11` 守着
 
-**扩展路径（未做）**：Claude 官方订阅额度（读 CLI 的 OAuth 凭据查 `api.anthropic.com/api/oauth/usage`）、ChatGPT 订阅额度（`chatgpt.com/backend-api/wham/usage`，access token 在 Broker，需新增 Broker op）、套餐档位 9 家（Kimi / 智谱 / MiniMax M Plan / ZenMux / Opencode Go / CommandCode / Ollama Cloud / MiMo Token Plan / OpenKodo，产生 `percent` 行）。需要额外凭据的（火山 AK/SK、MiniMax Admin Key、智谱团队版、阿里 / 百度 / 腾讯云签名）与 xAI / Copilot（CC-Box 没有对应登录体系）不做；脚本引擎（rquickjs）不做。
+**扩展路径（未做）**：Claude 官方订阅额度（读 CLI 的 OAuth 凭据查 `api.anthropic.com/api/oauth/usage`）；其余套餐档位 8 家（Kimi / MiniMax M Plan / ZenMux / Opencode Go / CommandCode / Ollama Cloud / MiMo Token Plan / OpenKodo，按智谱的做法：注册表加一行 + `plan_endpoint` + 解析函数）。需要额外凭据的（火山 AK/SK、MiniMax Admin Key、智谱团队版、阿里 / 百度 / 腾讯云签名）与 xAI / Copilot（CC-Box 没有对应登录体系）不做；脚本引擎（rquickjs）不做。
 
 ### ChatGPT 订阅（Codex）登录（`src-tauri/src/codex_oauth/`）
 
@@ -680,7 +701,7 @@ ProvidersSection.vue          # 主面板容器
 | `codex_oauth_logout` | — | CodexOAuthPublicStatus | 退出登录（写命令，广播 providers） |
 | `get_third_party_notices` | — | string | 第三方许可声明（编译期嵌入） |
 
-Broker IPC（`BrokerOp`）新增：`providerProxyActivate{providerId}`（返回 `providerProxyRoute{baseUrl, localToken}`）、`providerProxyRevoke{providerId}`、`providerProbe{providerId, kind}`、`codexOauthStatus` / `codexOauthStart` / `codexOauthPoll` / `codexOauthCancel` / `codexOauthLogout`；管理响应新增可选 `payload` 字段（旧 GUI 忽略）。
+Broker IPC（`BrokerOp`）新增：`providerProxyActivate{providerId}`（返回 `providerProxyRoute{baseUrl, localToken}`）、`providerProxyRevoke{providerId}`、`providerProbe{providerId, kind}`、`codexOauthStatus` / `codexOauthStart` / `codexOauthPoll` / `codexOauthCancel` / `codexOauthLogout` / `codexOauthUsage`（ChatGPT 订阅额度，返回 `payload = {kind:"usage", result}`）；管理响应新增可选 `payload` 字段（旧 GUI 忽略）。
 
 ## 预设配置
 

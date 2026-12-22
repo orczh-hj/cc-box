@@ -172,6 +172,7 @@
   - `providerProxyRevoke{providerId}`：撤销该 Provider 的全部本地代理路由
   - `providerProbe{providerId, kind:"models"|"testConnection"}` → `payload = {kind:"models", models}` 或 `{kind:"testConnection", success, code, detail?, latencyMs?}`
   - `codexOauthStatus` / `codexOauthStart{riskVersion}` / `codexOauthPoll{flowId}` / `codexOauthCancel{flowId}` / `codexOauthLogout` → `payload = {kind:"codexOauth", status, started?{flowId, authorizationUrl, expiresAtMs}}`；status 不含任何令牌
+  - `codexOauthUsage` → `payload = {kind:"usage", result:{success, items[], code?, message?}}`（与命令 `query_provider_usage` 同一结构）。ChatGPT 订阅额度只能在 Broker 里查——access token 只在 Broker 的登录管理器；未登录 → `provider.usage_unsupported`；瞬时失败 → 带 `provider.usage_transient` 的结果，GUI 侧据此让命令 reject
   - 响应新增可选 `payload` 字段：旧 GUI 忽略。**旧版 Broker 不认识这些 op**：`op` 解码失败后不回响应直接断开；新版 GUI 据此报 `provider.proxy_broker_unsupported`（提示重启 CC-Box），不回退成直连非 Anthropic 上游
   - 探测类操作要等上游响应，GUI 侧读超时放宽到 45s（其余 15s）
 - 认证/版本/重复 instanceId 失败 → `reject` + 断开；首帧 10s 超时。
