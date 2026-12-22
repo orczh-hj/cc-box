@@ -266,31 +266,30 @@ function onUsageClick() {
   color: var(--text-tertiary);
 }
 
-/* 额度区：与备注行同款字号；每条一行、超长省略，不把卡片撑高撑宽。
-   右侧留出刷新图标的位置；文字可选中的普通文本（不做 hover 变化） */
+/* 额度区：与备注行同款字号；宽度收缩到内容实际宽度（刷新图标贴着最宽一行，不吊在卡片远端），
+   窄屏放不下时行文字换行（不省略号截断——重置时间是要读的信息）；右侧留出图标的位置 */
 .provider-usage {
   display: flex;
   flex-direction: column;
   gap: 1px;
   min-width: 0;
+  width: max-content;
+  max-width: 100%;
   position: relative;
-  padding-right: 18px;
+  padding-right: 20px;
 }
 
 .provider-usage-row {
   font-size: 12px;
   color: var(--text-tertiary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
-/* 行尾刷新图标：额度区唯一的刷新入口，查询进行中旋转 */
+/* 行尾刷新图标：额度区唯一的刷新入口，查询进行中旋转；与首行对齐 */
 .usage-refresh {
   position: absolute;
   right: 0;
-  top: 50%;
-  transform: translateY(-50%);
+  top: 0;
   width: 18px;
   height: 18px;
   padding: 0;
