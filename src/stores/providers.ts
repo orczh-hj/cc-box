@@ -91,9 +91,10 @@ export const useProvidersStore = defineStore('providers', () => {
       return
     }
     const kept = usage.value[id]
-    // 鉴权失败是上游的确定答复（Key 被吊销 / 轮换），不能一直显示旧余额
+    // 鉴权失败是上游的确定答复（Key 被吊销 / 轮换），不能一直显示旧余额。
+    // 显式重建字段：不把 refreshing 标记带进结果（手动刷新的反馈随本次查询结束）
     if (kept?.items?.length && result?.code !== USAGE_AUTH_FAILED_CODE) {
-      usage.value[id] = { ...kept, queriedAt: undefined }
+      usage.value[id] = { state: kept.state, items: kept.items, queriedAt: undefined }
       return
     }
     usage.value[id] = {
@@ -110,17 +111,21 @@ export const useProvidersStore = defineStore('providers', () => {
     const provider = providers.value.find(p => p.id === id)
     if (!provider || !hasUsableKey(provider)) return
     const entry = usage.value[id]
-    if (entry?.state === 'unsupported' || entry?.state === 'loading') return
+    // 手动刷新在途（refreshing）：等它收尾，不再叠加自动查询
+    if (entry?.state === 'unsupported' || entry?.state === 'loading' || entry?.refreshing) return
     if (entry?.queriedAt !== undefined && Date.now() - entry.queriedAt < USAGE_STALE_MS) return
     await fetchUsage(id)
   }
 
-  /** 用户点击刷新：忽略缓存强制重查（不支持的厂商不重查；查询进行中忽略点击，不叠加请求） */
+  /** 用户点击刷新：忽略缓存强制重查（不支持的厂商不重查；查询进行中忽略点击，不叠加请求）。
+   *  已有缓存时翻 refreshing 标记做旋转反馈（行保持旧值，不闪「查询中」），结束由 fetchUsage 落缓存时清掉 */
   async function refreshUsage(id: string) {
     const provider = providers.value.find(p => p.id === id)
     if (!provider || !hasUsableKey(provider)) return
     const entry = usage.value[id]
-    if (entry?.state === 'unsupported' || entry?.state === 'loading') return
+    // 首次查询（loading）与手动刷新（refreshing）都在途：忽略点击，不叠加请求
+    if (entry?.state === 'unsupported' || entry?.state === 'loading' || entry?.refreshing) return
+    if (entry) usage.value[id] = { ...entry, refreshing: true }
     await fetchUsage(id)
   }
 

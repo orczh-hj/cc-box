@@ -184,6 +184,41 @@ describe('已有成功值时的失败', () => {
 
     expect(mockedQuery).toHaveBeenCalledTimes(3)
   })
+
+  // 手动刷新的旋转反馈：已有缓存时点击也要能看见——refreshing 在查询期间为 true，
+  // 结束（无论成败）清掉；期间旧值保持显示，不闪「查询中」、不清缓存
+  it('ProviderUsage_StoreRefreshingFlag_010', async () => {
+    const store = useProvidersStore()
+    store.providers = [deepseekProvider('p1')]
+    mockedQuery.mockResolvedValueOnce(OK_RESULT)
+    await store.ensureUsage('p1')
+    expect(store.usage.p1.refreshing).toBeFalsy()
+
+    let resolveQuery!: (v: UsageResult) => void
+    mockedQuery.mockImplementationOnce(() => new Promise<UsageResult>(resolve => { resolveQuery = resolve }))
+    const promise = store.refreshUsage('p1')
+    expect(store.usage.p1.refreshing).toBe(true)
+    expect(store.usage.p1.items).toEqual([AMOUNT_ITEM]) // 旧值保持显示
+    // 在途时再点：忽略，不叠加请求
+    await store.refreshUsage('p1')
+    expect(mockedQuery).toHaveBeenCalledTimes(2)
+    // 在途时切走再切回面板（缓存已过 stale 窗口）：同样等刷新收尾，不叠加
+    const spy = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60 * MINUTE)
+    await store.ensureUsage('p1')
+    spy.mockRestore()
+    expect(mockedQuery).toHaveBeenCalledTimes(2)
+    resolveQuery(OK_RESULT)
+    await promise
+    expect(store.usage.p1.refreshing).toBeFalsy()
+    expect(store.usage.p1.state).toBe('ok')
+
+    // 失败同样清标记，keep-last-good 旧值保留且无 refreshing 残留
+    mockedQuery.mockRejectedValueOnce(new Error('timeout'))
+    await store.refreshUsage('p1')
+    expect(store.usage.p1.refreshing).toBeFalsy()
+    expect(store.usage.p1.state).toBe('ok')
+    expect(store.usage.p1.items).toEqual([AMOUNT_ITEM])
+  })
 })
 
 // ---------- 首次即失败 ----------

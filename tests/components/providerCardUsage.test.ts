@@ -130,12 +130,15 @@ describe('ProviderCard 额度行', () => {
     expect(wrapper.emitted('refreshUsage')).toEqual([['p1']])
   })
 
-  // 查询进行中：刷新图标带 spinning 类（点击旋转的视觉反馈）
+  // 查询进行中：刷新图标带 spinning 类（点击旋转的视觉反馈）；
+  // 已有缓存的手动刷新走 refreshing 标记（行不闪「查询中」），图标同样旋转
   it('ProviderUsage_CardRefreshSpin_009', () => {
     const loading = mountCard(provider('p1'), { state: 'loading' })
     expect(loading.find('.usage-refresh').classes()).toContain('spinning')
     const idle = mountCard(provider('p2'), { state: 'ok', items: [AMOUNT] })
     expect(idle.find('.usage-refresh').classes()).not.toContain('spinning')
+    const refreshing = mountCard(provider('p2'), { state: 'ok', refreshing: true, items: [AMOUNT] })
+    expect(refreshing.find('.usage-refresh').classes()).toContain('spinning')
   })
 
   // 失败行 / 失效行被单行省略，全文放在 title 里（88API 的开通指引、上游原因要读得到）

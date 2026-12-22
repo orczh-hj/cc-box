@@ -179,6 +179,8 @@ export interface UsageEntry {
   message?: string
   /** 最近一次出结果的时间；保留上次成功值时清空，让下次挂载立刻重试 */
   queriedAt?: number
+  /** 手动刷新进行中：已有缓存时不翻成 loading（行保持旧值），图标靠它旋转；查询结束即清 */
+  refreshing?: boolean
 }
 
 /** ChatGPT（Codex）登录的公开状态：不含任何令牌，可下发到远程 Web UI */

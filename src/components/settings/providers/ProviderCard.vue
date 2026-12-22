@@ -34,7 +34,7 @@
         </span>
         <button
           class="usage-refresh"
-          :class="{ spinning: usage?.state === 'loading' }"
+          :class="{ spinning: usage?.state === 'loading' || usage?.refreshing }"
           :title="t('providerUsageRefresh')"
           @click.stop="onUsageClick"
         >
