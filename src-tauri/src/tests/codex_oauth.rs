@@ -546,7 +546,88 @@ async fn CodexOauth_RefreshSingleflight_012() {
     drop(dir);
 }
 
-// 永久失效只认 401 与明确的刷新令牌错误码 → needs_relogin；429 / 5xx / 网络错误是瞬时的，
+// 历史 bug（2026-12，用户「退出登录 / 取消登录无反应」）：刷新 token 时持状态锁跨网络
+// （单飞，防 refresh token 轮转被判重用）。代理不通时一轮刷新要卡十几秒，这期间取消登录、
+// 退出登录全部排队——Provider 页同时还在自动查额度（也会触发刷新），看起来就是点了没反应。
+// 现在：网络刷新只在「刷新锁」里，状态锁只在读写时短暂持有；刷新卡住时取消立刻返回。
+// 必须多线程运行时：单线程下桩里的同步 sleep 会把测试任务自己冻住，刷新结束时才轮到取消，
+// 测试就永远量不到排队（首版正是这样假绿）
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn CodexOauth_CancelNotBlockedBySlowRefresh_020() {
+    let (dir, manager, _requests, _token_url) = logged_in(120, Box::new(move |_, form| {
+        if form["grant_type"] == "refresh_token" {
+            std::thread::sleep(Duration::from_millis(1500));
+        }
+        (200, token_ok("refresh-slow", 3600))
+    }))
+    .await;
+    let port = fresh_port();
+    let started = manager.start_browser_flow_at(CODEX_OAUTH_RISK_VERSION, port, Duration::from_secs(60)).await.unwrap();
+
+    // 一个调用方触发刷新（时间拨过缓冲 → 必刷），它会卡 1.5 秒
+    let logged_at = now_ms();
+    let refresher = {
+        let manager = manager.clone();
+        tokio::spawn(async move { manager.access_context_at(logged_at + 61_000).await })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    // 刷新卡住期间取消登录：不该等刷新结束
+    let cancel_at = Instant::now();
+    let cancelled = manager.cancel_flow(&started.flow_id).await;
+    assert!(cancelled, "the flow is still there to cancel");
+    assert!(cancel_at.elapsed() < Duration::from_millis(500), "cancel must not queue behind a slow refresh (took {:?})", cancel_at.elapsed());
+    assert!(manager.public_status().flow.is_none());
+
+    refresher.await.unwrap().unwrap();
+    // 回调服务器随流程任务一起被 abort；给运行时一点时间把监听关掉
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !port_is_free(port).await {
+        assert!(Instant::now() < deadline, "the callback port is not released after cancel");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    drop(dir);
+}
+
+// 拆锁后的契约：刷新在途时退出登录要立刻生效，且在途刷新回来后**不能把令牌写回去**
+// （否则退出登录「看似成功、过几秒又复活」，上游还多轮转了一次刷新令牌）。
+// 期望来自用户意图：退出登录是终态，晚到的网络结果不得覆盖
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn CodexOauth_LogoutDuringRefreshStaysLoggedOut_021() {
+    let (dir, manager, requests, _token_url) = logged_in(120, Box::new(|_, form| {
+        if form["grant_type"] == "refresh_token" {
+            std::thread::sleep(Duration::from_millis(1500));
+        }
+        (200, token_ok("refresh-late", 3600))
+    }))
+    .await;
+    let account_id = manager.public_status().account_id.clone().expect("local account id");
+
+    let logged_at = now_ms();
+    let refresher = {
+        let manager = manager.clone();
+        tokio::spawn(async move { manager.access_context_at(logged_at + 61_000).await })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(requests.lock().unwrap().len(), 2, "the slow refresh is in flight");
+
+    let logout_at = Instant::now();
+    manager.logout().await.expect("logout");
+    assert!(logout_at.elapsed() < Duration::from_millis(500), "logout must not queue behind a slow refresh (took {:?})", logout_at.elapsed());
+    assert!(!manager.public_status().logged_in);
+
+    // 等在途刷新返回：它拿到了新令牌，但登录不得复活
+    let late = refresher.await.unwrap().expect_err("the caller must not get a token for an account that signed out");
+    assert_eq!(late.code, "codex_oauth.not_logged_in");
+    let status = manager.public_status();
+    assert!(!status.logged_in, "a late refresh result must not bring the account back");
+    assert!(status.email.is_none());
+    let raw = std::fs::read_to_string(manager.store_path()).unwrap();
+    let stored: Value = serde_json::from_str(&raw).unwrap();
+    assert!(stored.get("refreshToken").is_none(), "the rotated refresh token must not be written back");
+    assert_eq!(stored["accountId"], json!(account_id), "the local account id survives logout");
+    drop(dir);
+}
 // 保留登录，稍后能恢复
 #[tokio::test]
 async fn CodexOauth_RefreshPermanent_013() {

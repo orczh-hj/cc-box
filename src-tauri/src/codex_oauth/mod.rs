@@ -178,6 +178,8 @@ struct Inner {
     endpoints: OAuthEndpoints,
     http: token::HttpClients,
     state: AsyncMutex<State>,
+    /// 串行化网络刷新（单飞）；状态锁不跨网络，见 `access_context_at`
+    refresh_lock: AsyncMutex<()>,
     public: SyncMutex<CodexOAuthPublicStatus>,
 }
 
@@ -214,6 +216,7 @@ impl CodexOAuthManager {
             endpoints,
             http: token::HttpClients::new(),
             state: AsyncMutex::new(state),
+            refresh_lock: AsyncMutex::new(()),
             public: SyncMutex::new(public),
         }))
     }
@@ -393,35 +396,79 @@ impl CodexOAuthManager {
     }
 
     /// 同上，按给定的当前时间判断（测试与边界用）
+    ///
+    /// 状态锁只在读写状态的瞬间持有，**不跨网络刷新**：刷新要等上游，代理不通时一轮十几秒，
+    /// 这期间取消登录 / 退出登录不能被挡住。单飞靠「刷新锁」：并发的调用方在它上面排队，
+    /// 轮到自己时二次检查缓存，token 已是新的就不再发请求
     pub async fn access_context_at(&self, now_ms: i64) -> Result<CodexAccessContext, OAuthError> {
-        // 持锁跨网络刷新：并发的调用方排队，拿到锁时 token 已是新的（单飞 + 二次检查）
-        let mut state = self.0.state.lock().await;
-        let mut account = state
-            .account
-            .clone()
-            .filter(|a| a.refresh_token.is_some())
-            .ok_or_else(|| OAuthError::new(codes::NOT_LOGGED_IN, "no ChatGPT account is linked"))?;
-        let missing_workspace = || OAuthError::new(codes::TOKEN_INVALID, "stored login has no workspace id");
+        fn context_of(account: &StoredAccount, token: String) -> Result<CodexAccessContext, OAuthError> {
+            account
+                .workspace_id
+                .clone()
+                .map(|account_id| CodexAccessContext { access_token: token, account_id })
+                .ok_or_else(|| OAuthError::new(codes::TOKEN_INVALID, "stored login has no workspace id"))
+        }
 
-        if let Some(cached) = &state.access {
-            if cached.expires_at_ms - now_ms >= REFRESH_BUFFER_MS {
-                return Ok(CodexAccessContext {
-                    access_token: cached.token.clone(),
-                    account_id: account.workspace_id.clone().ok_or_else(missing_workspace)?,
-                });
+        {
+            let state = self.0.state.lock().await;
+            if let Some(cached) = &state.access {
+                if cached.expires_at_ms - now_ms >= REFRESH_BUFFER_MS {
+                    let account = state
+                        .account
+                        .as_ref()
+                        .filter(|a| a.refresh_token.is_some())
+                        .ok_or_else(|| OAuthError::new(codes::NOT_LOGGED_IN, "no ChatGPT account is linked"))?;
+                    return context_of(account, cached.token.clone());
+                }
             }
         }
 
-        let refresh_token = account.refresh_token.clone().unwrap_or_default();
+        let _refresh = self.0.refresh_lock.lock().await;
+        // 二次检查：排队期间别人已经刷新过（或用户已经退出）
+        let refresh_token = {
+            let state = self.0.state.lock().await;
+            if let Some(cached) = &state.access {
+                if cached.expires_at_ms - now_ms >= REFRESH_BUFFER_MS {
+                    let account = state
+                        .account
+                        .as_ref()
+                        .filter(|a| a.refresh_token.is_some())
+                        .ok_or_else(|| OAuthError::new(codes::NOT_LOGGED_IN, "no ChatGPT account is linked"))?;
+                    return context_of(account, cached.token.clone());
+                }
+            }
+            state
+                .account
+                .as_ref()
+                .and_then(|a| a.refresh_token.clone())
+                .filter(|t| !t.is_empty())
+                .ok_or_else(|| OAuthError::new(codes::NOT_LOGGED_IN, "no ChatGPT account is linked"))?
+        };
+
         let tokens = match token::refresh(&self.0.http, &self.0.endpoints, &refresh_token).await {
             Ok(tokens) => tokens,
             Err(e) => {
+                // 只有发出去的那个刷新令牌仍是当前登录的，结果才作数
                 if e.code == codes::REFRESH_TOKEN_REJECTED {
-                    state.needs_relogin = true;
-                    self.publish(&state);
+                    let mut state = self.0.state.lock().await;
+                    if state.account.as_ref().is_some_and(|a| a.refresh_token.as_deref() == Some(refresh_token.as_str())) {
+                        state.needs_relogin = true;
+                        self.publish(&state);
+                    }
                 }
                 return Err(e);
             }
+        };
+
+        // 从这里起回到状态锁里写：刷新期间用户可能已退出或换了账号，对不上就丢弃这轮结果，
+        // 不把令牌写回去
+        let mut state = self.0.state.lock().await;
+        let Some(mut account) = state
+            .account
+            .clone()
+            .filter(|a| a.refresh_token.as_deref() == Some(refresh_token.as_str()))
+        else {
+            return Err(OAuthError::new(codes::NOT_LOGGED_IN, "no ChatGPT account is linked"));
         };
         // 刷新令牌轮转：上游给了新的就必须立刻替换并落盘
         if tokens.refresh_token.as_deref().is_some_and(|t| !t.is_empty()) {
@@ -441,20 +488,13 @@ impl CodexOAuthManager {
             // 落盘失败不拦本次请求；但下次重启可能拿到已轮转的旧令牌
             log::error!("[codex-oauth] failed to persist refreshed login: {e}");
         }
-        let context = CodexAccessContext {
-            access_token: tokens.access_token,
-            account_id: account.workspace_id.clone().ok_or_else(missing_workspace)?,
-        };
+        let context = context_of(&account, tokens.access_token)?;
         state.access = Some(CachedAccess {
             token: context.access_token.clone(),
             expires_at_ms: self.now_ms() + tokens.expires_in.unwrap_or(3600) * 1000,
         });
         state.needs_relogin = false;
         state.account = Some(account);
-        state.access = Some(CachedAccess {
-            token: context.access_token.clone(),
-            expires_at_ms: self.now_ms() + tokens.expires_in.unwrap_or(3600) * 1000,
-        });
         self.publish(&state);
         Ok(context)
     }

@@ -394,7 +394,7 @@ ProviderEditPanel 的 `jsonContent` 持有当前展示内容：
 - 1455 被占 → `codex_oauth.callback_port_busy`，不换端口；流程 15 分钟过期；回调严格校验 state、只消费一次；用户拒绝 → `codex_oauth.denied`
 - **换 token 网络不通不作废流程**：授权码只能用一次、用户已在浏览器确认过，一失败就作废等于让人白确认一遍。回调一到就把公开状态的 `flow.phase` 标成 `exchanging`（面板显示「已收到授权，正在连接 OpenAI…」，而不是继续写「请在浏览器授权」），之后遇到 `network_error` 每 3 秒重试到流程到期；上游明确拒绝（4xx）不是网络问题，立刻按 `token_exchange_failed` 收尾。取消 / 被新登录顶掉会中止重试。守卫测试 `CodexOauth_ExchangeRetriesWhileNetworkIsDown_018` / `_019`。典型触发场景是 Broker 启动时系统代理关着、之后才打开（见 [network.md](network.md)「规则 4」）
 - 落盘 `~/.cc-box/codex_oauth_auth.json`（Unix 0600）：本地账号 UUID、工作区 ID、邮箱、refresh token、id token、`protection: "plain"`；**access token 只在内存**。退出登录清令牌、保留账号 UUID
-- 刷新：距过期不足 60 秒刷新，持锁单飞；只有 HTTP 401 / `invalid_grant` / `refresh_token_expired` / `refresh_token_reused` / `refresh_token_invalidated` 标 `needs_relogin`，429 / 5xx / 网络错误保留登录
+- 刷新：距过期不足 60 秒刷新。**状态锁不跨网络**：并发调用方在单独的刷新锁上排队（单飞），轮到时二次检查缓存，token 已是新的就不再发请求；网络刷新期间状态锁是空闲的，取消登录 / 退出登录不被挡（代理不通时一轮刷新十几秒，以前这段时间点「取消登录」「退出登录」没反应）。刷新回来写状态前核对「发出去的刷新令牌仍是当前登录的」，对不上（期间退出或换了账号）就丢弃结果并返回 `not_logged_in`，不让在途刷新把已退出的账号写回来。只有 HTTP 401 / `invalid_grant` / `refresh_token_expired` / `refresh_token_reused` / `refresh_token_invalidated` 标 `needs_relogin`，429 / 5xx / 网络错误保留登录。守卫测试 `CodexOauth_RefreshSingleflight_012` / `CodexOauth_CancelNotBlockedBySlowRefresh_020` / `CodexOauth_LogoutDuringRefreshStaysLoggedOut_021`
 - 任何令牌、授权码、PKCE verifier 都不进公开状态、IPC、事件、日志与错误详情
 
 ### 第一版不做
