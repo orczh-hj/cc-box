@@ -113,9 +113,12 @@ describe('usageRows 金额行', () => {
 
 // 套餐档位：后端给「已用百分比」，用户要的是「还剩多少」
 describe('usageRows 百分比行', () => {
-  // 已用 23% → 「5 小时 剩余 77%」；重置时间（UTC ISO）换成本地时间跟在后面
+  // 已用 23% → 「5 小时 剩余 77%」；重置时间（UTC ISO）换成本地时间跟在后面。
+  // 「同天不显示月日」看的是查看时刻的真实时钟（resetTime 里 new Date()）：
+  // 夹具按真实时钟取「今天 14:05」构造，永远同天——写死日期的用例过一天就红
   it('ProviderUsage_RowsPercent_010', () => {
-    const resetsAt = new Date(2026, 11, 22, 14, 5).toISOString()
+    const today = new Date()
+    const resetsAt = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 14, 5).toISOString()
     const [row] = rows({ state: 'ok', items: [percent('five_hour', 23, resetsAt)] })
     expect(row.kind).toBe('percent')
     expect(row.text).toBe('5 小时 剩余 77% · 14:05 重置')
