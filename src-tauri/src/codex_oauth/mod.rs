@@ -17,7 +17,7 @@ pub mod token;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use parking_lot::Mutex as SyncMutex;
 use serde::{Deserialize, Serialize};
@@ -77,13 +77,36 @@ impl std::fmt::Display for OAuthError {
 
 impl std::error::Error for OAuthError {}
 
+/// 登录流程走到哪一步。前端据此换提示：「等你在浏览器里授权」还是「授权已收到，正在连接 OpenAI」
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FlowPhase {
+    /// 等浏览器回调
+    Authorizing,
+    /// 授权码已收到，正在换 token（网络不通时会在这里重试）
+    Exchanging,
+}
+
 /// 进行中的登录流程（公开信息）
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FlowInfo {
     pub id: String,
     pub expires_at_ms: i64,
+    /// 缺省（旧 Broker）按「等授权」理解
+    #[serde(default = "FlowPhase::default")]
+    pub phase: FlowPhase,
 }
+
+impl Default for FlowPhase {
+    fn default() -> Self {
+        FlowPhase::Authorizing
+    }
+}
+
+/// 换 token 遇到网络不通时的重试间隔。用户多半是「刚打开代理」，不用太密；
+/// 授权码在上游的有效期通常 10 分钟，流程寿命内一直重试到它结束
+const EXCHANGE_RETRY_INTERVAL: Duration = Duration::from_secs(3);
 
 /// 公开状态：可下发到远程 Web UI，不含任何令牌
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,6 +167,8 @@ struct State {
     access: Option<CachedAccess>,
     needs_relogin: bool,
     flow: Option<FlowHandle>,
+    /// 进行中流程的阶段（换 token 时网络不通会停留一阵，前端据此换提示）
+    flow_phase: FlowPhase,
     /// 已结束流程的结果，供轮询方取一次：(flow_id, 错误)
     finished_flow: Option<(String, Option<OAuthError>)>,
 }
@@ -236,6 +261,7 @@ impl CodexOAuthManager {
             stop_flow(&previous);
         }
         state.finished_flow = None;
+        state.flow_phase = FlowPhase::Authorizing;
         // 先绑定端口再改状态：被别的程序占用就明确失败，不换端口、不打扰占用者
         let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))
             .await
@@ -261,6 +287,8 @@ impl CodexOAuthManager {
         let inner = self.0.clone();
         let task_flow_id = flow_id.clone();
         let task = tokio::spawn(async move {
+            // 流程的截止时刻：等回调的超时与换 token 的重试上限共用同一个
+            let deadline = Instant::now() + lifetime;
             let server = tokio::spawn(async move {
                 let _ = axum::serve(listener, router)
                     .with_graceful_shutdown(async move {
@@ -273,7 +301,7 @@ impl CodexOAuthManager {
                     // 回调一到就不再接新连接：授权码只能用一次
                     Some(Ok(code)) => {
                         let _ = shutdown_tx.send(true);
-                        inner.finish_login(&task_flow_id, &code, &verifier).await
+                        inner.finish_login(&task_flow_id, &code, &verifier, deadline).await
                     }
                     // 用户在授权页点了拒绝
                     Some(Err(_)) => {
@@ -433,11 +461,29 @@ impl CodexOAuthManager {
 }
 
 impl Inner {
-    /// 回调拿到授权码后的收尾（在流程任务里执行）：换 token → 校验 → 落盘
-    async fn finish_login(&self, flow_id: &str, code: &str, verifier: &str) -> Option<OAuthError> {
-        let tokens = match token::exchange_code(&self.http, &self.endpoints, code, verifier).await {
-            Ok(tokens) => tokens,
-            Err(e) => return Some(e),
+    /// 回调拿到授权码后的收尾（在流程任务里执行）：换 token → 校验 → 落盘。
+    ///
+    /// 换 token **网络不通时不作废流程**：授权码只能用一次，用户已经在浏览器确认过了，
+    /// 一失败就作废等于让人白确认一遍还得重来。流程到期前一直退避重试（用户多半是刚打开代理），
+    /// 阶段标成 `Exchanging` 让界面显示「正在连接 OpenAI」。上游明确拒绝（4xx）不是网络问题，立刻收尾
+    async fn finish_login(&self, flow_id: &str, code: &str, verifier: &str, deadline: Instant) -> Option<OAuthError> {
+        {
+            let mut state = self.state.lock().await;
+            if !state.flow.as_ref().is_some_and(|f| f.id == flow_id) {
+                return None;
+            }
+            state.flow_phase = FlowPhase::Exchanging;
+            *self.public.lock() = public_status_of(&state);
+        }
+        let tokens = loop {
+            match token::exchange_code(&self.http, &self.endpoints, code, verifier).await {
+                Ok(tokens) => break tokens,
+                Err(e) if e.code == codes::NETWORK_ERROR && Instant::now() + EXCHANGE_RETRY_INTERVAL < deadline => {
+                    log::info!("[codex-oauth] token exchange unreachable, retrying in a moment");
+                    tokio::time::sleep(EXCHANGE_RETRY_INTERVAL).await;
+                }
+                Err(e) => return Some(e),
+            }
         };
         let committed = {
             let state = self.state.lock().await;
@@ -541,6 +587,7 @@ fn public_status_of(state: &State) -> CodexOAuthPublicStatus {
         flow: state.flow.as_ref().map(|f| FlowInfo {
             id: f.id.clone(),
             expires_at_ms: f.expires_at_ms,
+            phase: state.flow_phase,
         }),
     }
 }

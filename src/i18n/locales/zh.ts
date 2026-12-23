@@ -717,6 +717,7 @@
   codexOauthLogout: '退出登录',
   codexOauthLogoutConfirm: '退出 ChatGPT 登录？退出后，使用 ChatGPT 订阅模型的 Provider 需要重新登录才能使用。',
   codexOauthFlowPending: '登录进行中，请在浏览器里完成授权。',
+  codexOauthExchanging: '已收到授权，正在连接 OpenAI…（连不上会自动重试；请确认代理已开启）',
   codexOauthOpenLink: '打开授权页面',
   codexOauthOpenLinkFallback: '浏览器没有打开？点此打开授权页面',
   codexOauthRemoteHint: '你正在远程页面上操作：请把授权链接复制到运行 CC-Box 的那台电脑的浏览器里打开（授权回调指向那台电脑的本地端口）。',

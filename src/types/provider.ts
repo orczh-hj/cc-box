@@ -192,8 +192,13 @@ export interface CodexOAuthPublicStatus {
   workspaceId: string | null
   email: string | null
   authenticatedAtMs: number | null
-  /** 进行中的登录流程 */
-  flow: { id: string; expiresAtMs: number } | null
+  /** 进行中的登录流程。`phase` 缺省（旧桌面）按「等授权」理解 */
+  flow: {
+    id: string
+    expiresAtMs: number
+    /** `authorizing` 等浏览器授权；`exchanging` 授权已收到、正在连接 OpenAI 换 token（网络不通时自动重试） */
+    phase?: 'authorizing' | 'exchanging'
+  } | null
 }
 
 /** 启动 ChatGPT 登录的结果：授权链接只在这里出现一次 */

@@ -11,6 +11,7 @@
 | 开着系统代理的国内机器，代理把国内端点（智谱、阿里云 OSS）路由到坏节点，直连才通 | provider 代理（`forward.rs`）按主机记「上次走得通的路」；`installer.rs` 的 OSS 客户端强制 `no_proxy`；`mcp.rs`、`store.rs` 各写一遍「直连失败再走系统代理」 |
 | 被墙的端点（ChatGPT、OpenAI、Gemini）直连不通，必须走代理 | `codex_oauth` 把 `auth.openai.com` 固定当「走代理」 |
 | 系统代理设置只在客户端构建时读一次，运行中开关代理、代理换端口后不感知 | `forward.rs` 加「连不上就重建客户端再试」；`codex_oauth/token.rs` 漏改，用户运行中打开代理后对话仍超时一分钟以上 |
+| 重建了客户端、重试还是直连超时（Broker 启动时代理关着，之后才打开；ChatGPT 登录「已收到授权」却登录不上） | reqwest 把系统代理读进**进程级** `Lazy` 静态量（0.11 `proxy.rs` 的 `SYS_PROXIES`，环境变量和系统设置都进这一份），重建多少次拿到的都是启动时那份。网关改成自己读地址（`read_proxy_address`）、显式 `.proxy()` / `.no_proxy()`，不再让 reqwest 读 |
 
 三次修完用户要求：不要再出现一个网络代理问题修一次，统一设计。于是收敛成这一个网关。
 
@@ -22,6 +23,8 @@
 2. **其余公网主机** → 按主机记住上次走得通的路（`Route::Direct` / `Route::Proxy`），先走它，连不上换另一条
 3. **没记过的** → 先直连（建连 6 秒不通就换），所以默认按「国内直连」处理；「必须走代理」清单里的主机没记过时**只走代理**，不用先等直连超时
 4. **经代理那条连不上** → 重读系统代理、重建「代理」客户端，只用它再试一次（2 秒节流）
+
+「经系统代理」的地址由网关**自己读**（`read_proxy_address`，每次建客户端都读）：先环境变量（`HTTPS_PROXY` / `https_proxy`，其次 `ALL_PROXY`），再系统代理设置（Windows 读注册表 `Internet Settings`、mac 跑 `scutil --proxy`，`platform::read_https_proxy`）；读到就显式 `.proxy()`，读不到就显式 `.no_proxy()`。**不要让 reqwest 自己读系统代理**：它把结果缓存在进程级静态量里，整个进程只读一次，重建客户端也不会重读（踩坑见上表）。开了 PAC 的系统代理地址不固定，按「没有代理」处理。守卫测试 `Net_ProxyClient_FollowsSystemProxyAfterItTurnsOn_013`。
 5. **「连不上」只认建连阶段的失败**：域名解析不了、连接被拒、建连超时（直连 6 秒、代理 10 秒）。请求已经发出去才失败的错误（调用方设的总超时、对端断开、HTTP 状态、读响应体）原样返回，**不换路重发**——对话请求重发会重复计费。守卫测试 `Net_Gateway_NoResendAfterRequestSent_011`
 
 「必须走代理」清单是代码里的常量 `ALWAYS_PROXY_HOSTS`：`chatgpt.com`、`auth.openai.com`、`api.openai.com`、`generativelanguage.googleapis.com`。没有设置项；加新域名改这个数组。系统代理没配时「代理」那条路本身就是直连（TUN 模式、海外网络），照样能通。注意代价：环境里残留一个已死的系统代理、而这些主机其实能直连时（海外网络），没记录的主机每笔都失败、不回退直连。

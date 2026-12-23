@@ -5,6 +5,7 @@
 //! ChatGPT Codex 后端的请求契约。token 端点用本地 axum mock，走真实 HTTP 路径。
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -681,6 +682,102 @@ async fn CodexOauth_SecretsNeverLeak_016() {
     assert!(!public.contains("LEAK-ME") && !public.contains("refresh-0"));
     assert_eq!(status_hits(&requests), 2);
     drop(dir);
+}
+
+// ---------- 授权码换 token：网络不通时不作废流程 ----------
+
+/// 在 token 服务器前面放一个「时好时坏」的转发桩：前 `drop_connections` 个连接一建连就断开
+/// （= 代理没通 / 网络不通，建连类失败），之后的连接原样转发到真 token 服务器
+async fn spawn_flaky_token_proxy(target_port: u16, drop_connections: usize) -> (String, Arc<AtomicUsize>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let accepted = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&accepted);
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut client, _)) = listener.accept().await else { break };
+            let n = counter.fetch_add(1, Ordering::SeqCst);
+            if n < drop_connections {
+                drop(client);
+                continue;
+            }
+            tokio::spawn(async move {
+                let Ok(mut upstream) = tokio::net::TcpStream::connect(("127.0.0.1", target_port)).await else { return };
+                let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+            });
+        }
+    });
+    (format!("http://127.0.0.1:{port}/oauth/token"), accepted)
+}
+
+// 历史 bug（2026-12，用户在浏览器确认授权后 CC-Box「没反应」）：浏览器回调成功拿到了授权码，
+// 但换 token 那一步网络不通（Broker 启动时代理关着，见 Net_ProxyClient_FollowsSystemProxyAfterItTurnsOn_013）。
+// 原实现一失败就作废流程——授权码只能用一次，用户白确认一遍，还得重来。
+// 现在：网络不通时保留流程并自动重试，网络恢复后登录直接完成；重试期间公开状态的阶段是 `exchanging`
+#[tokio::test]
+async fn CodexOauth_ExchangeRetriesWhileNetworkIsDown_018() {
+    let server = spawn_token_server(Box::new(|_, _| (200, token_ok("refresh-1", 3600)))).await;
+    let target_port: u16 = server.url.split(':').nth(2).unwrap().split('/').next().unwrap().parse().unwrap();
+    // 前两次连接断开，第三次通
+    let (token_url, accepted) = spawn_flaky_token_proxy(target_port, 2).await;
+    let dir = tempfile::tempdir().unwrap();
+    let manager = CodexOAuthManager::load(dir.path(), endpoints(&token_url));
+    let port = fresh_port();
+    let started = manager
+        .start_browser_flow_at(CODEX_OAUTH_RISK_VERSION, port, Duration::from_secs(60))
+        .await
+        .unwrap();
+    let state = reqwest::Url::parse(&started.authorization_url).unwrap().query_pairs().find(|(k, _)| k == "state").unwrap().1.to_string();
+    let resp = http_client().get(format!("http://127.0.0.1:{port}/auth/callback")).query(&[("state", state.as_str()), ("code", "the-auth-code")]).send().await.unwrap();
+    assert_eq!(resp.status().as_u16(), 200);
+
+    // 回调之后流程还在：阶段是「换 token」，不是「等授权」——前端据此显示「正在连接 OpenAI」
+    let mut saw_exchanging = false;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        match manager.poll_flow(&started.flow_id).await {
+            Ok(status) if status.logged_in => break status,
+            Ok(status) => {
+                if status.flow.as_ref().is_some_and(|f| f.phase == oauth::FlowPhase::Exchanging) {
+                    saw_exchanging = true;
+                }
+            }
+            Err(e) => panic!("the flow must not be abandoned on a network error: {}", e.code),
+        }
+        assert!(Instant::now() < deadline, "login did not complete after the network recovered");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert!(saw_exchanging, "the public status exposes the exchanging phase while retrying");
+    assert!(status.email.as_deref().is_some(), "the authorization code from the first callback is reused, no second browser trip");
+    assert_eq!(status_hits(&server.requests), 1, "exactly one request reaches the token endpoint");
+    assert!(accepted.load(Ordering::SeqCst) >= 3, "the dropped connections were retried");
+    free_port_eventually(port).await;
+}
+
+// 上游明确拒绝（HTTP 4xx，如授权码无效）不是网络问题：重试没有意义，流程立刻按失败收尾
+#[tokio::test]
+async fn CodexOauth_ExchangeRejectedDoesNotRetry_019() {
+    let server = spawn_token_server(Box::new(|_, _| (400, json!({ "error": "invalid_grant" })))).await;
+    let dir = tempfile::tempdir().unwrap();
+    let manager = CodexOAuthManager::load(dir.path(), endpoints(&server.url));
+    let port = fresh_port();
+    let started = manager.start_browser_flow_at(CODEX_OAUTH_RISK_VERSION, port, Duration::from_secs(60)).await.unwrap();
+    let state = reqwest::Url::parse(&started.authorization_url).unwrap().query_pairs().find(|(k, _)| k == "state").unwrap().1.to_string();
+    http_client().get(format!("http://127.0.0.1:{port}/auth/callback")).query(&[("state", state.as_str()), ("code", "bad-code")]).send().await.unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let error = loop {
+        if let Err(e) = manager.poll_flow(&started.flow_id).await {
+            break e;
+        }
+        assert!(Instant::now() < deadline, "a rejected code must finish the flow promptly");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!(error.code, oauth::codes::TOKEN_EXCHANGE_FAILED);
+    assert_eq!(status_hits(&server.requests), 1, "a rejected exchange is not retried");
+    assert!(!manager.public_status().logged_in);
+    free_port_eventually(port).await;
 }
 
 // Unix：令牌文件 0600

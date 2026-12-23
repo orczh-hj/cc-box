@@ -717,6 +717,7 @@
   codexOauthLogout: 'Sign out',
   codexOauthLogoutConfirm: 'Sign out of ChatGPT? Providers that use ChatGPT subscription models will need a new sign-in to keep working.',
   codexOauthFlowPending: 'Sign-in in progress. Finish the authorization in your browser.',
+  codexOauthExchanging: 'Authorization received, connecting to OpenAI… (retries automatically; make sure your proxy is on)',
   codexOauthOpenLink: 'Open the authorization page',
   codexOauthOpenLinkFallback: 'Browser did not open? Open the authorization page here',
   codexOauthRemoteHint: 'You are on a remote page: copy the authorization link into a browser on the computer that runs CC-Box (the callback goes to a local port on that computer).',

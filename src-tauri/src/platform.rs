@@ -678,6 +678,121 @@ fn read_registry_path_extras(current_path: &str) -> Vec<String> {
     extras
 }
 
+// ---- 系统代理设置 ----
+
+/// 系统代理里的 https 代理地址（带协议前缀）。没开、读不到、PAC 脚本都返回 `None`。
+///
+/// 给出站网关用（`net::read_system_proxy_setting`）：reqwest 自己读系统代理会读进进程级缓存，
+/// Broker 启动后才打开的代理它看不见，所以由这里每次现读。
+/// Windows 直接读注册表而不起 `reg query` 子进程：调用方在 tokio 异步上下文里，`Command::output()` 会阻塞 worker
+#[cfg(target_os = "windows")]
+pub(crate) fn read_https_proxy() -> Option<String> {
+    const KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
+    let enabled = read_internet_setting_u32(KEY, "ProxyEnable") == Some(1);
+    let pac = read_internet_setting_string(KEY, "AutoConfigURL").is_some_and(|url| !url.trim().is_empty());
+    let server = read_internet_setting_string(KEY, "ProxyServer");
+    parse_windows_proxy_server(enabled, pac, server.as_deref())
+}
+
+/// `RegGetValueW`：直接按子键路径读一个值，不用 open / close。类型不对、不存在都返回 `None`
+#[cfg(target_os = "windows")]
+fn read_internet_setting_raw(key: &str, name: &str, expected_type: u32) -> Option<Vec<u8>> {
+    use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER};
+    let subkey: Vec<u16> = key.encode_utf16().chain(std::iter::once(0)).collect();
+    let value: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut size: u32 = 0;
+    // 第一次只问长度
+    let status = unsafe { RegGetValueW(HKEY_CURRENT_USER, subkey.as_ptr(), value.as_ptr(), expected_type, std::ptr::null_mut(), std::ptr::null_mut(), &mut size) };
+    if status != 0 || size == 0 {
+        return None;
+    }
+    let mut buffer = vec![0u8; size as usize];
+    let status = unsafe { RegGetValueW(HKEY_CURRENT_USER, subkey.as_ptr(), value.as_ptr(), expected_type, std::ptr::null_mut(), buffer.as_mut_ptr().cast(), &mut size) };
+    (status == 0).then_some(buffer)
+}
+
+#[cfg(target_os = "windows")]
+fn read_internet_setting_u32(key: &str, name: &str) -> Option<u32> {
+    use windows_sys::Win32::System::Registry::RRF_RT_REG_DWORD;
+    let bytes = read_internet_setting_raw(key, name, RRF_RT_REG_DWORD)?;
+    Some(u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?))
+}
+
+#[cfg(target_os = "windows")]
+fn read_internet_setting_string(key: &str, name: &str) -> Option<String> {
+    use windows_sys::Win32::System::Registry::RRF_RT_REG_SZ;
+    let bytes = read_internet_setting_raw(key, name, RRF_RT_REG_SZ)?;
+    let units: Vec<u16> = bytes.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
+    let text = String::from_utf16_lossy(&units);
+    Some(text.trim_end_matches('\0').trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// 非 Windows：读系统代理设置（mac 走 `scutil --proxy`）
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn read_https_proxy() -> Option<String> {
+    read_https_proxy_unix()
+}
+
+/// `Internet Settings` 里的三个值 → https 代理地址。
+/// `ProxyServer` 两种写法：`host:port`（所有协议同一个代理）；`http=a:1;https=b:2`（按协议，取 `https`，
+/// 没有就用 `http`）。开了 PAC（`AutoConfigURL`）时代理地址不固定，不猜；PAC 与手动代理同时开时系统以 PAC 为准
+pub(crate) fn parse_windows_proxy_server(enabled: bool, pac: bool, server: Option<&str>) -> Option<String> {
+    if !enabled || pac {
+        return None;
+    }
+    let server = server?.trim();
+    if server.is_empty() {
+        return None;
+    }
+    if !server.contains('=') {
+        return Some(format!("http://{server}"));
+    }
+    let entry = |scheme: &str| {
+        server.split(';').find_map(|pair| {
+            let (key, value) = pair.split_once('=')?;
+            (key.trim().eq_ignore_ascii_case(scheme)).then(|| value.trim().to_string()).filter(|v| !v.is_empty())
+        })
+    };
+    let address = entry("https").or_else(|| entry("http"))?;
+    if address.contains("://") {
+        Some(address)
+    } else {
+        Some(format!("http://{address}"))
+    }
+}
+
+/// mac：`scutil --proxy` 输出里的 HTTPSProxy / HTTPSProxyPort（内部字典缩进一致才认）。
+/// `HTTPSEnable` 为 0、没有 HTTPSProxy、输出形状不认识都返回 `None`
+pub(crate) fn parse_scutil_proxy(stdout: &str) -> Option<String> {
+    let value = |key: &str| -> Option<String> {
+        let line = stdout.lines().find(|l| l.trim_start().starts_with(&format!("{key} : ")))?;
+        line.trim_start().strip_prefix(&format!("{key} : ")).map(|v| v.trim().to_string())
+    };
+    if value("HTTPSEnable").as_deref() == Some("0") {
+        return None;
+    }
+    let host = value("HTTPSProxy")?;
+    let host = host.trim_matches('"');
+    if host.is_empty() {
+        return None;
+    }
+    match value("HTTPSProxyPort") {
+        Some(port) if !port.is_empty() => Some(format!("http://{host}:{port}")),
+        _ => Some(format!("http://{host}")),
+    }
+}
+
+#[cfg(unix)]
+fn read_https_proxy_unix() -> Option<String> {
+    let mut cmd = new_command("scutil");
+    cmd.args(["--proxy"]);
+    let output = cmd.output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    parse_scutil_proxy(&String::from_utf8_lossy(&output.stdout))
+}
+
 #[cfg(unix)]
 fn refresh_path_unix() {
     let shell =

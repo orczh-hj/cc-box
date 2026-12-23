@@ -57,6 +57,8 @@ export const useCodexOauthStore = defineStore('codex-oauth', () => {
     status.value = next
     // 流程已不在进行（登录成功 / 被拒绝 / 超时）：授权链接不再需要
     if (!next.flow) flowUrl.value = null
+    // 登录成功或开始了新流程：上一次失败的提示不再相关
+    if (next.loggedIn || next.flow) error.value = ''
   }
 
   async function load() {

@@ -54,7 +54,10 @@
         </template>
         <template v-else-if="codex?.status.flow || codex?.flowUrl">
           <div class="codex-pending-row">
-            <span class="codex-pending-text">{{ t('codexOauthFlowPending') }}</span>
+            <!-- 阶段换提示：等浏览器授权 / 授权已收到、正在连接 OpenAI（网络不通时后端自动重试） -->
+            <span class="codex-pending-text" :class="{ 'is-exchanging': exchanging }">
+              {{ t(exchanging ? 'codexOauthExchanging' : 'codexOauthFlowPending') }}
+            </span>
             <button class="btn-secondary-sm" @click="codex?.cancel()">{{ t('codexOauthCancelFlow') }}</button>
           </div>
           <!-- 远程页面：回调指向宿主机，授权链接要在那台电脑上打开；桌面端系统浏览器没自动打开时也从这里进 -->
@@ -608,6 +611,8 @@ async function fetchModelList() {
 
 // ---- ChatGPT 订阅：登录状态在 store 里（Broker 单点执行）；非 ChatGPT 的 Provider 不碰这个 store ----
 const codex = computed(() => (isCodex.value ? useCodexOauthStore() : null))
+/** 授权已收到、后端正在连接 OpenAI 换 token（旧桌面不带 phase，按「等授权」显示） */
+const exchanging = computed(() => codex.value?.status.flow?.phase === 'exchanging')
 const codexErrorText = computed(() => {
   const code = codex.value?.error
   if (!code) return ''
@@ -758,6 +763,11 @@ function handleSave() {
 .codex-pending-text {
   font-size: 13px;
   color: var(--text-primary);
+}
+
+/* 正在连接 OpenAI：蓝色强调，明确告诉用户「授权没白点，在等网络」 */
+.codex-pending-text.is-exchanging {
+  color: var(--accent-primary);
 }
 
 .auth-link {

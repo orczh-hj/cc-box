@@ -2275,6 +2275,20 @@
 - 步骤 4 成功：智谱仍走直连（日志里智谱主机没有换到代理），不出现之前的 SSL 握手失败
 - 步骤 5 两者都成功或按网络如实报错，不需要重启 CC-Box
 
+### Net_Gateway_ProxyTurnedOnAfterBrokerStart_001 — Broker 启动时代理关着，之后打开代理再登录 ChatGPT
+
+**前置（严格按顺序）**：系统代理**关闭**状态下启动 CC-Box（确认 Broker 是这时起的：日志里有 `=== CC-Box started ===` 与 `[broker] started`）；已有一个 ChatGPT 订阅（Codex）Provider，未登录。
+
+**步骤**：
+1. 打开 Clash Verge 系统代理（CC-Box 不重启）
+2. Codex Provider 点「登录 ChatGPT」，浏览器里完成授权
+3. 回到 CC-Box 看登录区块
+
+**预期**：
+- 回调一到，面板提示从「请在浏览器里完成授权」变成蓝色「已收到授权，正在连接 OpenAI…」
+- 几秒内登录成功，显示邮箱；日志里**没有**连续两次 `auth.openai.com: Proxy unreachable`
+- 对照（可选）：代理仍关着时登录 → 面板停在蓝色「正在连接 OpenAI…」并自动重试；此时打开代理，不用重新点登录、不用再过浏览器，自动完成
+
 ### Net_Gateway_McpAndMarket_001 — MCP 详情与推荐市场
 
 **步骤**：

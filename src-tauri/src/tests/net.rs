@@ -362,3 +362,127 @@ fn Net_Route_LegacyFileIsKept_014() {
     assert!(path.exists(), "the record now lives under the new file name");
     assert!(!legacy.exists(), "the old file is renamed, not left behind");
 }
+
+// ---------- 「经系统代理」的客户端必须真的经系统代理 ----------
+
+/// 起一个最小 HTTP 代理桩：收到 `CONNECT host:port` 就记一次命中并断开。
+/// 「经代理」的客户端会让计数 +1 并拿到建连类错误；「直连」的客户端对假域名解析不到，碰不到它
+async fn spawn_connect_counter() -> (u16, Arc<AtomicUsize>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let hits = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&hits);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else { break };
+            let counter = Arc::clone(&counter);
+            tokio::spawn(async move {
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf).await;
+                counter.fetch_add(1, Ordering::SeqCst);
+                let _ = stream.shutdown().await;
+            });
+        }
+    });
+    (port, hits)
+}
+
+/// 「系统代理开关」桩：`address` 是当前代理地址（`None` = 关着），测试中途可以改——模拟用户打开代理。
+/// 每读一次计数 +1，用来断言「重建时重读」而不是读进程级缓存
+#[derive(Clone, Default)]
+struct ProxySwitch {
+    reads: Arc<AtomicUsize>,
+    address: Arc<std::sync::Mutex<Option<String>>>,
+}
+
+impl ProxySwitch {
+    fn new() -> Self {
+        Self::default()
+    }
+    fn reader(&self) -> impl Fn() -> Option<String> + Send + Sync + 'static {
+        let reads = Arc::clone(&self.reads);
+        let address = Arc::clone(&self.address);
+        move || {
+            reads.fetch_add(1, Ordering::SeqCst);
+            address.lock().unwrap().clone()
+        }
+    }
+    fn turn_on(&self, address: impl Into<String>) {
+        *self.address.lock().unwrap() = Some(address.into());
+    }
+    fn reads(&self) -> usize {
+        self.reads.load(Ordering::SeqCst)
+    }
+}
+
+// 历史 bug（2026-12，ChatGPT 登录「已收到授权」却登录不上）：Broker 启动时系统代理是关的，
+// 之后用户打开代理再登录——授权码换 token 仍直连超时。根因：reqwest 把系统代理读进进程级
+// `Lazy` 静态量（`proxy.rs` 的 `SYS_PROXIES`），重建客户端拿到的还是启动时那份「没有代理」。
+// 「经系统代理」的客户端必须由我们自己读设置：读到地址就显式 `.proxy()`，读不到才 `.no_proxy()`。
+// 场景：启动时读不到代理；用户打开代理后的第一次请求，网关自己重建并重试，重试那一次必须经过代理
+#[tokio::test]
+async fn Net_ProxyClient_FollowsSystemProxyAfterItTurnsOn_013() {
+    let (proxy_port, hits) = spawn_connect_counter().await;
+    let switch = ProxySwitch::new();
+    // Broker 启动：系统代理关着
+    let gateway = Gateway::with_proxy_reader(None, switch.reader());
+
+    // 用户打开代理，然后登录
+    switch.turn_on(format!("http://127.0.0.1:{proxy_port}"));
+    let url = "https://auth.openai.com/oauth/token";
+    gateway.send(url, |client| client.post(url)).await.unwrap_err();
+    assert_eq!(hits.load(Ordering::SeqCst), 1, "after the proxy turns on, the retry after the rebuild goes through it");
+    assert!(switch.reads() >= 2, "the proxy address is read again on rebuild, not cached for the process (reads={})", switch.reads());
+}
+
+// 跟随重定向那一组（市场、MCP）走同一个构建办法：系统代理开了之后重建，同样真的经过代理
+#[tokio::test]
+async fn Net_ProxyClient_FollowingGroupFollowsSystemProxy_014() {
+    let (proxy_port, hits) = spawn_connect_counter().await;
+    let switch = ProxySwitch::new();
+    let gateway = Gateway::with_proxy_reader(None, switch.reader());
+
+    // 代理关着时先发一次：这一组的客户端在这里建立，读到的是「没有代理」
+    let url = "https://api.openai.com/v1/models";
+    gateway.send_following(url, |client| client.get(url)).await.unwrap_err();
+    assert_eq!(hits.load(Ordering::SeqCst), 0, "with the proxy off nothing reaches the proxy stub");
+    let reads_before = switch.reads();
+
+    switch.turn_on(format!("http://127.0.0.1:{proxy_port}"));
+    gateway.send_following(url, |client| client.get(url)).await.unwrap_err();
+    assert_eq!(hits.load(Ordering::SeqCst), 1, "the rebuilt following client goes through the proxy");
+    assert!(switch.reads() > reads_before, "the following group re-reads the setting on rebuild");
+}
+
+// 系统代理设置（Windows 注册表三个值）→ https 代理地址
+#[test]
+fn Net_ParseWindowsProxyServer_015() {
+    use crate::platform::parse_windows_proxy_server as parse;
+    // 没开 / 开了 PAC（地址不固定）/ 没填地址：都没有可用代理
+    assert_eq!(parse(false, false, Some("127.0.0.1:7890")), None);
+    assert_eq!(parse(true, true, Some("127.0.0.1:7890")), None, "PAC wins over a manual proxy");
+    assert_eq!(parse(true, false, Some("  ")), None);
+    assert_eq!(parse(true, false, None), None);
+    // 所有协议同一个代理
+    assert_eq!(parse(true, false, Some("127.0.0.1:33210")).as_deref(), Some("http://127.0.0.1:33210"));
+    // 按协议分开写：https 优先，没有 https 用 http；`socks=` 不当成 http 代理
+    assert_eq!(parse(true, false, Some("http=10.0.0.1:80;https=10.0.0.2:443")).as_deref(), Some("http://10.0.0.2:443"));
+    assert_eq!(parse(true, false, Some("http=10.0.0.1:80;socks=10.0.0.3:1080")).as_deref(), Some("http://10.0.0.1:80"));
+    assert_eq!(parse(true, false, Some("ftp=10.0.0.9:21")).as_deref(), None);
+    // 已带协议前缀的原样保留
+    assert_eq!(parse(true, false, Some("https=socks5://10.0.0.2:1080")).as_deref(), Some("socks5://10.0.0.2:1080"));
+}
+
+// mac `scutil --proxy` 输出 → https 代理地址
+#[test]
+fn Net_ParseScutilProxy_016() {
+    use crate::platform::parse_scutil_proxy as parse;
+    let enabled = "<dictionary> {\n  HTTPEnable : 1\n  HTTPProxy : 127.0.0.1\n  HTTPPort : 7890\n  HTTPSEnable : 1\n  HTTPSProxy : 127.0.0.1\n  HTTPSProxyPort : 7891\n}";
+    assert_eq!(parse(enabled).as_deref(), Some("http://127.0.0.1:7891"));
+    // 没开 https 代理 / 没有输出 / 只开了 http
+    assert_eq!(parse("<dictionary> {\n  HTTPSEnable : 0\n  HTTPSProxy : 127.0.0.1\n}"), None);
+    assert_eq!(parse(""), None);
+    assert_eq!(parse("<dictionary> {\n  HTTPEnable : 1\n  HTTPProxy : 127.0.0.1\n  HTTPPort : 7890\n}"), None);
+}
+

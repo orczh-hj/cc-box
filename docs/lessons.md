@@ -56,6 +56,8 @@
 | 列表看着没按时间排序：右侧「刚刚 / 1h」交错 | 排序是对的，错的是时间文字——`computed` 里直接取 `Date.now()`，它不是响应式依赖，条目的文字冻结在挂载那一刻；后加入的条目挂载时是「刚刚」就一直「刚刚」 | 相对时间依赖共享时钟 `useNowTick()`（30 秒一跳，最后一个使用者卸载时停表）。模板里直接调函数的写法（如首页 `formatTimeAgo`）会随组件重渲染重算，不属于这一类 |
 | 只在微信里终端字形缩成小点、格子大小正常，其他浏览器正常 | 微信 XWeb 内核（热更后）静默拒绝以空格开头的 `ctx.font`；addon-webgl 拼字体串 `${fontStyle} ${fontWeight}…` 非斜体时以空格开头，上下文停在默认 `10px sans-serif`；格子走 `measureText` 不受影响 | 构建期补丁给字体串补 `.trim()`（`scripts/lib/patch-xterm-font.ts`）；非法 `ctx.font` 不报错，靠回读判定。只在某个内置浏览器出现且突然出现，先怀疑内核热更而不是自己的近期改动。机制见 [docs/development.md](development.md)「xterm 字体串前导空格」 |
 | SVG 图标 CSS 旋转偏心摆动（刷新图标，Chromium 预览正常、mac WebKit 上歪） | Safari/WKWebView 对 SVG 元素的 CSS 旋转默认原点是画布左上角而非中心；Chromium 按边框盒中心转，本地预览复现不了——跨引擎的动画问题别只用 Chromium 验 | 动画尽量放在普通 HTML 元素上（`ProviderCard` 的刷新按钮整体旋转，HTML 元素各引擎都绕自身中心）；必须转 SVG 时显式 `transform-box: fill-box; transform-origin: center`（`MarketBrowser` 市场刷新图标同类修） |
+| 重建了 reqwest 客户端、重试还是不走系统代理（ChatGPT 登录「已收到授权」却登录不上；Broker 启动时代理关着、之后才打开） | reqwest 0.11 把系统代理（环境变量 + 系统设置）读进**进程级** `Lazy` 静态量（`proxy.rs` 的 `SYS_PROXIES`），`Client::builder()` 重建多少次拿到的都是第一次那份。「重建客户端 = 重读设置」这个前提在 reqwest 上不成立。线索：`rebuilt=true` 后仍失败、错误文本与直连一模一样、同机器上新起的进程却能通 | 代理地址自己读（`net::read_proxy_address`），显式 `.proxy()` / `.no_proxy()`。排查「只有长驻进程不行」时先对比**新起进程**走同一路径——通就说明是进程内缓存/状态，不是代码逻辑 |
+| 「一次性凭据 + 网络请求」的流程一失败就作废 | 授权码只能用一次，用户已经在浏览器确认过；网络抖一下就让人重来，体验上是「确认了但没反应」 | 网络类失败保留流程、退避重试到流程到期，并把「进行中」的阶段告诉前端（`flow.phase`）；上游明确拒绝（4xx）才立刻收尾 |
 
 ## 开发新功能
 

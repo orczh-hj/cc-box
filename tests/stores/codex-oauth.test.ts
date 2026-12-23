@@ -152,4 +152,35 @@ describe('codex-oauth store', () => {
     expect(api.codexOauthLogout).toHaveBeenCalledTimes(1)
     expect(store.status).toEqual(SIGNED_OUT)
   })
+
+  // 授权已收到、后端正在连接 OpenAI 换 token：轮询拿到的流程带 phase=exchanging，
+  // 轮询继续（流程还在）、授权链接保留——面板据此显示「正在连接 OpenAI」而不是「请在浏览器授权」
+  it('CodexOauth_ExchangingPhase_008', async () => {
+    api.codexOauthStart.mockResolvedValue({ flowId: 'flow-1', authorizationUrl: 'https://auth.openai.com/oauth/authorize?state=s', expiresAtMs: 2 })
+    api.codexOauthGetStatus.mockResolvedValue({ ...SIGNED_OUT, flow: FLOW })
+    api.codexOauthPoll.mockResolvedValue({ ...SIGNED_OUT, flow: { ...FLOW, phase: 'exchanging' } })
+    const store = useCodexOauthStore()
+    await store.start(1)
+
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(store.status.flow?.phase).toBe('exchanging')
+    expect(store.isPolling).toBe(true)
+    expect(store.flowUrl).toBe('https://auth.openai.com/oauth/authorize?state=s')
+  })
+
+  // 上一次登录失败的错误码，在登录成功或开始新流程后不再残留（错误只在「没登录、没流程」时才有意义）
+  it('CodexOauth_ErrorClearedOnSuccessOrNewFlow_009', async () => {
+    const store = useCodexOauthStore()
+    store.error = 'codex_oauth.network_error'
+
+    // 仍未登录、没有流程：错误保留（这就是失败后的展示态）
+    api.codexOauthGetStatus.mockResolvedValueOnce(SIGNED_OUT)
+    await store.load()
+    expect(store.error).toBe('codex_oauth.network_error')
+
+    // 登录成功：清掉
+    api.codexOauthGetStatus.mockResolvedValueOnce(LOGGED_IN)
+    await store.load()
+    expect(store.error).toBe('')
+  })
 })

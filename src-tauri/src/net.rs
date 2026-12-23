@@ -186,25 +186,94 @@ enum Redirect {
     Follow,
 }
 
-fn build_client(proxy: bool, redirect: Redirect, connect_timeout: Duration) -> reqwest::Client {
+/// 「经系统代理」那一组客户端的构建办法：每次（重）建都调一次 `reader` 拿代理地址。
+/// 生产传 [`read_proxy_address`]；测试注入自己的办法（`Net_ProxyClient_FollowsSystemProxyAfterItTurnsOn_013`）
+///
+/// **不能让 reqwest 自己读系统代理**：它把环境变量与系统设置一起读进进程级 `Lazy` 静态量
+/// （reqwest 0.11 `proxy.rs` 的 `SYS_PROXIES`），整个进程只读一次。Broker 启动时代理关着，之后用户
+/// 打开代理，重建出来的客户端拿到的还是「没有代理」——ChatGPT 登录时授权码换 token 直连超时，
+/// 界面只看到「已收到授权」却登录不上。所以地址由我们读，重建就重读；读到地址才显式走代理，
+/// 读不到就显式直连（两种情况都不让 reqwest 再去碰那份缓存）
+fn proxy_factories(
+    reader: Arc<dyn Fn() -> Option<String> + Send + Sync>,
+) -> Arc<dyn Fn(Redirect) -> ClientFactory + Send + Sync> {
+    Arc::new(move |redirect: Redirect| {
+        let proxy_setting = ProxySetting::Read(Arc::clone(&reader));
+        Arc::new(move || build_client(proxy_setting.clone(), redirect, PROXY_CONNECT_TIMEOUT)) as ClientFactory
+    })
+}
+
+/// 客户端的代理从哪来：`Off` = 显式直连；`Read` = 每次构建时问一次 `reader`
+#[derive(Clone)]
+enum ProxySetting {
+    Off,
+    Read(Arc<dyn Fn() -> Option<String> + Send + Sync>),
+}
+
+/// 代理地址，优先级与 reqwest 自己读时一致：环境变量（`HTTPS_PROXY` / `https_proxy`，其次 `ALL_PROXY`）优先，
+/// 其次系统代理设置。只认 https 那一组：这个客户端只用于对外 https 请求
+pub(crate) fn read_proxy_address() -> Option<String> {
+    ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
+        .iter()
+        .find_map(|name| std::env::var(name).ok().filter(|value| !value.trim().is_empty()))
+        .or_else(read_system_proxy_setting)
+}
+
+/// 系统代理设置里的 https 代理地址。没开、读不到、PAC 脚本（地址不固定）都返回 `None`
+pub(crate) fn read_system_proxy_setting() -> Option<String> {
+    crate::platform::read_https_proxy().map(|address| {
+        if address.contains("://") {
+            address
+        } else {
+            format!("http://{address}")
+        }
+    })
+}
+
+/// 把代理设置应用到客户端构建器上：直连 / 显式代理 / 地址非法按直连
+fn apply_proxy_setting(builder: reqwest::ClientBuilder, proxy: ProxySetting) -> reqwest::ClientBuilder {
+    let address = match proxy {
+        ProxySetting::Off => None,
+        ProxySetting::Read(reader) => reader(),
+    };
+    match address {
+        None => builder.no_proxy(),
+        // 读到了地址但不是合法代理（设置被写坏）：当没有代理
+        Some(address) => match reqwest::Proxy::all(&address) {
+            Ok(proxy) => builder.proxy(proxy),
+            Err(e) => {
+                log::warn!("[net] ignoring invalid proxy address: {e}");
+                builder.no_proxy()
+            }
+        },
+    }
+}
+
+fn build_client(proxy: ProxySetting, redirect: Redirect, connect_timeout: Duration) -> reqwest::Client {
     let policy = match redirect {
         Redirect::None => reqwest::redirect::Policy::none(),
         Redirect::Follow => reqwest::redirect::Policy::default(),
     };
-    let mut builder = reqwest::Client::builder().redirect(policy).connect_timeout(connect_timeout);
-    if !proxy {
-        builder = builder.no_proxy();
-    }
-    builder.build().expect("build an HTTP client")
+    let builder = reqwest::Client::builder().redirect(policy).connect_timeout(connect_timeout);
+    apply_proxy_setting(builder, proxy).build().expect("build an HTTP client")
 }
 
-fn build_blocking_client(proxy: bool, connect_timeout: Duration) -> reqwest::blocking::Client {
+fn build_blocking_client(proxy: ProxySetting, connect_timeout: Duration) -> reqwest::blocking::Client {
     let mut builder = reqwest::blocking::Client::builder()
         .redirect(reqwest::redirect::Policy::default())
         .connect_timeout(connect_timeout);
-    if !proxy {
-        builder = builder.no_proxy();
-    }
+    // 与 `apply_proxy_setting` 同规则；`blocking::ClientBuilder` 是另一个类型，无法共用那个函数
+    let address = match proxy {
+        ProxySetting::Off => None,
+        ProxySetting::Read(reader) => reader(),
+    };
+    builder = match address {
+        None => builder.no_proxy(),
+        Some(address) => match reqwest::Proxy::all(&address) {
+            Ok(proxy) => builder.proxy(proxy),
+            Err(_) => builder.no_proxy(),
+        },
+    };
     builder.build().expect("build a blocking HTTP client")
 }
 
@@ -219,7 +288,7 @@ struct Clients {
 impl Clients {
     fn new(redirect: Redirect, proxy_factory: ClientFactory) -> Self {
         Self {
-            direct: build_client(false, redirect, DIRECT_CONNECT_TIMEOUT),
+            direct: build_client(ProxySetting::Off, redirect, DIRECT_CONNECT_TIMEOUT),
             proxy: Mutex::new(ProxyClientPool::new(move || proxy_factory())),
         }
     }
@@ -262,21 +331,16 @@ pub fn global() -> Arc<Gateway> {
 /// 同步调用方（市场、依赖安装）原来都是跟随重定向的，这里也跟随
 static BLOCKING: LazyLock<(reqwest::blocking::Client, Mutex<ProxyClientPool<reqwest::blocking::Client>>)> = LazyLock::new(|| {
     (
-        build_blocking_client(false, DIRECT_CONNECT_TIMEOUT),
-        Mutex::new(ProxyClientPool::new(|| build_blocking_client(true, PROXY_CONNECT_TIMEOUT))),
+        build_blocking_client(ProxySetting::Off, DIRECT_CONNECT_TIMEOUT),
+        Mutex::new(ProxyClientPool::new(|| {
+            build_blocking_client(ProxySetting::Read(Arc::new(read_proxy_address)), PROXY_CONNECT_TIMEOUT)
+        })),
     )
 });
 
-fn production_proxy_factory(redirect: Redirect) -> ClientFactory {
-    Arc::new(move || build_client(true, redirect, PROXY_CONNECT_TIMEOUT))
-}
-
 impl Gateway {
     pub(crate) fn new(routes_path: Option<PathBuf>) -> Self {
-        Self::build(
-            routes_path,
-            Arc::new(|redirect: Redirect| production_proxy_factory(redirect)),
-        )
+        Self::build(routes_path, proxy_factories(Arc::new(read_proxy_address)))
     }
 
     /// 测试用：`proxy_factory` 按「是否跟随重定向」给出「经系统代理」客户端的构建办法，每次重建都会重新调用
@@ -290,6 +354,21 @@ impl Gateway {
             routes_path,
             Arc::new(move |_redirect: Redirect| Arc::clone(&proxy_factory) as ClientFactory),
         )
+    }
+
+    /// 测试用：与生产完全相同的客户端构建，只把「读代理地址」换成 `reader`（生产是 `read_proxy_address`）
+    #[cfg(test)]
+    pub(crate) fn with_proxy_reader(
+        routes_path: Option<PathBuf>,
+        reader: impl Fn() -> Option<String> + Send + Sync + 'static,
+    ) -> Self {
+        Self::build(routes_path, proxy_factories(Arc::new(reader)))
+    }
+
+    /// 测试用：重建「跟随重定向」那一组的系统代理客户端（`send_following` 的路径）。返回是否真的重建了
+    #[cfg(test)]
+    pub(crate) fn rebuild_following_proxy(&self) -> bool {
+        self.following().rebuild_proxy()
     }
 
     fn build(

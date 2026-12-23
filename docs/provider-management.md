@@ -392,6 +392,7 @@ ProviderEditPanel 的 `jsonContent` 持有当前展示内容：
 - 授权链接的参数与 cc-switch 逐个一致（client_id、scope、回调地址、`codex_cli_simplified_flow=true` 等）；浏览器里要登录、点授权由 OpenAI 决定，没有能再省的做法。回调页文案中英各一行（浏览器语言未知）
 - 后端不打开浏览器，只返回授权链接：桌面端前端 `window.open`；远程 Web UI 只展示链接并提示在**宿主机**浏览器打开（回调是宿主机的 localhost）
 - 1455 被占 → `codex_oauth.callback_port_busy`，不换端口；流程 15 分钟过期；回调严格校验 state、只消费一次；用户拒绝 → `codex_oauth.denied`
+- **换 token 网络不通不作废流程**：授权码只能用一次、用户已在浏览器确认过，一失败就作废等于让人白确认一遍。回调一到就把公开状态的 `flow.phase` 标成 `exchanging`（面板显示「已收到授权，正在连接 OpenAI…」，而不是继续写「请在浏览器授权」），之后遇到 `network_error` 每 3 秒重试到流程到期；上游明确拒绝（4xx）不是网络问题，立刻按 `token_exchange_failed` 收尾。取消 / 被新登录顶掉会中止重试。守卫测试 `CodexOauth_ExchangeRetriesWhileNetworkIsDown_018` / `_019`。典型触发场景是 Broker 启动时系统代理关着、之后才打开（见 [network.md](network.md)「规则 4」）
 - 落盘 `~/.cc-box/codex_oauth_auth.json`（Unix 0600）：本地账号 UUID、工作区 ID、邮箱、refresh token、id token、`protection: "plain"`；**access token 只在内存**。退出登录清令牌、保留账号 UUID
 - 刷新：距过期不足 60 秒刷新，持锁单飞；只有 HTTP 401 / `invalid_grant` / `refresh_token_expired` / `refresh_token_reused` / `refresh_token_invalidated` 标 `needs_relogin`，429 / 5xx / 网络错误保留登录
 - 任何令牌、授权码、PKCE verifier 都不进公开状态、IPC、事件、日志与错误详情
