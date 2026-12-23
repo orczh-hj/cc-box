@@ -55,6 +55,7 @@
 | 远程首页「近期会话」的运行中会话显示项目名，进终端页后才变回会话名 | 服务端 `RemoteSession.name` 只来自内存镜像 `display_name`（仅显式重命名/hook `session_title` 才写，普通会话为 None）；前端 `adoptRemoteSessions` 回退项目名写进 `tab.name`，再靠另一份缓存 `historyCacheMap` 加载后 backfill 补救——同一信息两份状态各自补，时序对不齐 | 服务端在 `sessions.list` 唯一组装点 `merged_session_list` 按 transcript 一次解析（`store::resolve_session_name`），前端只取 `RemoteSession.name`，删掉历史缓存这条名源与 backfill；复现测试用 `CLAUDE_CONFIG_DIR` 临时目录造 transcript 走生产 `SessionsList` 路径 |
 | 列表看着没按时间排序：右侧「刚刚 / 1h」交错 | 排序是对的，错的是时间文字——`computed` 里直接取 `Date.now()`，它不是响应式依赖，条目的文字冻结在挂载那一刻；后加入的条目挂载时是「刚刚」就一直「刚刚」 | 相对时间依赖共享时钟 `useNowTick()`（30 秒一跳，最后一个使用者卸载时停表）。模板里直接调函数的写法（如首页 `formatTimeAgo`）会随组件重渲染重算，不属于这一类 |
 | 只在微信里终端字形缩成小点、格子大小正常，其他浏览器正常 | 微信 XWeb 内核（热更后）静默拒绝以空格开头的 `ctx.font`；addon-webgl 拼字体串 `${fontStyle} ${fontWeight}…` 非斜体时以空格开头，上下文停在默认 `10px sans-serif`；格子走 `measureText` 不受影响 | 构建期补丁给字体串补 `.trim()`（`scripts/lib/patch-xterm-font.ts`）；非法 `ctx.font` 不报错，靠回读判定。只在某个内置浏览器出现且突然出现，先怀疑内核热更而不是自己的近期改动。机制见 [docs/development.md](development.md)「xterm 字体串前导空格」 |
+| SVG 图标 CSS 旋转偏心摆动（刷新图标，Chromium 预览正常、mac WebKit 上歪） | Safari/WKWebView 对 SVG 元素的 CSS 旋转默认原点是画布左上角而非中心；Chromium 按边框盒中心转，本地预览复现不了——跨引擎的动画问题别只用 Chromium 验 | 动画尽量放在普通 HTML 元素上（`ProviderCard` 的刷新按钮整体旋转，HTML 元素各引擎都绕自身中心）；必须转 SVG 时显式 `transform-box: fill-box; transform-origin: center`（`MarketBrowser` 市场刷新图标同类修） |
 
 ## 开发新功能
 

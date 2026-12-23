@@ -305,8 +305,9 @@ function onUsageClick() {
 }
 
 .usage-refresh svg {
-  width: 13px;
-  height: 13px;
+  /* 偶数尺寸：flex 居中的偏移是整数像素，避免半像素光栅化让旋转看着略微偏心 */
+  width: 12px;
+  height: 12px;
 }
 
 @media (hover: hover) {
@@ -315,7 +316,9 @@ function onUsageClick() {
   }
 }
 
-.usage-refresh.spinning svg {
+/* 旋转作用在按钮（普通 HTML 元素，所有引擎都绕自身中心转）而不是 svg：
+   Safari/WKWebView 对 svg 的 CSS 旋转默认原点是画布左上角，会偏心摆动 */
+.usage-refresh.spinning {
   animation: usage-refresh-spin 0.9s linear infinite;
 }
 

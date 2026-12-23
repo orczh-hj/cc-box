@@ -915,8 +915,12 @@ onUnmounted(() => {
   cursor: default;
 }
 
+/* transform-box/origin 显式指到图形包围盒中心：Safari/WKWebView 对 svg 的 CSS
+   旋转默认原点是画布左上角，会偏心摆动（与 ProviderCard 的刷新图标同类问题） */
 .icon-btn.spinning svg {
   animation: spin 0.9s linear infinite;
+  transform-box: fill-box;
+  transform-origin: center;
 }
 
 @keyframes spin {
