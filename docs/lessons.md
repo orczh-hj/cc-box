@@ -28,6 +28,7 @@
 - **「同一条命令在 CC-Box 里失败、在终端里成功」：把失败进程的真实环境搬出来，只换一个变量做对照**：市场添加报 `Command 'git' not found or is in an unsafe location`，PATH 和 git 都正常，按报错字面查「git 在哪」没有出路。做法：读失败进程的环境块和 cwd（只读 PEB），原样灌给一次等价调用，先确认这样**不复现**，再逐个变量对照（这次换 cwd 一轮就定：主目录复现、项目目录不复现）。报错文案的判定逻辑从 `claude.exe` 里抽 JS 读（`dd` 定位字符串偏移），比猜它的查找规则可靠。机制与修法见 [docs/extensions.md](extensions.md)「CLI 输出实时呈现」。
 - **PowerShell 下发布命令绕过 npm 直接调 node**：`npm run release -- --bump patch --notes '...'` 经 PowerShell 时 `--bump` / `--notes` 被 npm 吞掉、带空格的 notes 被拆散（报「需要指定 --bump」），用 `node scripts/release.js --bump patch --notes '...'` 传参干净。skill 里的 npm 写法是给 bash 的。
 - **代码注释和手测条目里对第三方库行为的断言，按当前版本核实**：阅读器横向滚动的根因是注释写着「长公式由 KaTeX 自带的 `.katex-display`（`overflow-x: auto`）滚动」，据此容器没开滚动——katex 0.19.1 的样式表里没有任何 `overflow-x` 规则（行内公式则是 0.19 起自己会在运算符处折行）。同一缺陷还被手测条目写成「只有公式长到溢出时才有横向滚动条」的预期。排查时直接在 `node_modules/<库>/dist/*.css` 和构建产物里搜那条规则，再用真实组件渲染量 `scrollWidth`（临时 Vite 入口挂载组件 + Playwright 手机视口，别手抄 scoped CSS）。
+- **全量测试偶发红、单跑稳定绿，先按「并行窗口竞争」排查再谈代码回归**（2026-12，`ProxyServer_PortLifecycle_009` 发布前两次全量红、单跑绿、第三次全量又全绿）：该测试故意探测端口生命周期（squatter 占住持久化端口 → 期望启动被拒 → 释放后重启复用同端口），释放与重启之间有窗口，并行测试或本机真实 CC-Box 的 provider-proxy 恰好绑走同端口就翻车。判断依据是「同一测试、失败点在端口绑定、三次运行结果不稳定」——这是环境竞争不是回归，不阻塞发布，报告里写明即可；发布前全量再跑一次取绿作为基线。
 
 ### 常见根因类型（排查时先对照）
 
