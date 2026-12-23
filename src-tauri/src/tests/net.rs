@@ -474,15 +474,18 @@ fn Net_ParseWindowsProxyServer_015() {
     assert_eq!(parse(true, false, Some("https=socks5://10.0.0.2:1080")).as_deref(), Some("socks5://10.0.0.2:1080"));
 }
 
-// mac `scutil --proxy` 输出 → https 代理地址
+// mac `scutil --proxy` 输出 → https 代理地址。样例是 mac 测试机（Clash Verge）的**原样输出**：
+// 端口的键名是 `HTTPSPort`（不是 `HTTPSProxyPort`——曾凭印象写错，解析出没有端口的地址，
+// 连到 80 端口被拒，ChatGPT 登录一直停在「正在连接」）
 #[test]
 fn Net_ParseScutilProxy_016() {
     use crate::platform::parse_scutil_proxy as parse;
-    let enabled = "<dictionary> {\n  HTTPEnable : 1\n  HTTPProxy : 127.0.0.1\n  HTTPPort : 7890\n  HTTPSEnable : 1\n  HTTPSProxy : 127.0.0.1\n  HTTPSProxyPort : 7891\n}";
-    assert_eq!(parse(enabled).as_deref(), Some("http://127.0.0.1:7891"));
+    let real = "<dictionary> {\n  ExceptionsList : <array> {\n    0 : 127.0.0.1\n    1 : 192.168.0.0/16\n    2 : localhost\n    3 : *.local\n    4 : <local>\n  }\n  HTTPEnable : 1\n  HTTPPort : 33210\n  HTTPProxy : 127.0.0.1\n  HTTPSEnable : 1\n  HTTPSPort : 33210\n  HTTPSProxy : 127.0.0.1\n  ProxyAutoConfigEnable : 0\n  SOCKSEnable : 1\n  SOCKSPort : 33210\n  SOCKSProxy : 127.0.0.1\n}";
+    assert_eq!(parse(real).as_deref(), Some("http://127.0.0.1:33210"));
     // 没开 https 代理 / 没有输出 / 只开了 http
-    assert_eq!(parse("<dictionary> {\n  HTTPSEnable : 0\n  HTTPSProxy : 127.0.0.1\n}"), None);
+    assert_eq!(parse("<dictionary> {\n  HTTPSEnable : 0\n  HTTPSProxy : 127.0.0.1\n  HTTPSPort : 7890\n}"), None);
     assert_eq!(parse(""), None);
     assert_eq!(parse("<dictionary> {\n  HTTPEnable : 1\n  HTTPProxy : 127.0.0.1\n  HTTPPort : 7890\n}"), None);
+    // 有主机没有端口：拼不出可用地址，宁可不走代理（不是连到 80）
+    assert_eq!(parse("<dictionary> {\n  HTTPSEnable : 1\n  HTTPSProxy : 127.0.0.1\n}"), None);
 }
-

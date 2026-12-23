@@ -24,7 +24,7 @@
 3. **没记过的** → 先直连（建连 6 秒不通就换），所以默认按「国内直连」处理；「必须走代理」清单里的主机没记过时**只走代理**，不用先等直连超时
 4. **经代理那条连不上** → 重读系统代理、重建「代理」客户端，只用它再试一次（2 秒节流）
 
-「经系统代理」的地址由网关**自己读**（`read_proxy_address`，每次建客户端都读）：先环境变量（`HTTPS_PROXY` / `https_proxy`，其次 `ALL_PROXY`），再系统代理设置（Windows 读注册表 `Internet Settings`、mac 跑 `scutil --proxy`，`platform::read_https_proxy`）；读到就显式 `.proxy()`，读不到就显式 `.no_proxy()`。**不要让 reqwest 自己读系统代理**：它把结果缓存在进程级静态量里，整个进程只读一次，重建客户端也不会重读（踩坑见上表）。开了 PAC 的系统代理地址不固定，按「没有代理」处理。守卫测试 `Net_ProxyClient_FollowsSystemProxyAfterItTurnsOn_013`。
+「经系统代理」的地址由网关**自己读**（`read_proxy_address`，每次建客户端都读）：先环境变量（`HTTPS_PROXY` / `https_proxy`，其次 `ALL_PROXY`），再系统代理设置（Windows 读注册表 `Internet Settings`、mac 跑 `scutil --proxy`，`platform::read_https_proxy`）；读到就显式 `.proxy()`，读不到就显式 `.no_proxy()`。**不要让 reqwest 自己读系统代理**：它把结果缓存在进程级静态量里，整个进程只读一次，重建客户端也不会重读（踩坑见上表）。开了 PAC 的系统代理地址不固定，按「没有代理」处理。mac 的 `scutil --proxy` 里 HTTPS 代理的端口键名是 `HTTPSPort`（不是 `HTTPSProxyPort`）；读出来缺主机或端口不是数字一律按「没有代理」，不拼半截地址。`scutil` 在子线程里跑、2 秒超时，卡住不影响建客户端。守卫测试 `Net_ProxyClient_FollowsSystemProxyAfterItTurnsOn_013` / `Net_ParseWindowsProxyServer_015` / `Net_ParseScutilProxy_016`（夹具是 mac 真实输出）。
 5. **「连不上」只认建连阶段的失败**：域名解析不了、连接被拒、建连超时（直连 6 秒、代理 10 秒）。请求已经发出去才失败的错误（调用方设的总超时、对端断开、HTTP 状态、读响应体）原样返回，**不换路重发**——对话请求重发会重复计费。守卫测试 `Net_Gateway_NoResendAfterRequestSent_011`
 
 「必须走代理」清单是代码里的常量 `ALWAYS_PROXY_HOSTS`：`chatgpt.com`、`auth.openai.com`、`api.openai.com`、`generativelanguage.googleapis.com`。没有设置项；加新域名改这个数组。系统代理没配时「代理」那条路本身就是直连（TUN 模式、海外网络），照样能通。注意代价：环境里残留一个已死的系统代理、而这些主机其实能直连时（海外网络），没记录的主机每笔都失败、不回退直连。

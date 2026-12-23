@@ -5,6 +5,7 @@
 
 use std::path::Path;
 use std::process::Command;
+use std::time::Duration;
 
 // ---- 1. Command 装饰 ----
 
@@ -761,36 +762,44 @@ pub(crate) fn parse_windows_proxy_server(enabled: bool, pac: bool, server: Optio
     }
 }
 
-/// mac：`scutil --proxy` 输出里的 HTTPSProxy / HTTPSProxyPort（内部字典缩进一致才认）。
-/// `HTTPSEnable` 为 0、没有 HTTPSProxy、输出形状不认识都返回 `None`
+/// mac：`scutil --proxy` 输出里的 `HTTPSProxy` + `HTTPSPort`（键名就是这两个，别凭印象写）。
+/// `HTTPSEnable` 为 0、没有 HTTPSProxy、没有端口、输出形状不认识都返回 `None`——
+/// 没有端口的地址会连到 80 被拒，不如不走代理
 pub(crate) fn parse_scutil_proxy(stdout: &str) -> Option<String> {
     let value = |key: &str| -> Option<String> {
         let line = stdout.lines().find(|l| l.trim_start().starts_with(&format!("{key} : ")))?;
-        line.trim_start().strip_prefix(&format!("{key} : ")).map(|v| v.trim().to_string())
+        line.trim_start().strip_prefix(&format!("{key} : ")).map(|v| v.trim().trim_matches('"').to_string())
     };
     if value("HTTPSEnable").as_deref() == Some("0") {
         return None;
     }
-    let host = value("HTTPSProxy")?;
-    let host = host.trim_matches('"');
-    if host.is_empty() {
-        return None;
-    }
-    match value("HTTPSProxyPort") {
-        Some(port) if !port.is_empty() => Some(format!("http://{host}:{port}")),
-        _ => Some(format!("http://{host}")),
-    }
+    let host = value("HTTPSProxy").filter(|host| !host.is_empty())?;
+    let port = value("HTTPSPort").filter(|port| !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()))?;
+    Some(format!("http://{host}:{port}"))
 }
 
 #[cfg(unix)]
 fn read_https_proxy_unix() -> Option<String> {
-    let mut cmd = new_command("scutil");
-    cmd.args(["--proxy"]);
-    let output = cmd.output().ok()?;
-    if !output.status.success() {
-        return None;
+    // 在独立线程里跑并限时：调用方在 tokio worker 上（客户端构建闭包是同步的），
+    // scutil 挂住时不能把 Broker 的运行时一起拖住。本机调用通常几十毫秒
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut cmd = new_command("scutil");
+        cmd.args(["--proxy"]);
+        let parsed = cmd
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| parse_scutil_proxy(&String::from_utf8_lossy(&output.stdout)));
+        let _ = tx.send(parsed);
+    });
+    match rx.recv_timeout(Duration::from_secs(2)) {
+        Ok(parsed) => parsed.flatten(),
+        Err(_) => {
+            log::warn!("[net] scutil --proxy did not answer in time; treating the system proxy as off");
+            None
+        }
     }
-    parse_scutil_proxy(&String::from_utf8_lossy(&output.stdout))
 }
 
 #[cfg(unix)]
