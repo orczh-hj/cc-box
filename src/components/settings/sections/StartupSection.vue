@@ -70,7 +70,16 @@
     <div class="env-section">
       <div class="env-header">
         <div>
-          <h2 class="section-heading" style="margin-bottom: 4px">{{ t('envVars') }}</h2>
+          <h2 class="section-heading" style="margin-bottom: 4px">
+            {{ t('envVars') }}
+            <button
+              class="env-help-btn"
+              :title="t('viewDocs')"
+              @click="openExternal('https://ccbox.orczh.top/reference.html#/reference/env-vars')"
+            >
+              <img src="@/assets/icons/help.svg" :alt="t('viewDocs')" />
+            </button>
+          </h2>
           <p class="section-desc" style="margin-bottom: 0">
             {{ t('envVarsDesc') }}
           </p>
@@ -131,7 +140,7 @@
 import { ref, reactive, watch, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore, DEFAULT_CLAUDE_ENV_VARS } from '@/stores/app'
-import { isTauriEnv } from '@/api/platform'
+import { isTauriEnv, openExternal } from '@/api/platform'
 import { getRemoteStatus, setBrokerAutostart, getCheckResults, getInstalledClaudeVersion, getClaudeConfigDir } from '@/api/tauri'
 import { uiConfirm } from '@/composables/useConfirm'
 
@@ -462,6 +471,21 @@ function handleReset() {
   justify-content: space-between;
   margin-bottom: 16px;
 }
+
+/* 环境变量标题旁的文档 ? 图标 */
+.env-help-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  margin-left: 6px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  opacity: 0.6;
+  vertical-align: -3px;
+}
+.env-help-btn:hover { opacity: 1; }
+.env-help-btn img { width: 14px; height: 14px; display: block; }
 
 .reset-btn {
   padding: 6px 14px;

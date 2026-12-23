@@ -2,7 +2,16 @@
   <div class="common-panel">
     <div class="panel-header">
       <button class="back-btn" @click="$emit('close')">&#8592; {{ t('back') }}</button>
-      <span class="panel-title">{{ t('commonConfigTitle') }}</span>
+      <span class="panel-title">
+        {{ t('commonConfigTitle') }}
+        <button
+          class="panel-help-btn"
+          :title="t('viewDocs')"
+          @click="openExternal('https://ccbox.orczh.top/reference.html#/configuration/settings/settings-reference')"
+        >
+          <img src="@/assets/icons/help.svg" :alt="t('viewDocs')" />
+        </button>
+      </span>
     </div>
 
     <div class="panel-body">
@@ -47,6 +56,7 @@ import { oneDark } from '@codemirror/theme-one-dark'
 import { linter } from '@codemirror/lint'
 import { EditorView } from '@codemirror/view'
 import { useAppStore } from '@/stores/app'
+import { openExternal } from '@/api/platform'
 import type { CommonConfig } from '@/types/provider'
 
 const { t } = useI18n()
@@ -175,6 +185,21 @@ function handleSave() {
   font-weight: 600;
   color: var(--text-primary);
 }
+
+/* 标题旁的文档 ? 图标 */
+.panel-help-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  margin-left: 6px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  opacity: 0.6;
+  vertical-align: -3px;
+}
+.panel-help-btn:hover { opacity: 1; }
+.panel-help-btn img { width: 14px; height: 14px; display: block; }
 
 .panel-body {
   flex: 1;
