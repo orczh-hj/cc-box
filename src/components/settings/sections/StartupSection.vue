@@ -70,7 +70,7 @@
     <div class="env-section">
       <div class="env-header">
         <div>
-          <h2 class="section-heading" style="margin-bottom: 4px">
+          <h2 class="section-heading env-heading" style="margin-bottom: 4px">
             {{ t('envVars') }}
             <button
               class="env-help-btn"
@@ -472,17 +472,20 @@ function handleReset() {
   margin-bottom: 16px;
 }
 
-/* 环境变量标题旁的文档 ? 图标 */
+/* 环境变量标题旁的文档 ? 图标：标题行 flex 居中对齐 */
+.env-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
 .env-help-btn {
   display: inline-flex;
   align-items: center;
   padding: 0;
-  margin-left: 6px;
   border: none;
   background: transparent;
   cursor: pointer;
   opacity: 0.6;
-  vertical-align: -3px;
 }
 .env-help-btn:hover { opacity: 1; }
 .env-help-btn img { width: 14px; height: 14px; display: block; }

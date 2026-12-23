@@ -184,6 +184,9 @@ function handleSave() {
   font-size: 15px;
   font-weight: 600;
   color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 /* 标题旁的文档 ? 图标 */
@@ -191,12 +194,10 @@ function handleSave() {
   display: inline-flex;
   align-items: center;
   padding: 0;
-  margin-left: 6px;
   border: none;
   background: transparent;
   cursor: pointer;
   opacity: 0.6;
-  vertical-align: -3px;
 }
 .panel-help-btn:hover { opacity: 1; }
 .panel-help-btn img { width: 14px; height: 14px; display: block; }
