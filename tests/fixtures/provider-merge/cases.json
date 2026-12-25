@@ -18,6 +18,14 @@
       }
     },
     {
+      "name": "top-level-scalar-provider-wins",
+      "commonEnabled": true,
+      "common": { "effortLevel": "high", "model": "common-model", "verbose": true },
+      "overrides": { "effortLevel": "low", "model": "prov-model", "verbose": false },
+      "meta": { "commonConfigEnabled": true },
+      "effective": { "effortLevel": "low", "model": "prov-model", "verbose": false }
+    },
+    {
       "name": "provider-disables-common",
       "commonEnabled": true,
       "common": { "env": { "X": "1" } },

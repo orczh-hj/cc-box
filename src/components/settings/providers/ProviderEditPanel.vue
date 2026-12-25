@@ -243,7 +243,7 @@ import { isTauriEnv, openExternal } from '@/api/platform'
 import { PROVIDER_API_FORMATS, normalizeApiFormat } from '@/config/providerApiFormats'
 import { CODEX_OAUTH_RISK_VERSION } from '@/config/codexOauth'
 import { providerErrorKey, providerErrorText } from '@/utils/provider-errors'
-import type { Provider, CommonConfig } from '@/types/provider'
+import type { Provider, CommonConfig, ProviderMeta } from '@/types/provider'
 import {
   resolveEffective,
   diffAgainstCommon,
@@ -382,13 +382,22 @@ function setJsonContent(content: string) {
 }
 
 /**
+ * 视图展开用的 meta：commonConfigEnabled 以面板勾选意图为准。
+ * 落盘 meta 里的 false 是「上次保存」的状态——勾选后、保存前它是过期值，
+ * 原样传给 resolveEffective 会把本次勾选挡回覆盖层（勾选后 JSON 无变化）。
+ */
+function viewMeta(): ProviderMeta | undefined {
+  return { ...props.provider.meta, commonConfigEnabled: true }
+}
+
+/**
  * 把通用配置展开到当前视图；去掉用户删除的继承项由 resolveEffective 处理。
  * 不在 JSON 里补空 env 占位：否则保存时会被当成显式覆盖，把用户 settings.json
  * 中已有的值覆盖成空串（必需项由 env 表单直接展示为空输入框）。
  */
 function effectiveFrom(overrides: Record<string, any>): Record<string, any> {
   return commonMerged.value
-    ? resolveEffective(props.commonConfig, overrides, props.provider.meta)
+    ? resolveEffective(props.commonConfig, overrides, viewMeta())
     : JSON.parse(JSON.stringify(overrides))
 }
 
@@ -426,7 +435,7 @@ watch(() => props.commonConfig, (newConfig) => {
   viewHadCommon = isCommonActive(newConfig)
   viewCommonSettings = JSON.parse(JSON.stringify(newConfig?.settings ?? {}))
   const display = viewHadCommon
-    ? resolveEffective(newConfig, lastOverrides, props.provider.meta)
+    ? resolveEffective(newConfig, lastOverrides, viewMeta())
     : JSON.parse(JSON.stringify(lastOverrides))
   initialEffective = JSON.parse(JSON.stringify(display))
   setJsonContent(pretty(display))

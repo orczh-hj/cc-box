@@ -146,6 +146,89 @@ describe('ProviderEditPanel 分层合并', () => {
     expect(saved.settingsConfig.env.ANTHROPIC_AUTH_TOKEN).toBe('sk-test')
     expect(saved.meta?.commonConfigEnabled).toBe(false)
   })
+
+  // 落盘 meta.commonConfigEnabled=false 的 Provider（曾被取消勾选）重新勾选时，
+  // 展开视图必须以勾选意图为准立即合并通用配置，不得被持久化的过期 false 挡回覆盖层
+  it('ProviderEditPanel_CheckMergesDespiteStaleMeta_001', async () => {
+    const provider = makeProvider()
+    provider.meta = { commonConfigEnabled: false, commonConfigRemoved: [] }
+    const wrapper = await mountPanel(provider)
+
+    // 打开时以持久化状态为准：未合并
+    expect(editorValue(wrapper).effortLevel).toBeUndefined()
+
+    // 勾选 → 立即展开 effective，通用配置内容出现，Provider 自有值保留
+    await wrapper.find('input.toggle-checkbox').setValue(true)
+    await nextTick()
+    const value = editorValue(wrapper)
+    expect(value.effortLevel).toBe('high')
+    expect(value.env.CLAUDE_CODE_SCROLL_SPEED).toBe('5')
+    expect(value.env.ANTHROPIC_AUTH_TOKEN).toBe('sk-test')
+  })
+
+  // 同名字段 Provider 自有值优先于通用配置（合并语义契约：覆盖层赢），
+  // 即使该字段同时存在于通用配置与已物化的覆盖层
+  it('ProviderEditPanel_OverrideWinsOverCommon_001', async () => {
+    const provider = makeProvider()
+    provider.settingsConfig = { env: { ...REQUIRED, ANTHROPIC_MODEL: 'provider-model' } }
+    provider.meta = { commonConfigEnabled: false, commonConfigRemoved: [] }
+    const common = {
+      enabled: true,
+      settings: { env: { ANTHROPIC_MODEL: 'common-model', CLAUDE_CODE_SCROLL_SPEED: '5' } },
+    }
+    const wrapper = await mountPanel(provider, common)
+
+    await wrapper.find('input.toggle-checkbox').setValue(true)
+    await nextTick()
+    const value = editorValue(wrapper)
+    expect(value.env.ANTHROPIC_MODEL).toBe('provider-model')
+    expect(value.env.CLAUDE_CODE_SCROLL_SPEED).toBe('5')
+  })
+
+  // 覆盖层已物化通用配置内容（旧版遗留，同 Q Zhipu GLM）：勾选后保存应剔除
+  // 与通用配置相同的物化值（回归继承），不再重复落盘
+  it('ProviderEditPanel_StaleMetaSaveDedupsMaterialized_001', async () => {
+    const provider = makeProvider()
+    provider.settingsConfig = {
+      effortLevel: 'high',
+      env: { ...REQUIRED, CLAUDE_CODE_SCROLL_SPEED: '5' },
+    }
+    provider.meta = { commonConfigEnabled: false, commonConfigRemoved: [] }
+    const wrapper = await mountPanel(provider)
+
+    await wrapper.find('input.toggle-checkbox').setValue(true)
+    await nextTick()
+    await wrapper.find('button.btn-save').trigger('click')
+
+    const saved = wrapper.emitted('save')?.[0]?.[0] as Provider
+    expect(saved.meta?.commonConfigEnabled).toBe(true)
+    expect(saved.settingsConfig.effortLevel).toBeUndefined()
+    expect(saved.settingsConfig.env.CLAUDE_CODE_SCROLL_SPEED).toBeUndefined()
+    expect(saved.settingsConfig.env.ANTHROPIC_AUTH_TOKEN).toBe('sk-test')
+  })
+
+  // 勾选+保存后重新打开面板（meta 已落盘为 true、覆盖层只剩 env）：
+  // 视图必须立即展开通用配置，不得再显示纯覆盖层
+  it('ProviderEditPanel_ReopenShowsEffectiveAfterSave_001', async () => {
+    const provider = makeProvider()
+    provider.settingsConfig = {
+      effortLevel: 'high',
+      env: { ...REQUIRED, CLAUDE_CODE_SCROLL_SPEED: '5' },
+    }
+    provider.meta = { commonConfigEnabled: false, commonConfigRemoved: [] }
+    const wrapper = await mountPanel(provider)
+
+    await wrapper.find('input.toggle-checkbox').setValue(true)
+    await nextTick()
+    await wrapper.find('button.btn-save').trigger('click')
+
+    const saved = wrapper.emitted('save')?.[0]?.[0] as Provider
+    const reopened = await mountPanel(saved)
+    const value = editorValue(reopened)
+    expect(value.effortLevel).toBe('high')
+    expect(value.env.CLAUDE_CODE_SCROLL_SPEED).toBe('5')
+    expect(value.env.ANTHROPIC_AUTH_TOKEN).toBe('sk-test')
+  })
 })
 
 describe('ProviderEditPanel 边界与回归', () => {
