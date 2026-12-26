@@ -229,6 +229,34 @@ describe('ProviderEditPanel 分层合并', () => {
     expect(value.env.CLAUDE_CODE_SCROLL_SPEED).toBe('5')
     expect(value.env.ANTHROPIC_AUTH_TOKEN).toBe('sk-test')
   })
+
+  // 语义契约：取消/关闭不落盘——编辑只存在于面板内存，emit('save') 只能来自保存按钮
+  it('ProviderEditPanel_CancelDoesNotSave_001', async () => {
+    const wrapper = await mountPanel()
+    const edited = editorValue(wrapper)
+    edited.effortLevel = 'custom-value'
+    await setEditor(wrapper, edited)
+
+    await wrapper.find('button.btn-cancel').trigger('click')
+
+    expect(wrapper.emitted('save')).toBeUndefined()
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
+  // 勾选/取消勾选是视图开关，本身不触发保存事件
+  it('ProviderEditPanel_ToggleDoesNotSave_001', async () => {
+    const wrapper = await mountPanel()
+    const edited = editorValue(wrapper)
+    edited.effortLevel = 'custom-value'
+    await setEditor(wrapper, edited)
+
+    await wrapper.find('input.toggle-checkbox').setValue(false)
+    await nextTick()
+    await wrapper.find('input.toggle-checkbox').setValue(true)
+    await nextTick()
+
+    expect(wrapper.emitted('save')).toBeUndefined()
+  })
 })
 
 describe('ProviderEditPanel 边界与回归', () => {
