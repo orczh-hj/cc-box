@@ -149,3 +149,4 @@
 - 本机 PortableGit 的状态不等于新用户首装：本机 `etc\gitconfig` 的 `credential.helper` 早已是 GCM，新解压的仍是包内 `helper-selector`。「只在用户机器出现」时先对比这类落盘状态。
 - mac 打 DMG 时不要在 Finder 里拖动刚生成的卷，否则 `hdiutil detach` 失败。
 - `claude plugins list --json` 的输出结构由账号级 feature flag 决定，不是只由版本决定：2.1.318 起开启内置插件特性的账号会多出 `cc-plugin-*@builtin` 伪插件条目（AGENTS.md、隐私开关等，无 installPath），同版本的本机没有这些条目——「本机同版本能解析」验证不了输出契约，曾被 installPath 必填的 serde 结构整体反序列化失败拖空 skills/agents/plugins 三面板（2026-12 用户报障）。CLI 文本输出契约一律按最宽兼容解析：外部输入的字段可选化（`Option` + 缺省跳过），下游面板对聚合数据源容错（`unwrap_or_default`），不让单源失败放大成三面板全空。
+- `npm run release -- --bump` 在上个版本已完整发布后仍可能锁死旧版本续跑：`releaseFullyDone` 要查 GitHub Release 状态，网络抖动（schannel handshake failed）时查询失败被判「未完整发布」，`resolveTargetVersion` 锁定旧版本、每步幂等跳过，修复代码被吞进错误的 `Release vX.Y.Z` 提交且不产生新版本。症状：输出里 tag/CI/Release/OSS 全部「跳过」且目标版本等于已发布版本。处理：确认网络恢复后**重跑同一命令**即可正常 bump（工作区改动已在错误提交里，新 Release commit 无内容也没关系，tag 指向新提交即包含修复）；判据是看 `resolveTargetVersion` 的锁定提示行。
