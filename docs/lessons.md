@@ -148,3 +148,4 @@
 - `cargo test` 必须在 `src-tauri/` 下执行：`.cargo/config.toml` 按当前目录发现，其中的 `runner`（test-runner.ps1）负责给链接了 tauri 的 lib 测试 exe 放外挂 manifest。从项目根用 `--manifest-path` 跑不会加载它，测试程序启动即 `0xC0000139`（找不到 `TaskDialogIndirect`），cargo 只报 `test failed` 且没有任何用例输出；PowerShell 子进程继承了「严重错误不弹窗」的错误模式，系统弹窗也看不到。
 - 本机 PortableGit 的状态不等于新用户首装：本机 `etc\gitconfig` 的 `credential.helper` 早已是 GCM，新解压的仍是包内 `helper-selector`。「只在用户机器出现」时先对比这类落盘状态。
 - mac 打 DMG 时不要在 Finder 里拖动刚生成的卷，否则 `hdiutil detach` 失败。
+- `claude plugins list --json` 的输出结构由账号级 feature flag 决定，不是只由版本决定：2.1.318 起开启内置插件特性的账号会多出 `cc-plugin-*@builtin` 伪插件条目（AGENTS.md、隐私开关等，无 installPath），同版本的本机没有这些条目——「本机同版本能解析」验证不了输出契约，曾被 installPath 必填的 serde 结构整体反序列化失败拖空 skills/agents/plugins 三面板（2026-12 用户报障）。CLI 文本输出契约一律按最宽兼容解析：外部输入的字段可选化（`Option` + 缺省跳过），下游面板对聚合数据源容错（`unwrap_or_default`），不让单源失败放大成三面板全空。

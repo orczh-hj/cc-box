@@ -2922,8 +2922,10 @@ pub struct McpPromptInfo {
 pub fn get_all_agents(project_path: &str) -> Result<Vec<AgentInfo>> {
     let mut agents = Vec::new();
 
-    // 1. 从 plugins 获取 plugin agents（被禁用的 plugin 跳过：其子项不在侧边栏展示）
-    let plugins = get_all_plugins(project_path)?;
+    // 1. 从 plugins 获取 plugin agents（被禁用的 plugin 跳过：其子项不在侧边栏展示）。
+    //    plugins 信息获取失败只少 plugin 提供的条目，不能拖垮本地 user/project
+    //    agent 的展示（与 get_all_mcp_servers 的容错一致）
+    let plugins = get_all_plugins(project_path).unwrap_or_default();
     for plugin in &plugins {
         if !plugin.enabled {
             continue;
@@ -3077,8 +3079,10 @@ pub fn get_all_skills(project_path: &str) -> Result<Vec<SkillInfo>> {
         }
     }
 
-    // 3. 从 plugins 获取 skills（被禁用的 plugin 跳过：其子项不在侧边栏展示）
-    let plugins = get_all_plugins(project_path)?;
+    // 3. 从 plugins 获取 skills（被禁用的 plugin 跳过：其子项不在侧边栏展示）。
+    //    plugins 信息获取失败只少 plugin 提供的条目，不能拖垮本地 user/project
+    //    skill 的展示（与 get_all_mcp_servers 的容错一致）
+    let plugins = get_all_plugins(project_path).unwrap_or_default();
     for plugin in plugins {
         if !plugin.enabled {
             continue;
@@ -3749,15 +3753,20 @@ pub struct PluginInfo {
     pub themes: Vec<String>,
 }
 
-/// CLI 返回的 Plugin JSON 结构
+/// CLI 返回的 Plugin JSON 结构。
+/// installPath 可缺：CLI 2.1.318 起，部分账号（内置插件特性开启）会在
+/// `plugins list --json` 里列出 `cc-plugin-*@builtin` 伪插件条目（AGENTS.md、
+/// 隐私开关等 CLI 内置功能），没有 installPath/installedAt 等字段。曾因
+/// installPath 必填导致整个列表反序列化失败 → skills/agents/plugins 三面板
+/// 全空（2026-12 用户报障根因）。
 #[derive(Debug, Clone, Deserialize)]
-struct CliPluginInfo {
-    id: String,
+pub(crate) struct CliPluginInfo {
+    pub(crate) id: String,
     version: String,
     scope: String,
     enabled: bool,
     #[serde(rename = "installPath")]
-    install_path: String,
+    pub(crate) install_path: Option<String>,
     #[serde(rename = "installedAt")]
     installed_at: Option<String>,
     #[serde(rename = "lastUpdated")]
@@ -3769,16 +3778,32 @@ struct CliPluginInfo {
 }
 
 /// 获取所有 Plugins（使用 CLI 命令），包含内部 skills/agents
+/// 解析 `claude plugins list --json` 输出。
+/// 单独成函数：真实 CLI 输出样例（含无 installPath 的 @builtin 条目）作测试
+/// 夹具，防止新版 CLI 输出变化再次静默弄坏 skills/agents/plugins 三面板。
+pub(crate) fn parse_cli_plugins_json(raw: &str) -> Result<Vec<CliPluginInfo>> {
+    serde_json::from_str(raw).context("Failed to parse plugins list JSON")
+}
+
 pub fn get_all_plugins(project_path: &str) -> Result<Vec<PluginInfo>> {
     // 使用 CLI 命令获取 plugin 信息（短 TTL 缓存，见 plugins_list_json_in）；
     // 在项目 cwd 下执行——project/local 条目的 enabled 按执行目录计算
     let output = plugins_list_json_in(Some(project_path))?;
-    let cli_plugins: Vec<CliPluginInfo> =
-        serde_json::from_str(&output).context("Failed to parse plugins list JSON")?;
+    let cli_plugins = parse_cli_plugins_json(&output)?;
 
     let mut plugins = Vec::new();
 
     for cli_plugin in cli_plugins {
+        // 无 installPath = @builtin 伪插件条目（AGENTS.md 等内置功能，无磁盘
+        // 目录可解析），跳过
+        let Some(original_path) = cli_plugin.install_path else {
+            log::debug!(
+                "Plugin {} has no installPath (builtin pseudo entry), skipped",
+                cli_plugin.id
+            );
+            continue;
+        };
+
         // 过滤当前项目相关的 plugins（与插件市场的 installed 判定共用同一函数）
         let is_relevant = plugin_matches_project_view(
             &cli_plugin.scope,
@@ -3794,13 +3819,13 @@ pub fn get_all_plugins(project_path: &str) -> Result<Vec<PluginInfo>> {
         let plugin_name = cli_plugin.id.split('@').next().unwrap_or(&cli_plugin.id);
 
         // 验证/修正 install_path
-        let valid_path = find_valid_plugin_path(&cli_plugin.install_path, &cli_plugin.id);
+        let valid_path = find_valid_plugin_path(&original_path, &cli_plugin.id);
 
         if valid_path.is_none() {
             log::warn!(
                 "Plugin {} install path not valid: {}",
                 cli_plugin.id,
-                cli_plugin.install_path
+                original_path
             );
             continue;
         }

@@ -2092,3 +2092,105 @@ fn Store_MergeModelEffort_层级覆盖_001() {
         crate::store::ModelEffort::default()
     );
 }
+
+/// `plugins list --json` 输出含无 installPath 的 @builtin 伪插件条目时仍能整体
+/// 解析成功。样例转写自报障用户机器的真实输出（CLI 2.1.318，Windows，2026-12-26）：
+/// 该账号开启了内置插件特性，`cc-plugin-*@builtin` 条目没有 installPath，
+/// 曾因 installPath 必填导致整个数组反序列化失败 → skills/agents/plugins 面板全空。
+const CLI_PLUGINS_JSON_WITH_BUILTIN: &str = r#"[
+  {
+    "id": "remember@claude-plugins-official",
+    "version": "0.43.1",
+    "scope": "user",
+    "enabled": true,
+    "installPath": "C:\\Users\\35357\\.claude\\plugins\\cache\\claude-plugins-official\\remember\\0.43.1",
+    "installedAt": "2026-12-25T13:38:36.832Z",
+    "lastUpdated": "2026-12-25T13:38:36.832Z",
+    "projectEnabled": false
+  },
+  {
+    "id": "cc-plugin-agents-md@builtin",
+    "version": "unknown",
+    "scope": "user",
+    "enabled": true,
+    "hasUserConfig": true,
+    "displayName": "AGENTS.md",
+    "summary": "AGENTS.md as project instructions",
+    "category": "model-input",
+    "defaultEnabled": true
+  },
+  {
+    "id": "cc-plugin-flag-gate@builtin",
+    "version": "unknown",
+    "scope": "user",
+    "enabled": true,
+    "displayName": "Plugin feature flags",
+    "summary": "Limits flags to official plugins",
+    "category": "background",
+    "defaultEnabled": true
+  },
+  {
+    "id": "cc-plugin-flag@builtin",
+    "version": "unknown",
+    "scope": "user",
+    "enabled": true,
+    "displayName": "Steady feature flags",
+    "summary": "Keeps a flag the same all session",
+    "category": "background",
+    "defaultEnabled": true
+  },
+  {
+    "id": "cc-plugin-plugin-authoring@builtin",
+    "version": "unknown",
+    "scope": "user",
+    "enabled": true,
+    "displayName": "Plugin authoring",
+    "summary": "How to write and debug plugins",
+    "category": "skills-and-agents",
+    "defaultEnabled": true
+  },
+  {
+    "id": "cc-plugin-privacy@builtin",
+    "version": "unknown",
+    "scope": "user",
+    "enabled": true,
+    "hasUserConfig": true,
+    "displayName": "Privacy",
+    "summary": "Blocks your email as a client ID",
+    "category": "security",
+    "defaultEnabled": true
+  },
+  {
+    "id": "cc-plugin-verbs@builtin",
+    "version": "unknown",
+    "scope": "user",
+    "enabled": true,
+    "displayName": "Spinner verbs",
+    "summary": "The words beside the spinner",
+    "category": "interface",
+    "defaultEnabled": true
+  }
+]"#;
+
+#[test]
+fn CliPluginsJson_含无installPath的Builtin条目仍整体解析_001() {
+    use crate::store::parse_cli_plugins_json;
+    let plugins = parse_cli_plugins_json(CLI_PLUGINS_JSON_WITH_BUILTIN)
+        .expect("builtin 条目缺 installPath 不应让整个列表解析失败");
+    assert_eq!(plugins.len(), 7);
+    // @builtin 条目 install_path 为 None（后续循环按此跳过）
+    let builtin = plugins
+        .iter()
+        .find(|p| p.id == "cc-plugin-privacy@builtin")
+        .expect("样例里应有 cc-plugin-privacy@builtin");
+    assert!(builtin.install_path.is_none());
+    // 正常条目 install_path 保留
+    let normal = plugins
+        .iter()
+        .find(|p| p.id == "remember@claude-plugins-official")
+        .expect("样例里应有 remember@claude-plugins-official");
+    assert_eq!(
+        normal.install_path.as_deref(),
+        Some(r"C:\Users\35357\.claude\plugins\cache\claude-plugins-official\remember\0.43.1")
+    );
+}
