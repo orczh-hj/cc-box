@@ -101,14 +101,22 @@ describe('RemoteSection（设置-远程：总开关 + 已配对设备列表）',
     wrapper.unmount()
   })
 
-  // 移除设备：确认 → remove_paired_device(secret) → 列表替换为返回值，页面不关闭
+  // 移除设备：确认 → remove_paired_device(secret) → 列表替换为返回值，页面不关闭；
+  // 其余无手动名设备的当前显示名固化为手动名（物化），删除后名字不漂移
   it('RemoteSection_RemoveDeviceUpdatesList_002', async () => {
     let removedSecret = ''
+    const renameCalls: { secret?: unknown; name?: unknown }[] = []
+    // 删除第一台后剩余设备 b：物化名 = 删除前显示名「iPhone · Safari 2」
+    const MATERIALIZED = [{ ...TWO_DEVICES[1], name: 'iPhone · Safari 2' }]
     mockIPC((cmd, args) => {
       if (cmd === 'list_paired_devices') return TWO_DEVICES
       if (cmd === 'remove_paired_device') {
         removedSecret = String((args as { secret?: unknown } | undefined)?.secret)
         return REMAINING
+      }
+      if (cmd === 'rename_paired_device') {
+        renameCalls.push(args as { secret?: unknown; name?: unknown })
+        return MATERIALIZED
       }
       if (cmd === 'get_remote_status') return DISABLED_STATUS
       return null
@@ -123,8 +131,13 @@ describe('RemoteSection（设置-远程：总开关 + 已配对设备列表）',
     await flushPromises()
 
     expect(removedSecret).toBe('a'.repeat(32))
+    // 物化：删除前显示名「iPhone · Safari 2」固化为设备 b 的手动名；被删设备不物化
+    expect(renameCalls).toEqual([{ secret: 'b'.repeat(32), name: 'iPhone · Safari 2' }])
     expect(document.body.textContent).not.toContain('remoteDeviceOnline')
     expect(buttons().some(b => b.textContent?.includes('remoteDeviceRemove'))).toBe(true)
+    // 删除后剩余设备仍显示「iPhone · Safari 2」（不因重名消失而丢后缀）
+    expect(buttons().filter(b => b.classList.contains('device-name')).map(b => b.textContent?.trim()))
+      .toEqual(['iPhone · Safari 2'])
     // 破坏性操作：经统一确认框，且标为 danger
     expect(confirmMock.calls).toEqual([['remoteDeviceRemoveConfirm', { danger: true }]])
     wrapper.unmount()
@@ -157,14 +170,18 @@ describe('RemoteSection（设置-远程：总开关 + 已配对设备列表）',
     wrapper.unmount()
   })
 
-  // 自动标签重名加序号；点设备名就地改名为「我的手机」→ rename_paired_device → 列表替换
+  // 自动标签重名加序号；点设备名就地改名为「我的手机」→ rename_paired_device → 列表替换；
+  // 另一台的当前显示名「iPhone · Safari 2」固化为手动名（改名后不漂移）
   it('RemoteSection_RenameDevice_003', async () => {
-    let renameArgs: { secret?: unknown; name?: unknown } | null = null
+    const renameCalls: { secret?: unknown; name?: unknown }[] = []
+    let renameCount = 0
     mockIPC((cmd, args) => {
       if (cmd === 'list_paired_devices') return TWO_DEVICES
       if (cmd === 'rename_paired_device') {
-        renameArgs = args as { secret?: unknown; name?: unknown }
-        return RENAMED
+        renameCalls.push(args as { secret?: unknown; name?: unknown })
+        renameCount++
+        // 第一次是用户改名，第二次是物化设备 b（后端返回完整列表）
+        return renameCount === 1 ? RENAMED : [RENAMED[0], { ...TWO_DEVICES[1], name: 'iPhone · Safari 2' }]
       }
       if (cmd === 'get_remote_status') return DISABLED_STATUS
       return null
@@ -191,11 +208,15 @@ describe('RemoteSection（设置-远程：总开关 + 已配对设备列表）',
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
     await flushPromises()
 
-    expect(renameArgs).toEqual({ secret: 'a'.repeat(32), name: '我的手机' })
+    // 第一次：用户改名；第二次：物化另一台为改名前的显示名
+    expect(renameCalls).toEqual([
+      { secret: 'a'.repeat(32), name: '我的手机' },
+      { secret: 'b'.repeat(32), name: 'iPhone · Safari 2' },
+    ])
     expect(document.body.querySelector('input.name-input')).toBeNull()
     const after = buttons().filter(b => b.classList.contains('device-name'))
-    // 手动名字优先；另一台恢复为不带序号的自动标签
-    expect(after.map(b => b.textContent?.trim())).toEqual(['我的手机', 'iPhone · Safari'])
+    // 手动名字优先；另一台保持改名前显示的「iPhone · Safari 2」，不因重名消失丢后缀
+    expect(after.map(b => b.textContent?.trim())).toEqual(['我的手机', 'iPhone · Safari 2'])
     wrapper.unmount()
   })
 

@@ -104,7 +104,7 @@ function decreaseFontSize() { appStore.setFontSize(fontSize.value - 1) }
 }
 
 .scope-hint {
-  margin: -16px 0 20px 0;
+  margin: 4px 0 0 0;
   font-size: 12px;
   color: var(--text-tertiary);
 }

@@ -57,3 +57,17 @@ export function pairedDeviceDisplayNames(
     return (total.get(name) ?? 0) > 1 && n > 1 ? `${name} ${n}` : name
   })
 }
+
+/**
+ * 删除任一设备时，其余设备要物化的名字（与 devices 等长，null = 不动）：
+ * 无手动名的设备把当前显示名（自动标签/重名后缀/「设备 N」占位）固化为手动名，
+ * 删除后显示名不再随列表位置或重名关系漂移。已有手动名的设备本来就稳定，不动。
+ * 名单与删哪台无关——displayNames 已含全部显示信息；调用方须在删除前、
+ * 用删除前的列表算好（删除后位置前移、重名消失，现算会把重排后的名字固化进去）。
+ */
+export function namesToMaterializeOnRemove(
+  devices: { name: string | null; autoLabel: string | null }[],
+  displayNames: string[],
+): (string | null)[] {
+  return devices.map((d, i) => (d.name?.trim() ? null : displayNames[i] ?? null))
+}

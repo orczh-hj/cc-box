@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { deviceLabelFromUa, pairedDeviceDisplayNames } from '@/utils/device-label'
+import { deviceLabelFromUa, pairedDeviceDisplayNames, namesToMaterializeOnRemove } from '@/utils/device-label'
 
 describe('deviceLabelFromUa', () => {
   // iPhone Safari：含 Chrome 类浏览器没有的 Version/Mobile 段
@@ -82,5 +82,43 @@ describe('pairedDeviceDisplayNames', () => {
         fallback,
       ),
     ).toEqual(['iPhone · Safari', 'iPhone · Safari 2', 'iPhone · Safari 3', 'Android · Chrome', 'iPhone · Safari'])
+  })
+})
+
+describe('namesToMaterializeOnRemove', () => {
+  const fallback = (i: number) => `设备 ${i}`
+
+  // 优先级：手动名不动（null）；自动标签、重名后缀、占位名各取其显示名固化
+  it('Materialize_Precedence_001', () => {
+    const devices = [
+      { name: '我的手机', autoLabel: 'iPhone · Safari' },
+      { name: null, autoLabel: 'Android · Chrome' },
+      { name: '  ', autoLabel: null },
+    ]
+    expect(namesToMaterializeOnRemove(devices, pairedDeviceDisplayNames(devices, fallback))).toEqual([
+      null,
+      'Android · Chrome',
+      '设备 3',
+    ])
+  })
+
+  // 删除重名组的第一个后，其余设备的名字仍与删除前显示一致（后缀/序号不消失）：
+  // 物化名单在删除前按当前列表算，删除后 [Safari 2, 设备 3] 以手动名显示，不再漂移
+  it('Materialize_StableAfterRemove_002', () => {
+    const devices = [
+      { name: null, autoLabel: 'iPhone · Safari' },
+      { name: null, autoLabel: 'iPhone · Safari' },
+      { name: null, autoLabel: null },
+    ]
+    const names = namesToMaterializeOnRemove(devices, pairedDeviceDisplayNames(devices, fallback))
+    // 模拟删除第一台：剩余设备用物化名当手动名 → 显示名与删除前一致
+    const remaining = devices.slice(1).map((d, i) => ({ ...d, name: names[i + 1] ?? d.name }))
+    expect(pairedDeviceDisplayNames(remaining, fallback)).toEqual(['iPhone · Safari 2', '设备 3'])
+  })
+
+  // 空白显示名（对齐缺失）防回退为 null，不固化 undefined
+  it('Materialize_MissingDisplayName_003', () => {
+    const devices = [{ name: null, autoLabel: 'iPhone · Safari' }, { name: null, autoLabel: null }]
+    expect(namesToMaterializeOnRemove(devices, ['iPhone · Safari'])).toEqual(['iPhone · Safari', null])
   })
 })

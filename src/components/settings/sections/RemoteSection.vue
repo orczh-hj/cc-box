@@ -122,7 +122,7 @@ import { listPairedDevices, removePairedDevice, renamePairedDevice, onPairedDevi
 import { uiConfirm } from '@/composables/useConfirm'
 import { useRemotePanel } from '@/composables/useRemotePanel'
 import { useRemoteControl } from '@/composables/useRemoteControl'
-import { pairedDeviceDisplayNames } from '@/utils/device-label'
+import { pairedDeviceDisplayNames, namesToMaterializeOnRemove } from '@/utils/device-label'
 
 const { t, locale } = useI18n()
 const { open: openRemotePanel } = useRemotePanel()
@@ -271,11 +271,35 @@ async function commitRename(device: PairedDevice) {
   const next = editingValue.value.trim()
   editing.value = null
   if (next === original) return
+  // 物化名单在改名前、按改名前的列表取（改名后重名关系变化，现算会丢后缀）
+  const prev = devices.value
+  const namesBefore = displayNames.value
   try {
     devices.value = await renamePairedDevice(device.secret, next)
+    // 改名同样会让其他自动名漂移（如唯一重名消失 → 后缀消失），同删除一样物化
+    await materializeAutoNames(prev, namesBefore, device.secret)
     error.value = ''
   } catch (err) {
     error.value = t('remoteRenameFailed', { error: String(err) })
+  }
+}
+
+/**
+ * 把变更前列表中无手动名设备的旧显示名（自动标签/重名后缀/「设备 N」）固化为手动名，
+ * 跳过 skipSecret（刚被删除/刚被手动改名的设备）。删除、改名都会改变其他设备的
+ * 自动名（位置前移 / 重名关系变化），变更后其余设备名字不再漂移。
+ * 名单必须用变更前的列表与显示名算好再传入——变更后位置前移、重名消失，现算会把
+ * 重排后的名字固化进去（设备 3 变设备 2 / 后缀消失正是要避免的）。
+ * 单台失败不中断（该设备退回自动名按现状漂移，主操作本身已成功）。
+ */
+async function materializeAutoNames(prev: PairedDevice[], namesBefore: string[], skipSecret: string) {
+  const toMaterialize = namesToMaterializeOnRemove(prev, namesBefore)
+  for (let i = 0; i < prev.length; i++) {
+    const name = toMaterialize[i]
+    if (!name || prev[i].secret === skipSecret) continue
+    try {
+      devices.value = await renamePairedDevice(prev[i].secret, name)
+    } catch { /* 物化失败保持自动名 */ }
   }
 }
 
@@ -285,7 +309,11 @@ async function handleRemove(device: PairedDevice) {
   removing.value = device.secret
   error.value = ''
   try {
+    const prev = devices.value
+    const namesBefore = displayNames.value
     devices.value = await removePairedDevice(device.secret)
+    await materializeAutoNames(prev, namesBefore, device.secret)
+    error.value = ''
   } catch (err) {
     error.value = t('remoteDeviceRemoveFailed', { error: String(err) })
   } finally {
