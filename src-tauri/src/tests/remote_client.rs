@@ -7,12 +7,13 @@ use parking_lot::Mutex;
 use tokio::sync::mpsc;
 
 use crate::remote_client::{
-    judge_relay_token, kick_relay_client, new_pending_secret, paired_secrets_from_config,
-    persist_granted_secret, record_paired_device_label, refresh_pair_code, remove_paired_device,
-    replace_paired_device,
-    rename_paired_device, rotate_identity, sanitize_auto_label, verify_relay_token,
-    verify_relay_token_secret, BRIDGED_CONNS, DEVICE_TX, MAX_PAIRED_SECRETS, PENDING_SECRETS,
-    PENDING_SECRET_TTL, RELAY, TokenVerdict,
+    adopt_client_id, judge_relay_token, kick_relay_client, new_pending_secret,
+    paired_secrets_from_config, persist_granted_secret, record_paired_device_label,
+    refresh_pair_code, remove_paired_device, replace_paired_device, rename_paired_device,
+    rotate_identity, sanitize_auto_label, verify_relay_token, verify_relay_token_detail,
+    verify_relay_token_secret,
+    BRIDGED_CONNS, DEVICE_TX, MAX_PAIRED_SECRETS, PENDING_SECRETS, PENDING_SECRET_TTL, RELAY,
+    TokenVerdict,
 };
 
 /// DEVICE_TX/RELAY 全局单例：测试必须串行（并行时挂载/清空互相踩踏）
@@ -225,6 +226,7 @@ async fn RemovePairedDevice_DropsItsConns_8() {
         &cc_box_remote_protocol::ClientMessage::Hello {
             name: None,
             replaces: None,
+            client_id: None,
             ver: 1,
             client: "web".into(),
             token: format!("{}.{}", TEST_DEVICE_ID, TEST_SECRET),
@@ -235,6 +237,7 @@ async fn RemovePairedDevice_DropsItsConns_8() {
         &cc_box_remote_protocol::ClientMessage::Hello {
             name: None,
             replaces: None,
+            client_id: None,
             ver: 1,
             client: "web".into(),
             token: format!("{}.{}", TEST_DEVICE_ID, other),
@@ -334,6 +337,7 @@ async fn PairedDevice_ChangeEvent_11() {
         &cc_box_remote_protocol::ClientMessage::Hello {
             name: Some("iPhone · Safari".into()),
             replaces: None,
+            client_id: None,
             ver: 1,
             client: "web".into(),
             token: format!("{}.{}", TEST_DEVICE_ID, TEST_SECRET),
@@ -504,6 +508,117 @@ fn PairedDevice_Replace_MergesIntoNew_10() {
     PENDING_SECRETS.lock().clear();
 }
 
+/// 手机端稳定身份：手机丢了旧条目（说不出来旧 secret，无 replaces）但还留着 clientId
+/// → 扫码后首次 hello，桌面按 clientId 把旧条目并入新条目（名字 / 配对时间沿用），列表不重复
+#[test]
+fn PairedDevice_AdoptClientId_MergesOldEntry_11() {
+    let _g = TEST_LOCK.lock();
+    let _cfg_lock = crate::tests::CONFIG_DIR_TEST_LOCK.lock();
+    let _cfg = crate::tests::TestConfigDirGuard::new("paired-client-id");
+    PENDING_SECRETS.lock().clear();
+
+    let client = "89abcdef0123456789abcdef01234567";
+    let old = "cccccccccccccccccccccccccccccccc";
+    let new = "dddddddddddddddddddddddddddddddd";
+    persist_granted_secret(old);
+    persist_granted_secret(new);
+    crate::remote_server::mutate_paired_devices(|devices| {
+        devices[0].name = Some("我的手机".into());
+        devices[0].paired_at = Some(1_700_000_000_000);
+        devices[0].client_id = Some(client.into());
+        // 新条目尚未记 clientId（扫码后首次 hello 之前的状态）
+        assert_eq!(devices[1].client_id, None);
+    })
+    .unwrap();
+
+    adopt_client_id(client, new, true);
+    let devices = crate::remote_server::load_paired_devices();
+    assert_eq!(devices.len(), 1, "旧条目并入新条目，列表不再重复");
+    assert_eq!(devices[0].secret, new);
+    assert_eq!(devices[0].client_id.as_deref(), Some(client));
+    assert_eq!(devices[0].name.as_deref(), Some("我的手机"), "手动名字沿用");
+    assert_eq!(devices[0].paired_at, Some(1_700_000_000_000), "配对时间沿用");
+
+    // 回填：已配对的旧条目（无 clientId）首次带 clientId 上线 → 只记身份，条目数不变
+    let other_phone = "0123456789abcdef0123456789abcdef";
+    let legacy = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+    persist_granted_secret(legacy);
+    adopt_client_id(other_phone, legacy, false);
+    let devices = crate::remote_server::load_paired_devices();
+    assert_eq!(devices.len(), 2, "回填只记身份，不新增也不合并");
+    let legacy_entry = devices.iter().find(|d| d.secret == legacy).unwrap();
+    assert_eq!(legacy_entry.client_id.as_deref(), Some(other_phone));
+
+    // 重复上报同一 clientId：幂等
+    adopt_client_id(other_phone, legacy, false);
+    assert_eq!(crate::remote_server::load_paired_devices(), devices);
+
+    // 已配对设备报别人的 clientId（不是扫码后的首次连接）：对方的条目必须原样保留
+    // ——clientId 不做鉴权，若在这里允许合并，任何一台已配对设备都能把别人永久踢出
+    // 配对名单；自己的条目也不被改写
+    let intruder = "ffffffffffffffffffffffffffffffff";
+    persist_granted_secret(intruder);
+    let before = crate::remote_server::load_paired_devices();
+    adopt_client_id(client, intruder, false);
+    assert_eq!(crate::remote_server::load_paired_devices(), before, "非首次连接不得凭 clientId 动任何条目");
+    let victim = crate::remote_server::load_paired_devices()
+        .into_iter()
+        .find(|d| d.client_id.as_deref() == Some(client))
+        .expect("被冒充的设备仍在配对名单里");
+    assert_eq!(victim.secret, new);
+
+    // 形态不合法的 clientId：对存在的条目传非法 id，条目不被改
+    adopt_client_id("not-hex", new, true);
+    assert_eq!(crate::remote_server::load_paired_devices(), before);
+
+    // 未配对的 secret：no-op
+    adopt_client_id(client, "ababababababababababababababababab", true);
+    assert_eq!(crate::remote_server::load_paired_devices(), before);
+    PENDING_SECRETS.lock().clear();
+}
+
+/// hello 校验同时判定「是否需要写 clientId」：扫码后首次连接总是需要；已配对条目
+/// 已记同一 clientId → 不需要（hello 热路径不进写锁）；未记 → 需要。
+/// clientId 不参与放行判定：形态非法只是不写，token 照常通过
+#[test]
+fn RelayToken_DetailAdoptFlag_12() {
+    let _g = TEST_LOCK.lock();
+    let _cfg_lock = crate::tests::CONFIG_DIR_TEST_LOCK.lock();
+    let _cfg = crate::tests::TestConfigDirGuard::new("relay-detail-adopt");
+    PENDING_SECRETS.lock().clear();
+    let client = "89abcdef0123456789abcdef01234567";
+
+    crate::remote_server::save_relay_config(None, Some((TEST_DEVICE_ID, TEST_DEVICE_KEY)))
+        .unwrap();
+    let with_id = "cccccccccccccccccccccccccccccccc";
+    let without_id = "dddddddddddddddddddddddddddddddd";
+    let fresh = new_pending_secret();
+    crate::remote_server::save_paired_secrets(&[with_id.into(), without_id.into()]).unwrap();
+    crate::remote_server::mutate_paired_devices(|devices| {
+        devices[0].client_id = Some(client.into());
+    })
+    .unwrap();
+    let token = |s: &str| format!("{}.{}", TEST_DEVICE_ID, s);
+
+    let v = verify_relay_token_detail(&token(with_id), Some(client)).unwrap();
+    assert_eq!((v.secret.as_str(), v.fresh, v.adopt_client_id), (with_id, false, false));
+    let v = verify_relay_token_detail(&token(with_id), None).unwrap();
+    assert!(!v.adopt_client_id);
+    let v = verify_relay_token_detail(&token(without_id), Some(client)).unwrap();
+    assert_eq!((v.secret.as_str(), v.fresh, v.adopt_client_id), (without_id, false, true));
+
+    let v = verify_relay_token_detail(&token(&fresh), Some(client)).unwrap();
+    assert_eq!((v.secret.as_str(), v.fresh, v.adopt_client_id), (fresh.as_str(), true, true));
+    // 首次连接顺带固化：pending 摘除、条目落盘（尚无 clientId，由 adopt 写）
+    let v = verify_relay_token_detail(&token("ababababababababababababababababab"), Some(client));
+    assert!(v.is_none(), "未配对的 secret 仍被拒：clientId 不影响放行");
+    let next = new_pending_secret();
+    let v = verify_relay_token_detail(&token(&next), Some("not-hex")).unwrap();
+    assert_eq!((v.fresh, v.adopt_client_id), (true, false), "形态非法的 clientId 不写");
+    assert!(PENDING_SECRETS.lock().is_empty());
+    PENDING_SECRETS.lock().clear();
+}
+
 // ==================== client.kick（校验失败踢连接） ====================
 
 /// kick 帧：本地 conn_id 经 BRIDGED_CONNS 反查 relay conn_id，
@@ -566,6 +681,7 @@ async fn HelloVerifyFail_SendsKickFrame_1() {
         &cc_box_remote_protocol::ClientMessage::Hello {
             name: None,
             replaces: None,
+            client_id: None,
             ver: 1,
             client: "web".into(),
             // 前缀正确但 secret 未配对（伪造）

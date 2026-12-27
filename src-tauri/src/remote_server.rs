@@ -444,7 +444,7 @@ pub fn save_device_code(
 
 /// 从配置的 remote 段合并出已配对设备明细。`paired_devices` 是正本；旧配置只有
 /// `paired_secrets`（无时间信息）时按 secret 合并迁移，重复条目只留一份
-fn paired_devices_of(remote: &crate::store::RemoteConfig) -> Vec<crate::store::PairedDevice> {
+pub(crate) fn paired_devices_of(remote: &crate::store::RemoteConfig) -> Vec<crate::store::PairedDevice> {
     let mut devices = remote.paired_devices.clone().unwrap_or_default();
     if let Some(secrets) = &remote.paired_secrets {
         for secret in secrets {
@@ -455,6 +455,7 @@ fn paired_devices_of(remote: &crate::store::RemoteConfig) -> Vec<crate::store::P
                     last_seen_at: None,
                     auto_label: None,
                     name: None,
+                    client_id: None,
                 });
             }
         }
@@ -513,6 +514,7 @@ pub fn save_paired_secrets(secrets: &[String]) -> anyhow::Result<()> {
                     last_seen_at: None,
                     auto_label: None,
                     name: None,
+                    client_id: None,
                 });
             }
         }

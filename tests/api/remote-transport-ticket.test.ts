@@ -73,6 +73,8 @@ describe('remote-transport 票据模式', () => {
     expect(hello?.token).toBe(`${DEVICE}.${TICKET}`)
     // 票据不是长期 token，禁止持久化
     expect(setItem).not.toHaveBeenCalled()
+    // 票据页不是配对设备：不带本机稳定身份（getClientId 首次调用会写 localStorage）
+    expect(hello).not.toHaveProperty('clientId')
   })
 
   it('Transport_TicketHelloOkScope_1', async () => {

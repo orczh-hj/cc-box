@@ -127,6 +127,8 @@
 - **测试流程**：打包发到测试机（win `F416-02@192.168.5.200`、mac `wangdatong@192.168.5.119`）由用户手测，通过后再发布；给用户「最小测试条目清单」。
 - **mac 只是测试机：上面不改代码、不暂存，本地推送、mac 拉取**（2026-12-02 用户明确）。要上 mac 测的版本 = 本地先提交并推送，再 ssh 到 mac `git pull` → `npm run tauri:build` → 替换 `/Applications/CC-Box.app`；未提交的 WIP 想上 mac 测也一样先提交。不要为了绕过推送把分支直接推到 mac 仓库，也不要在 mac 上 stash / 合并——从 Windows 拷过去的 WIP 文件常带 CRLF，mac 没开 `autocrlf`，`stash pop` 会把整文件当成改动而冲突（2026-12-02 实际发生）。
 - **mac 测试机安装不备份旧版**：直接替换 `/Applications/CC-Box.app`，不要留 `CC-Box.app.bak-*`。
+- **票据页（`/?dl=`）禁止任何落盘**：建连路径（hello）里新增会写 localStorage 的逻辑必须排除票据连接，否则系统浏览器打开直链会留下痕迹（守卫：`Transport_TicketBootUsesTicketToken_1` 的「setItem 未被调用」断言）。
+- **「按公开标识认领 / 合并」只能在授权事件上做**：clientId、deviceCode 这类辨认用的 id 不做鉴权，凡是会**删别人条目**的合并（已配对设备、会话归属等同理）只能发生在带授权语义的时机（扫码后首次连接、持有旧 secret），不能挂在每次 hello 上——否则任何一台已配对设备报别人的 id 就能把对方永久踢出。写这类逻辑时先问「攻击者已有一台合法设备能干什么」，再看每次连接的路径有没有删东西。
 - **远程/中继改动**：先 `npm run dev:relay` 本地全链路跑通再部署。
 - **用户会切换设备**：常在 win 上开发、推送到 mac 拉取测试，再回 win；推送后说明 mac 端如何拉取/编译/安装。
 

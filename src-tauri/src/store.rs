@@ -162,6 +162,10 @@ pub struct PairedDevice {
     /// 用户手动设置的名字；非空时优先于 `auto_label` 显示
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// 手机端稳定身份（浏览器生成一次、永不变，hello.clientId 上报）：同一手机重新
+    /// 配对（新 secret）时据此合并条目，不依赖手机保留旧凭证。辨认用，不参与鉴权
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -9,6 +9,7 @@
  *   页面换 token 重连）
  * 去重键 = origin + deviceId（token 前缀；无点格式取整串），同设备重扫覆盖。
  */
+import { uuid } from '@/utils/uuid'
 
 const DESKTOPS_KEY = 'ccbox-desktops'
 /** 旧单值存储（v0.16.x 及之前）：保留不删，旧版前端回滚仍可读 */
@@ -178,6 +179,48 @@ export function adoptDeviceCode(origin: string, deviceCode: string, keepId: stri
 
 export function removeDesktop(id: string): void {
   saveList(parseList().filter(d => d.id !== id))
+}
+
+const CLIENT_ID_KEY = 'ccbox-client-id'
+const CLIENT_ID_RE = /^[0-9a-f]{32}$/
+
+/** 本次页面会话内已确定的 clientId：存储不可用时（读抛错 / 写失败）每次调用仍返回同一值
+ *  ——否则每次 hello 都是新随机数，桌面端每次重连都要写一遍配置 */
+let sessionClientId: string | null = null
+
+/**
+ * 本机（手机浏览器）稳定身份：生成一次、永不变，随中继 hello 的 `clientId` 上报，桌面据此
+ * 在重新配对（新 secret）时把已配对条目合并为一条——不依赖本机还留着旧条目
+ * （`replaces` 路径依赖）。只做辨认不做鉴权。
+ *
+ * 与设备列表分开存：列表被用户删除 / LRU 淘汰不影响身份。不做 localStorage 之外的
+ * 多份冗余——同 origin 的各类存储同属一个淘汰桶（Chrome 按 origin 整体清、Safari
+ * ITP 一并删），冗余几乎无收益。
+ *
+ * 在 `ws.onopen` 里同步调用，访问 localStorage 本身可能抛 SecurityError（站点数据被
+ * 完全禁用）——必须兜住，否则 hello 永远发不出去、连接卡在 authenticating
+ */
+export function getClientId(): string {
+  if (sessionClientId) return sessionClientId
+  let stored: string | null = null
+  try {
+    stored = localStorage.getItem(CLIENT_ID_KEY)
+  } catch {
+    /* 存储被禁用：当作没有 */
+  }
+  if (stored && CLIENT_ID_RE.test(stored)) {
+    sessionClientId = stored
+    return stored
+  }
+  // uuid() 内含非安全上下文回退（局域直连 http://IP 下 randomUUID 不可用）
+  const id = uuid().replace(/-/g, '')
+  sessionClientId = id
+  try {
+    localStorage.setItem(CLIENT_ID_KEY, id)
+  } catch {
+    /* 隐私模式 / 存储配额满：落盘失败，本次页面会话内仍返回同一值 */
+  }
+  return id
 }
 
 /**

@@ -1325,6 +1325,7 @@ async fn Controller_HelloOk控制权恒null() {
     state.handle_client_message(conn_a, &ClientMessage::Hello {
         name: None,
         replaces: None,
+        client_id: None,
         ver: 1,
         client: "web-test".into(),
         token: "t".into(),
@@ -1378,6 +1379,7 @@ async fn RemoteState_Hello_ViaRelay_已配对secret通过() {
     state.handle_client_message(conn, &ClientMessage::Hello {
         name: None,
         replaces: None,
+        client_id: None,
         ver: 1,
         client: "web".into(),
         token: format!("{}.{}", V2_DEVICE_ID, V2_SECRET),
@@ -1403,6 +1405,7 @@ async fn RemoteState_Hello_Replaces移除旧配对条目() {
     state.handle_client_message(conn, &ClientMessage::Hello {
         name: None,
         replaces: Some(V2_SECRET.to_string()),
+        client_id: None,
         ver: 1,
         client: "web".into(),
         token: format!("{}.{}", V2_DEVICE_ID, new_secret),
@@ -1418,6 +1421,102 @@ async fn RemoteState_Hello_Replaces移除旧配对条目() {
     );
 }
 
+/// 同一手机丢了旧条目后重扫（新 secret 首次 hello，带 `clientId`、不带 `replaces`）：
+/// 桌面按 clientId 把旧条目并入新条目，「已配对设备」不多出一条。
+/// 另：已配对旧手机首次带 clientId 上线 → 条目回填 clientId；
+/// 已配对设备报别人的 clientId（非首次连接）→ 对方条目原样保留
+#[tokio::test]
+async fn RemoteState_Hello_ClientId合并旧配对条目() {
+    let _cfg_lock = super::CONFIG_DIR_TEST_LOCK.lock();
+    let _cfg = TestConfigDirGuard::new("hello-relay-client-id");
+    crate::remote_client::PENDING_SECRETS.lock().clear();
+    setup_v2_config();
+    let client_id = "89abcdef0123456789abcdef01234567";
+    crate::remote_server::mutate_paired_devices(|devices| {
+        devices[0].client_id = Some(client_id.to_string());
+        devices[0].name = Some("我的手机".into());
+    })
+    .unwrap();
+    // 扫码后的首次连接：新 secret 还在 pending，本次 hello 才固化
+    let new_secret = "fedcba9876543210fedcba9876543210";
+    crate::remote_client::PENDING_SECRETS
+        .lock()
+        .push((new_secret.to_string(), std::time::Instant::now()));
+
+    let state = RemoteState::new();
+    let (conn, mut rx) = setup_conn_via(&state, true);
+    state.handle_client_message(conn, &ClientMessage::Hello {
+        name: None,
+        replaces: None,
+        client_id: Some(client_id.to_string()),
+        ver: 1,
+        client: "web".into(),
+        token: format!("{}.{}", V2_DEVICE_ID, new_secret),
+    });
+    match recv_timeout(&mut rx).await {
+        ServerMessage::HelloOk { .. } => {}
+        other => panic!("expected HelloOk, got {:?}", other),
+    }
+    let devices = crate::remote_server::load_paired_devices();
+    assert_eq!(devices.len(), 1, "旧条目并入新条目，列表不重复");
+    assert_eq!(devices[0].secret, new_secret);
+    assert_eq!(devices[0].client_id.as_deref(), Some(client_id));
+    assert_eq!(devices[0].name.as_deref(), Some("我的手机"), "手动名字沿用");
+
+    // 回填：另一台已配对的旧手机（条目无 clientId）首次带 clientId 上线 → 记下，条目数不变
+    let other_phone = "0123456789abcdef0123456789abcdef";
+    let legacy_secret = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+    crate::remote_client::persist_granted_secret(legacy_secret);
+    let (conn, mut rx) = setup_conn_via(&state, true);
+    state.handle_client_message(conn, &ClientMessage::Hello {
+        name: None,
+        replaces: None,
+        client_id: Some(other_phone.to_string()),
+        ver: 1,
+        client: "web".into(),
+        token: format!("{}.{}", V2_DEVICE_ID, legacy_secret),
+    });
+    match recv_timeout(&mut rx).await {
+        ServerMessage::HelloOk { .. } => {}
+        other => panic!("expected HelloOk, got {:?}", other),
+    }
+    let devices = crate::remote_server::load_paired_devices();
+    assert_eq!(devices.len(), 2);
+    let legacy = devices.iter().find(|d| d.secret == legacy_secret).unwrap();
+    assert_eq!(legacy.client_id.as_deref(), Some(other_phone));
+    assert_eq!(
+        devices.iter().find(|d| d.secret == new_secret).unwrap().client_id.as_deref(),
+        Some(client_id),
+        "不同手机的身份不串"
+    );
+
+    // 已配对设备报别人的 clientId（不是扫码后的首次连接）：对方条目必须原样保留
+    let intruder = "ffffffffffffffffffffffffffffffff";
+    crate::remote_client::persist_granted_secret(intruder);
+    let (conn, mut rx) = setup_conn_via(&state, true);
+    state.handle_client_message(conn, &ClientMessage::Hello {
+        name: None,
+        replaces: None,
+        client_id: Some(client_id.to_string()),
+        ver: 1,
+        client: "web".into(),
+        token: format!("{}.{}", V2_DEVICE_ID, intruder),
+    });
+    match recv_timeout(&mut rx).await {
+        ServerMessage::HelloOk { .. } => {}
+        other => panic!("expected HelloOk, got {:?}", other),
+    }
+    let devices = crate::remote_server::load_paired_devices();
+    let victim = devices
+        .iter()
+        .find(|d| d.secret == new_secret)
+        .expect("被冒充的设备仍在配对名单里");
+    assert_eq!(victim.client_id.as_deref(), Some(client_id));
+    assert_eq!(victim.name.as_deref(), Some("我的手机"));
+    assert_eq!(devices.len(), 3, "没有条目被并入或删除");
+    crate::remote_client::PENDING_SECRETS.lock().clear();
+}
+
 /// 局域网连接不触发 v2 校验（token 已在连接层完成等值校验，任意值直接通过）
 #[tokio::test]
 async fn RemoteState_Hello_Lan_不走v2校验() {
@@ -1426,6 +1525,7 @@ async fn RemoteState_Hello_Lan_不走v2校验() {
     state.handle_client_message(conn, &ClientMessage::Hello {
         name: None,
         replaces: None,
+        client_id: None,
         ver: 1,
         client: "web".into(),
         token: "any-lan-token".into(),
@@ -1451,6 +1551,7 @@ async fn RemoteState_Hello_ViaRelay_校验失败后拒绝后续消息() {
     state.handle_client_message(conn, &ClientMessage::Hello {
         name: None,
         replaces: None,
+        client_id: None,
         ver: 1,
         client: "web".into(),
         token: format!("{}.ffffffffffffffffffffffffffffffff", V2_DEVICE_ID),

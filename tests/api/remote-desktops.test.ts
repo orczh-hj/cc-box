@@ -5,12 +5,13 @@
  * 覆盖：token 形态判定、去重键、upsert 更新、失效标记回填、LRU 上限、
  * 旧单值 key 一次性迁移（保留不删，回滚兼容）。
  */
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import {
   addDesktop,
   adoptDeviceCode,
   deviceIdOf,
   desktopIdOf,
+  getClientId,
   getDesktop,
   isRelayToken,
   listDesktops,
@@ -167,5 +168,43 @@ describe('StoredDesktops 设备列表存储', () => {
     expect(ids).not.toContain(a.id)
     expect(ids).toEqual(expect.arrayContaining([b.id, c.id, d.id]))
     expect(getDesktop(d.id)?.deviceCode).toBe(code)
+  })
+
+  // ==================== 本机稳定身份 ====================
+
+  // 损坏的值（非 32 hex）不沿用，重新生成并落盘；生成后与设备列表分离：
+  // 列表被清空 / 删除后身份仍在（桌面合并重复条目依赖它）
+  it('StoredDesktops_本机身份稳定且独立于设备列表_012', () => {
+    localStorage.setItem('ccbox-client-id', 'garbage')
+    const id = getClientId()
+    expect(id).toMatch(/^[0-9a-f]{32}$/)
+    expect(localStorage.getItem('ccbox-client-id')).toBe(id)
+
+    const a = addDesktop({ kind: 'relay', token: RELAY_TOKEN, origin: 'https://orczh.top:8800' })
+    removeDesktop(a.id)
+    expect(listDesktops()).toHaveLength(0)
+    expect(getClientId()).toBe(id)
+  })
+
+  // 站点数据被浏览器完全禁用：访问 localStorage 本身就抛 SecurityError。getClientId 在
+  // ws.onopen 里同步调用，抛错会让 hello 永远发不出去；且本次页面会话内每次调用要返回
+  // 同一值——否则每次 hello 都是新随机数，桌面端每次重连都要写一遍配置
+  it('StoredDesktops_存储被禁用时不抛错且会话内稳定_013', async () => {
+    vi.resetModules()
+    const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('The operation is insecure.', 'SecurityError')
+    })
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('The operation is insecure.', 'SecurityError')
+    })
+    try {
+      const fresh = await import('@/api/remote-desktops')
+      const id = fresh.getClientId()
+      expect(id).toMatch(/^[0-9a-f]{32}$/)
+      expect(fresh.getClientId()).toBe(id)
+    } finally {
+      getItem.mockRestore()
+      setItem.mockRestore()
+    }
   })
 })

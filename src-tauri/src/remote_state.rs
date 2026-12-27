@@ -888,15 +888,22 @@ impl RemoteState {
             // token v2 由本端校验（relay 只按前缀路由不校验）——校验失败经
             // client.kick 让 relay 下发 hello.error 并断连（恶意客户端可无视
             // 错误继续发消息，必须门闩 + 真断连）
-            ClientMessage::Hello { token, name, replaces, .. } => {
+            ClientMessage::Hello { token, name, replaces, client_id, .. } => {
                 let mut download_scope = None;
                 let mut paired_secret = None;
+                // hello.clientId 待写入已配对条目（合并旧条目 / 回填），见 adopt_client_id
+                let mut adopt = None;
                 // via_relay：None（未知连接）按中继从严处理
                 if self.conn_via_relay(conn_id) != Some(false) {
                     // 先按普通 token v2 校验；失败再看是否是下载票据
                     // （`<device_id>.<ticket>`，relay 只按前缀路由不校验）
-                    match crate::remote_client::verify_relay_token_secret(token) {
-                        Some(secret) => paired_secret = Some(secret),
+                    match crate::remote_client::verify_relay_token_detail(token, client_id.as_deref()) {
+                        Some(v) => {
+                            if v.adopt_client_id {
+                                adopt = Some((v.secret.clone(), v.fresh));
+                            }
+                            paired_secret = Some(v.secret);
+                        }
                         None => match crate::remote_client::verify_download_ticket(token) {
                             Some(scope) => download_scope = Some(scope),
                             None => {
@@ -923,6 +930,11 @@ impl RemoteState {
                 // （否则每次重扫都多一条「已配对设备」）
                 if let (Some(new), Some(old)) = (&paired_secret, &replaces) {
                     crate::remote_client::replace_paired_device(old, new);
+                }
+                // 手机端稳定身份：不依赖手机保留旧凭证的合并路径。只在 verify 判定
+                // 需要时进入（票据连接 / LAN 直连 / 已记过的都不会走到这里）
+                if let (Some(id), Some((secret, fresh))) = (&client_id, &adopt) {
+                    crate::remote_client::adopt_client_id(id, secret, *fresh);
                 }
                 // 设备自动标签：该已配对设备尚无标签时记下（用户手动名字不被覆盖）
                 if let Some(secret) = &paired_secret {

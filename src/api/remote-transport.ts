@@ -24,6 +24,7 @@ import type { Transport, Unlisten, InvokeOpts } from './transport'
 import {
   addDesktop,
   adoptDeviceCode,
+  getClientId,
   getDesktop,
   isRelayToken,
   listDesktops,
@@ -483,6 +484,11 @@ class RemoteTransportImpl implements Transport {
           name: deviceLabelFromUa(navigator.userAgent ?? ''),
           // 本次配对替换掉的旧凭证（重新扫码）：桌面据此移除旧的已配对条目
           ...(replaces ? { replaces } : {}),
+          // 本机稳定身份：桌面据此合并同一台手机的重复条目（replaces 不可用时的补充路径）。
+          // 只在中继配对凭证时带：LAN 直连所有手机共享静态 token、桌面无已配对列表，带了
+          // 也没用却会在手机上留下持久标识；票据连接（同为 `x.y` 形态）不是配对设备、
+          // 且禁止落盘任何东西（getClientId 首次生成会写 localStorage）
+          ...(isRelayToken(this.token) && !this.downloadTicket ? { clientId: getClientId() } : {}),
         }),
       )
     }

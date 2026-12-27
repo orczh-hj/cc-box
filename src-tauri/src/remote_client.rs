@@ -133,6 +133,7 @@ pub fn persist_granted_secret(secret: &str) {
             last_seen_at: None,
             auto_label: None,
             name: None,
+            client_id: None,
         });
         if devices.len() > MAX_PAIRED_SECRETS {
             let drop_n = devices.len() - MAX_PAIRED_SECRETS;
@@ -168,19 +169,74 @@ pub fn replace_paired_device(old: &str, new: &str) {
         };
         let old = devices.remove(old_i);
         let entry = &mut devices[if old_i < new_i { new_i - 1 } else { new_i }];
-        if entry.name.is_none() {
-            entry.name = old.name;
-        }
-        if entry.auto_label.is_none() {
-            entry.auto_label = old.auto_label;
-        }
-        // 配对时间是「这台设备最初配对」的时间：新条目固化时写的是刚才，有旧的就用旧的
-        entry.paired_at = old.paired_at.or(entry.paired_at);
-        if entry.last_seen_at.is_none() {
-            entry.last_seen_at = old.last_seen_at;
-        }
+        inherit_paired_entry(old, entry);
     }) {
         log::warn!("[remote] failed to replace paired device: {}", e);
+    }
+}
+
+/// 旧条目并入新条目的**唯一字段清单**：新条目缺的字段从旧条目沿用（名字 / 标签 /
+/// 稳定身份），配对时间取更早的。`replaces` 与 `clientId` 两条合并路径共用
+fn inherit_paired_entry(old: crate::store::PairedDevice, entry: &mut crate::store::PairedDevice) {
+    if entry.name.is_none() {
+        entry.name = old.name;
+    }
+    if entry.auto_label.is_none() {
+        entry.auto_label = old.auto_label;
+    }
+    // 配对时间是「这台设备最初配对」的时间：新条目固化时写的是刚才，有旧的就用旧的
+    entry.paired_at = old.paired_at.or(entry.paired_at);
+    if entry.last_seen_at.is_none() {
+        entry.last_seen_at = old.last_seen_at;
+    }
+    if entry.client_id.is_none() {
+        entry.client_id = old.client_id;
+    }
+}
+
+/// 手机端稳定身份（hello 的 `clientId`）记到已配对条目上。与 `replaces` 互补：
+/// `replaces` 要求手机还留着旧凭证，本路径不要求（手机侧删过条目、被 LRU 淘汰后
+/// 重扫仍能合并）。
+///
+/// clientId 不做鉴权（公开随机数），所以**删别人的条目只在 `fresh` 时允许**——
+/// `fresh` = 本次 hello 刚把这个 secret 固化为持久设备（扫码后的首次连接，持配对码
+/// = 桌面用户授权）。否则任何一台已配对设备报别人的 clientId 就能把对方永久踢出
+/// 配对名单（对方 secret 条目被删 → 之后 hello 直接 invalid token）。非 fresh 时：
+/// - 已有条目占着这个 clientId → 什么都不做（也不回填：回填会埋下「下次重扫把
+///   对方并掉」的坑）
+/// - 没人占 → 仅当本条目还没有 clientId 时回填（已配对的旧手机首次带它上线即补齐）
+///
+/// 只在 `VerifiedHello::adopt_client_id` 为真时调用（`verify_relay_token_detail` 用
+/// 已读出的配置快照判定，hello 热路径不多一次配置读）；合并与回填在同一次
+/// `mutate_paired_devices` 闭包内完成，锁内重新判定
+pub fn adopt_client_id(client_id: &str, secret: &str, fresh: bool) {
+    if !is_32_hex(client_id) {
+        return;
+    }
+    if let Err(e) = crate::remote_server::mutate_paired_devices(|devices| {
+        let Some(new_i) = devices.iter().position(|d| d.secret == secret) else {
+            return;
+        };
+        let other = devices
+            .iter()
+            .position(|d| d.secret != secret && d.client_id.as_deref() == Some(client_id));
+        match other {
+            Some(old_i) if fresh => {
+                let old = devices.remove(old_i);
+                let entry = &mut devices[if old_i < new_i { new_i - 1 } else { new_i }];
+                inherit_paired_entry(old, entry);
+                entry.client_id = Some(client_id.to_string());
+            }
+            Some(_) => {}
+            None => {
+                let entry = &mut devices[new_i];
+                if entry.client_id.is_none() {
+                    entry.client_id = Some(client_id.to_string());
+                }
+            }
+        }
+    }) {
+        log::warn!("[remote] failed to record paired client id: {}", e);
     }
 }
 
@@ -304,52 +360,67 @@ pub(crate) fn paired_secrets_from_config() -> Vec<String> {
         .collect()
 }
 
-/// 一次读 config 取设备身份与已配对 secret 列表（verify 热路径合并 IO；
+/// 一次读 config 取设备身份与已配对设备明细（verify 热路径合并 IO；
 /// device_id 缺失 = 中继未注册，返回 None 由调用方从严拒绝）
-fn relay_identity_and_secrets() -> Option<(String, Vec<String>)> {
-    let remote = crate::store::get_app_config().ok()?;
-    let remote = remote.remote?;
-    let device_id = remote.device_id.filter(|s| !s.is_empty())?;
-    let secrets = remote
-        .paired_secrets
-        .unwrap_or_default()
-        .into_iter()
-        .chain(remote.paired_devices.unwrap_or_default().into_iter().map(|d| d.secret))
-        .fold(Vec::new(), |mut acc, s| {
-            if !acc.contains(&s) {
-                acc.push(s);
-            }
-            acc
-        });
-    Some((device_id, secrets))
+fn relay_identity_and_devices() -> Option<(String, Vec<crate::store::PairedDevice>)> {
+    let remote = crate::store::get_app_config().ok()?.remote?;
+    let device_id = remote.device_id.clone().filter(|s| !s.is_empty())?;
+    Some((device_id, crate::remote_server::paired_devices_of(&remote)))
 }
 
-/// 校验中继手机 hello 的 token，通过时返回其配对 secret（v1 token 无 secret
-/// 段 → 空串）。命中 pending 时顺带固化（每台手机仅首次连接触发一次写盘）
-pub fn verify_relay_token_secret(token: &str) -> Option<String> {
+/// 中继 hello 校验通过的结果
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedHello {
+    /// 配对 secret（v1 token 无 secret 段 → 空串）
+    pub secret: String,
+    /// 本次 hello 刚把 secret 固化为持久设备（扫码后的首次连接）。只有这时才允许
+    /// 按 clientId 合并（删除）旧条目，见 `adopt_client_id`
+    pub fresh: bool,
+    /// 需要调用 `adopt_client_id`（clientId 形态合法，且有待合并的旧条目或本条目
+    /// 尚无 clientId）。用本次已读出的配置快照判定，不需要时不进写锁也不多读配置
+    pub adopt_client_id: bool,
+}
+
+/// 校验中继手机 hello 的 token。命中 pending 时顺带固化（每台手机仅首次连接触发
+/// 一次写盘）。`client_id` 为 hello 的 `clientId`（辨认用，不参与放行判定）
+pub fn verify_relay_token_detail(token: &str, client_id: Option<&str>) -> Option<VerifiedHello> {
     // 一次读 config 同时取 device_id 与已配对列表（热路径避免双份文件 IO）
-    let (device_id, persisted) = relay_identity_and_secrets()?;
+    let (device_id, devices) = relay_identity_and_devices()?;
     let pending: Vec<String> = PENDING_SECRETS
         .lock()
         .iter()
         .map(|(s, _)| s.clone())
         .collect();
+    let valid_id = client_id.filter(|c| is_32_hex(c));
+    let persisted: Vec<String> = devices.iter().map(|d| d.secret.clone()).collect();
     match judge_relay_token(token, &device_id, &persisted, &pending) {
         TokenVerdict::Pass => {
-            if let Some((_, secret)) = token.split_once('.') {
-                touch_paired_device_seen(secret);
+            let secret = token.split_once('.').map(|(_, s)| s).unwrap_or_default().to_string();
+            if let Some((_, s)) = token.split_once('.') {
+                touch_paired_device_seen(s);
             }
-            Some(token.split_once('.').map(|(_, s)| s).unwrap_or_default().to_string())
+            let needs_adopt = valid_id.is_some()
+                && devices
+                    .iter()
+                    .find(|d| d.secret == secret)
+                    .is_some_and(|d| d.client_id.as_deref() != valid_id);
+            Some(VerifiedHello { secret, fresh: false, adopt_client_id: needs_adopt })
         }
         TokenVerdict::Persist(secret) => {
             // 先固化再摘 pending：并发双连接同 token 首连时，后到者不会在
             // 窗口期误判 Fail（固化幂等，重复无害）
             persist_granted_secret(&secret);
             PENDING_SECRETS.lock().retain(|(s, _)| *s != secret);
-            Some(secret)
+            Some(VerifiedHello { secret, fresh: true, adopt_client_id: valid_id.is_some() })
         }
         TokenVerdict::Fail => None,
     }
+}
+
+/// 校验中继手机 hello 的 token，通过时返回其配对 secret（测试与旧调用方用；
+/// 生产调用方取 `verify_relay_token_detail`）
+pub fn verify_relay_token_secret(token: &str) -> Option<String> {
+    verify_relay_token_detail(token, None).map(|v| v.secret)
 }
 
 /// 校验中继手机 hello 的 token（测试用；生产调用方取 `verify_relay_token_secret`）
@@ -603,7 +674,7 @@ pub fn rotate_identity() {
 /// 本机 device_id（下载票据拼中继 urlPath 用）。
 /// 中继未启用/未注册时返回 None——调用方应报错，而不是签发必然 404 的链接
 pub fn current_device_id() -> Option<String> {
-    relay_identity_and_secrets().map(|(id, _)| id)
+    relay_identity_and_devices().map(|(id, _)| id)
 }
 
 /// 读取/生成设备身份（device_id + device_key 持久化于 config）。

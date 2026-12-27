@@ -10,7 +10,7 @@ export const PROTOCOL_VERSION = 1
 
 /** 手机 → 桌面消息 */
 export type ClientMessage =
-  | { type: 'hello'; ver: number; client: string; token: string; name?: string; replaces?: string }
+  | { type: 'hello'; ver: number; client: string; token: string; name?: string; replaces?: string; clientId?: string }
   | { type: 'sessions.list' }
   | { type: 'projects.list' }
   | { type: 'session.create'; path: string; sessionId?: string; skipPermissions?: boolean; customArgs?: string; sessionName?: string; instanceId?: string }
@@ -133,6 +133,8 @@ export function parseClientMessage(raw: unknown): ClientMessage | null {
         const name = typeof raw.name === 'string' && raw.name ? raw.name : undefined
         // replaces 为可选的被替换旧凭证（同一浏览器重新配对），同样只认非空字符串
         const replaces = typeof raw.replaces === 'string' && raw.replaces ? raw.replaces : undefined
+        // clientId 为可选的手机端稳定身份（辨认用，非鉴权），同样只认非空字符串
+        const clientId = typeof raw.clientId === 'string' && raw.clientId ? raw.clientId : undefined
         return {
           type: 'hello',
           ver: raw.ver,
@@ -140,6 +142,7 @@ export function parseClientMessage(raw: unknown): ClientMessage | null {
           token: raw.token,
           ...(name ? { name } : {}),
           ...(replaces ? { replaces } : {}),
+          ...(clientId ? { clientId } : {}),
         }
       }
       return null

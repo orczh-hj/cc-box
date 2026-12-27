@@ -318,4 +318,17 @@ describe('remote-transport 配对入口（hashchange）', () => {
     connect(sameDeviceNew)
     expect(FakeWebSocket.SENT.find(m => m.type === 'hello')).toMatchObject({ replaces: 'b'.repeat(32) })
   })
+
+  // 本机稳定身份随中继 hello 上报（桌面据此合并同一台手机的重复条目）；
+  // LAN 直连凭证不带——所有手机共享同一静态 token、桌面无已配对列表，带了没用
+  // 却会在手机上留下持久标识
+  it('RemoteTransport_HelloClientIdOnlyOnRelayToken_017', () => {
+    FakeWebSocket.SENT.length = 0
+    connect(OLD_TOKEN)
+    expect(FakeWebSocket.SENT.find(m => m.type === 'hello')?.clientId).toMatch(/^[0-9a-f]{32}$/)
+
+    FakeWebSocket.SENT.length = 0
+    connect('4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e')
+    expect(FakeWebSocket.SENT.find(m => m.type === 'hello')).not.toHaveProperty('clientId')
+  })
 })

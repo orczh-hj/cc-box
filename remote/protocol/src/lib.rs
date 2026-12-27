@@ -28,6 +28,11 @@ pub enum ClientMessage {
         /// 桌面据此移除旧条目、新条目沿用其名字与配对时间。可选，旧手机不发
         #[serde(default, skip_serializing_if = "Option::is_none")]
         replaces: Option<String>,
+        /// 手机端稳定身份（浏览器生成一次、永不变；与桌面 deviceCode 对称）：同一手机
+        /// 重新配对（新 secret）时桌面据此合并已配对条目，不依赖手机保留旧凭证。
+        /// 只做辨认不做鉴权（hello 仍须先过 token 校验）。可选，旧手机不发
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        client_id: Option<String>,
     },
     /// 请求会话列表
     #[serde(rename = "sessions.list")]
