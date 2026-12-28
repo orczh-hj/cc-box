@@ -176,6 +176,32 @@ fn SetMcpServerLocalIn_剪切粘贴() {
     assert!(!disabled.join("srv.json").exists(), "启用后备份应删除");
 }
 
+/// local 作用域同名冲突：两个方向都覆盖旧内容（以用户这次操作为准）
+#[test]
+fn SetMcpServerLocalIn_同名覆盖以用户操作为准() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join(".claude.json");
+    write_json(
+        &file,
+        &serde_json::json!({ "projects": { "D:/proj": { "mcpServers": { "srv": { "url": "http://new" } } } } }),
+    );
+    let disabled = tmp.path().join("disabled");
+    std::fs::create_dir_all(&disabled).unwrap();
+
+    // 关闭：备份位已有同名旧备份 → 被覆盖
+    std::fs::write(disabled.join("srv.json"), r#"{"url":"http://old-backup"}"#).unwrap();
+    set_mcp_server_local_in(&file, &disabled, "D:/proj", "srv", false).unwrap();
+    assert_eq!(read_json(&disabled.join("srv.json"))["url"], "http://new");
+
+    // 启用：主配置里已有同名旧条目 → 被备份覆盖
+    let mut root = read_json(&file);
+    root["projects"]["D:/proj"]["mcpServers"]["srv"] = serde_json::json!({ "url": "http://stale-active" });
+    write_json(&file, &root);
+    set_mcp_server_local_in(&file, &disabled, "D:/proj", "srv", true).unwrap();
+    assert_eq!(read_json(&file)["projects"]["D:/proj"]["mcpServers"]["srv"]["url"], "http://new");
+    assert!(!disabled.join("srv.json").exists());
+}
+
 // ==================== Skill ====================
 
 fn skill_req(name: &str, as_source: bool, content: &str, desc: Option<&str>, orig: Option<&str>) -> SaveSkillRequest {

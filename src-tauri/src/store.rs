@@ -3962,17 +3962,8 @@ pub(crate) fn resolve_marketplace_plugin_path_in(
     let marketplace = marketplaces.get(marketplace_name)?;
     let install_location = marketplace.get("installLocation")?.as_str()?;
 
-    // 读取 marketplace.json
-    let marketplace_json = PathBuf::from(install_location)
-        .join(".claude-plugin")
-        .join("marketplace.json");
-
-    if !marketplace_json.exists() {
-        return None;
-    }
-
-    let mp_content = fs::read_to_string(&marketplace_json).ok()?;
-    let mp_data: serde_json::Value = serde_json::from_str(&mp_content).ok()?;
+    // 读取 marketplace.json（目录/文件两种 installLocation 形态由 read_marketplace_json 判）
+    let mp_data = read_marketplace_json(Path::new(install_location)).ok()?;
 
     // 在 plugins 数组中找匹配的 plugin
     let plugins = mp_data.get("plugins")?.as_array()?;
@@ -4127,7 +4118,9 @@ pub(crate) fn path_entry_exists(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
 }
 
-/// 是否为断链符号链接（链接本身存在，但目标解析不到）
+/// 是否为断链符号链接（链接本身存在，但目标解析不到）。
+/// 开关逻辑已不区分断链（目标位一律覆盖），只剩测试用它断言前置状态
+#[cfg(test)]
 pub(crate) fn is_broken_symlink(path: &Path) -> bool {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_symlink() => fs::metadata(path).is_err(),
@@ -4330,6 +4323,10 @@ pub fn set_skill_enabled(name: &str, enabled: bool) -> Result<()> {
 }
 
 /// 内部实现（注入 base 路径，便于单元测试）
+/// 开关 = 把用户操作的那一份移到目标位，目标位已有的同名旧内容被它覆盖
+/// （备份位有历史残留/别处同名备份、active 位有残留，都不算冲突——以用户这次
+/// 操作为准；曾按「已存在即报错」处理，关闭一个 CC-Box 之前存过同名备份的 skill
+/// 会直接失败）。
 pub(crate) fn set_skill_enabled_in(
     claude_base: &Path,
     disabled_base: &Path,
@@ -4345,18 +4342,10 @@ pub(crate) fn set_skill_enabled_in(
         if !path_entry_exists(&dst) {
             bail!("Skill '{}' is not disabled (no backup found)", name);
         }
-        // active 侧的断链残留对列表不可见，直接覆盖——否则会永久阻塞恢复
-        if path_entry_exists(&src) && !is_broken_symlink(&src) {
-            bail!("Skill '{}' already exists in active directory (conflict)", name);
-        }
         (dst, src, "enable")
     } else {
         if !path_entry_exists(&src) {
             bail!("Skill '{}' not found in active directory", name);
-        }
-        // 只有"有效备份"才算冲突；断链是历史 bug 的产物，直接覆盖以恢复可用
-        if path_entry_exists(&dst) && !is_broken_symlink(&dst) {
-            bail!("Skill '{}' already disabled (backup exists)", name);
         }
         (src, dst, "disable")
     };
@@ -4478,15 +4467,8 @@ pub(crate) fn set_agent_enabled_in(
         .to_owned();
     let to = to_dir.join(&filename);
 
-    // 存在性用 symlink_metadata：断链链接也算存在（否则永远恢复不了）。
-    // 目标位是断链残留时直接覆盖（active 侧残留对列表不可见，不放行会永久阻塞恢复）
-    if path_entry_exists(&to) && !is_broken_symlink(&to) {
-        if enabled {
-            bail!("Agent '{}' already exists (conflict)", name);
-        }
-        bail!("Agent '{}' already disabled", name);
-    }
-
+    // 目标位已有的同名旧内容被覆盖（语义同 skill 开关；存在性用 symlink_metadata，
+    // 断链残留同样被覆盖，不阻塞恢复）
     if let Err(e) = move_entry(&from, &to) {
         // 与 skill 一致：带上底层 os 原因（anyhow 只显最外层 context）
         let cause = e.to_string();
@@ -4543,21 +4525,16 @@ pub(crate) fn set_mcp_server_enabled_in(
             .as_object_mut()
             .context("mcpServers is not an object")?;
 
-        if mcp_obj.contains_key(name) {
-            bail!("MCP server '{}' already exists in active config (conflict)", name);
-        }
+        // 主配置里已有的同名旧条目被备份覆盖（以用户这次「启用」为准）
         mcp_obj.insert(name.to_string(), entry);
 
         write_json_atomic(claude_json, &root)?;
         fs::remove_file(&backup_file)
             .with_context(|| format!("Failed to remove backup for '{}'", name))?;
     } else {
-        // mcpServers.<name> → backup
+        // mcpServers.<name> → backup（备份位已有的同名旧备份被覆盖）
         if !claude_json.exists() {
             bail!(".claude.json not found, cannot disable '{}'", name);
-        }
-        if backup_file.exists() {
-            bail!("MCP server '{}' already disabled", name);
         }
         let raw = fs::read_to_string(claude_json)
             .with_context(|| "Failed to read .claude.json")?;
@@ -4959,15 +4936,22 @@ pub(crate) fn market_version_newer(market: &str, installed: &str) -> bool {
 }
 
 /// 插件组件清单（marketplace.json 的 commands/agents/hooks/mcpServers/skills，
-/// 每项可为相对路径字符串或 {name, description} 对象，统一取名称）
-#[derive(Debug, Clone, serde::Serialize)]
+/// 每项可为相对路径字符串或 {name, description} 对象，统一取名称）。
+/// Deserialize 供 `ccbox.components` 摘要回退（键名与这里一致，缺段按空处理）
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MarketplaceComponents {
+    #[serde(default)]
     pub commands: Vec<String>,
+    #[serde(default)]
     pub agents: Vec<String>,
+    #[serde(default)]
     pub hooks: Vec<String>,
+    #[serde(default)]
     pub mcp_servers: Vec<String>,
+    #[serde(default)]
     pub skills: Vec<String>,
+    #[serde(default)]
     pub lsp_servers: Vec<String>,
 }
 
@@ -5399,6 +5383,16 @@ pub(crate) fn parse_components(entry: &serde_json::Value, plugin_dir: Option<&Pa
         }
         if c.lsp_servers.is_empty() {
             scan_mcp_file(&dir.join(".lsp.json"), &mut c.lsp_servers);
+        }
+    }
+
+    // 无本地源码可扫（archive 源市场未安装时）→ 退到发布端写好的组件摘要。
+    // 只在声明与扫描都为空时启用：有本地源码一律以实扫为准
+    if c.is_empty() {
+        if let Some(summary) = entry.get("ccbox").and_then(|cc| cc.get("components")) {
+            if let Ok(s) = serde_json::from_value::<MarketplaceComponents>(summary.clone()) {
+                c = s;
+            }
         }
     }
 
@@ -6434,18 +6428,17 @@ fn parse_marketplace_plugins(
     plugins
 }
 
-/// 读取市场清单：installLocation 为目录 → `<dir>/.claude-plugin/marketplace.json`；
-/// 直接指向 .json 文件（file 源市场）→ 本身。
-fn read_marketplace_json(install_location: &Path) -> Result<serde_json::Value> {
-    if install_location.extension().map(|e| e == "json").unwrap_or(false) {
-        let content = fs::read_to_string(install_location)
-            .with_context(|| format!("Failed to read {}", install_location.display()))?;
-        return serde_json::from_str(&content)
-            .with_context(|| format!("Failed to parse {}", install_location.display()));
-    }
-    let path = install_location
-        .join(".claude-plugin")
-        .join("marketplace.json");
+/// 读取市场清单（已注册市场的 installLocation 唯一读取口）：
+/// 目录 → `<dir>/.claude-plugin/marketplace.json`；文件 → 本身。
+/// 文件形态有两种：file 源以 `.json` 结尾；url 源（ccbox-market 在 OSS 上）
+/// 是 Claude 落盘的无扩展名清单 `plugins/marketplaces/<name>`——所以按
+/// 「是不是目录」判，不能按后缀判
+pub(crate) fn read_marketplace_json(install_location: &Path) -> Result<serde_json::Value> {
+    let path = if install_location.is_dir() {
+        install_location.join(".claude-plugin").join("marketplace.json")
+    } else {
+        install_location.to_path_buf()
+    };
     let content = fs::read_to_string(&path)
         .with_context(|| format!("Failed to read {}", path.display()))?;
     serde_json::from_str(&content)
@@ -6751,8 +6744,10 @@ pub fn add_plugin_marketplace(source: &str) -> Result<String> {
 ///   （列表条目保留，仍可浏览；未注册报错）。
 /// CC-Box 官方精选市场名：不可移除/卸载
 pub(crate) const CCBOX_MARKET_NAME: &str = "ccbox-market";
-/// 内置官方市场兜底来源（首选 OSS 推荐清单中的当前值）
-pub(crate) const CCBOX_MARKET_SOURCE: &str = "https://gitee.com/orczh/ccbox-market.git";
+/// 内置官方市场兜底来源（首选 OSS 推荐清单中的当前值）。
+/// 形态是 `marketplace.json` URL：CLI 注册/安装全程 HTTPS，不需要 git（Gitee 对部分
+/// 网络要求登录，会拦住全新机器；见 docs/extensions.md「ccbox-market」）
+pub(crate) const CCBOX_MARKET_SOURCE: &str = "https://ccbox.orczh.top/market/marketplace.json";
 
 pub fn remove_plugin_marketplace(
     name: &str,

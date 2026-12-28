@@ -2124,6 +2124,25 @@
 - 窄屏（≤860px，含桌面窄窗）：头部显示「市场选择器」，点开左侧抽屉选择市场；内容区先看列表，点插件进入详情并有返回按钮
 - 再次打开市场面板应立即显示（后端 60s 缓存），不重复扫描插件目录
 
+### ExtMarket_OssArchive_004 — ccbox-market 走 OSS（archive 源）全程不碰 git
+
+前置：`data/plugin-markets.json` 的 ccbox-market 已切到 `https://ccbox.orczh.top/market/marketplace.json` 且已 `deploy:data`（切换前提见 docs/release-process.md「ccbox-market 发布」）；桌面版 ≥ 带 `read_marketplace_json` 修复的版本；本机未注册 ccbox-market（已注册 gitee 形态的先在终端 `claude plugin marketplace remove ccbox-market`，注意会连带卸载其插件，只在测试机做）。最好在一台全新 Windows（只有 CC-Box 自动装的便携版 Git、从未登录过 Gitee）上过一遍。
+
+1. 打开 Plugins 面板 → 市场 → ccbox-market（未注册态）
+2. 点开 `pdf`、`superpowers`、`github` 看详情的「包含内容」
+3. 以「用户」作用域安装 `pdf`（纯技能包，无 plugin.json）与 `code-simplifier`（有 plugin.json 1.0.0）
+4. 对已注册的市场点头部刷新；再点开任一插件详情
+5. 终端执行 `cat ~/.claude/plugins/known_marketplaces.json` 与 `ls ~/.claude/plugins/cache/ccbox-market/`
+6. 卸载两个插件
+
+**预期**：
+- 步骤 1 几百 ms 出列表，不出现 `git` 相关输出，更不出现凭据/登录提示
+- 步骤 2 未安装也能看到 skills / MCP / commands 等分组（来自清单的 `ccbox.components`），`typescript-lsp` 这类只有 README 的插件显示「未声明内容」属正常
+- 步骤 3 输出区显示从 `ccbox.orczh.top` 下载 archive，无 `Cloning into`；安装后插件行出现「已安装」徽标，Plugins 面板同步出现
+- 步骤 4 市场不显示加载错误（旧版在这里会整列 loadError）；详情「包含内容」与步骤 2 一致（此时改为实扫已安装缓存）
+- 步骤 5 `ccbox-market` 的 `source.source` 是 `url`，`installLocation` 指向 `plugins/marketplaces/ccbox-market`（**无扩展名的文件**）；缓存下版本目录分别是 `pdf/<sha 前 12 位>` 与 `code-simplifier/1.0.0`
+- 步骤 6 卸载后面板与徽标同步消失
+
 ### ExtMarket_GitUnderHome_003 — Git 装在主目录下时用户级安装能克隆
 
 前置：机器上只有 CC-Box 自动安装的便携版 Git（`%LOCALAPPDATA%\PortableGit`，没有装在主目录外的 Git）；需要代理的源先开代理。

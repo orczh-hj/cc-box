@@ -230,7 +230,8 @@ UI 已浏览器化（一套 UI 走桌面 Tauri / 宽屏浏览器 / 手机浏览�
 - **skill/agent 禁用 = 移动到 `~/.cc-box/disabled/<category>/`**。用户级 skill/agent 常以**符号链接**安装（`~/.claude/skills/x -> ../../.agents/skills/x`），移动必须 symlink 感知：
   - 相对链接按**目标位置**重算相对路径（`move_entry`/`relocate_symlink`），不能直接 rename——否则链接搬进 disabled 目录即断链；
   - **相对路径必须以真实目录为基准**：`src.parent()`/`dst.parent()` 先 `canonicalize`（`canonical_dir`）再拼目标。`~/.claude` 本身是符号链接（dotfiles/stow/chezmoi）时，内核按真实目录解析 `..`，词法计算会算出不存在的路径；
-  - 存在性/冲突判定一律用 `symlink_metadata`（`path_entry_exists`），断链也算"存在"；`Path::exists()` 会把断链判成不存在，导致备份既扫不到也恢复不了；目标位是断链残留时直接覆盖（active/disabled 两侧同理），否则对列表不可见的残留会永久阻塞恢复；
+  - 存在性判定一律用 `symlink_metadata`（`path_entry_exists`），断链也算"存在"；`Path::exists()` 会把断链判成不存在，导致备份既扫不到也恢复不了；
+  - **目标位已有的同名旧内容一律被覆盖，不报冲突**（2026-12 用户定调：以用户这次操作为准）。关闭 = active 那一份覆盖备份位的旧备份（历史残留、或"禁用过 X → 又以同名新建/同步了 X"的场景——此前报 `already disabled (backup exists)` 直接关不掉）；启用 = 备份覆盖 active 位的旧内容。skill/agent 靠 `move_entry` 先清目标位，MCP（user/project/local）靠 `insert` 覆盖键。测试 `Set*Enabled_*覆盖*`、`SetMcpServerLocalIn_同名覆盖以用户操作为准`；
   - disabled 扫描（`scan_disabled_skills`）**必须列出断链**（description 为空），否则该类备份只能手工 `mv` 恢复；历史断链在 enable 时按目标目录重新解析并修复；
   - agent 的列表名来自 frontmatter `name`，移动用 `find_agent_file` 扫描定位：**frontmatter 命中优先于文件名命中**，有 frontmatter 名却不等的文件不能按 stem 匹配（否则会移动错 agent）；多匹配报 ambiguous。
 - **前端刷新必须静默**：`state-changed` 回环/级联刷新走 `loadXxx(cwd, { silent: true })`——只换数据、不切 `loading`。面板用 `v-if="loading"` 渲染，切 loading 会让整块列表卸载重建（展开态、滚动位置全丢）；首屏/切项目才显示 loading。loader 内置请求序号丢弃乱序响应。

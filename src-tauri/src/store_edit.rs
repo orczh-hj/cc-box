@@ -822,9 +822,7 @@ pub(crate) fn set_mcp_server_local_in(
         .with_context(|| format!("Invalid JSON in backup for '{}'", name))?;
         let mut root = read_json_or_empty(claude_json)?;
         let obj = mcp_servers_obj(&mut root, Some(project))?;
-        if obj.contains_key(name) {
-            bail!("MCP server '{}' already exists in active config (conflict)", name);
-        }
+        // 已有的同名旧条目被备份覆盖（以用户这次「启用」为准，与 user/project 级一致）
         obj.insert(name.to_string(), entry);
         std::fs::remove_file(&backup_file)
             .with_context(|| format!("Failed to remove backup for '{}'", name))?;

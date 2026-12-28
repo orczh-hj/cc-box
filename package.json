@@ -1,6 +1,6 @@
 {
   "name": "cc-box",
-  "version": "0.17.30",
+  "version": "0.17.31",
   "description": "Claude Code Desktop GUI (Tauri) - Multi-terminal manager for Claude Code power users",
   "license": "MIT",
   "author": {
@@ -47,7 +47,8 @@
     "dev:site": "vite --config website/vite.config.mts",
     "build:site": "vite build --config website/vite.config.mts",
     "deploy:site": "node scripts/deploy-site.mjs",
-    "deploy:data": "node scripts/deploy-data.mjs"
+    "deploy:data": "node scripts/deploy-data.mjs",
+    "deploy:market": "node scripts/deploy-market.mjs"
   },
   "dependencies": {
     "@codemirror/lang-json": "^6.0.2",

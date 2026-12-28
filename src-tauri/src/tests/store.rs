@@ -938,28 +938,40 @@ fn SetSkillEnabled_Disable_ErrorIncludesCause_001() {
     assert!(err.contains("os error"), "消息应含底层原因: {}", err);
 }
 
-// 重复禁用（disabled 已存在）→ Err
+// 关闭时备份位已有同名旧备份（历史残留 / 另一处同名的 skill）→ 以用户这次操作为准，
+// 旧备份被 active 的内容覆盖，不报错
 #[test]
-fn SetSkillEnabled_Disable_AlreadyDisabled_001() {
+fn SetSkillEnabled_Disable_覆盖同名旧备份_001() {
     let active = tempfile::tempdir().unwrap();
     let disabled = tempfile::tempdir().unwrap();
     std::fs::create_dir(active.path().join("deploy")).unwrap();
+    std::fs::write(active.path().join("deploy").join("SKILL.md"), "new").unwrap();
     std::fs::create_dir(disabled.path().join("deploy")).unwrap();
+    std::fs::write(disabled.path().join("deploy").join("SKILL.md"), "old").unwrap();
+    // 旧备份里多出来的文件不保留：备份位整体就是 active 那一份
+    std::fs::write(disabled.path().join("deploy").join("stale.md"), "stale").unwrap();
 
-    let r = set_skill_enabled_in(active.path(), disabled.path(), "deploy", false);
-    assert!(r.is_err());
+    set_skill_enabled_in(active.path(), disabled.path(), "deploy", false).unwrap();
+
+    assert!(!active.path().join("deploy").exists());
+    assert_eq!(std::fs::read_to_string(disabled.path().join("deploy").join("SKILL.md")).unwrap(), "new");
+    assert!(!disabled.path().join("deploy").join("stale.md").exists());
 }
 
-// 启用时 active 已存在同名 → conflict Err
+// 启用时 active 已有同名 → 被启用（备份）的那一份覆盖 active，不报错
 #[test]
-fn SetSkillEnabled_Enable_Conflict_001() {
+fn SetSkillEnabled_Enable_覆盖active同名_001() {
     let active = tempfile::tempdir().unwrap();
     let disabled = tempfile::tempdir().unwrap();
     std::fs::create_dir(active.path().join("deploy")).unwrap();
+    std::fs::write(active.path().join("deploy").join("SKILL.md"), "old").unwrap();
     std::fs::create_dir(disabled.path().join("deploy")).unwrap();
+    std::fs::write(disabled.path().join("deploy").join("SKILL.md"), "new").unwrap();
 
-    let r = set_skill_enabled_in(active.path(), disabled.path(), "deploy", true);
-    assert!(r.is_err());
+    set_skill_enabled_in(active.path(), disabled.path(), "deploy", true).unwrap();
+
+    assert!(!disabled.path().join("deploy").exists());
+    assert_eq!(std::fs::read_to_string(active.path().join("deploy").join("SKILL.md")).unwrap(), "new");
 }
 
 // 路径穿越 → Err
@@ -1015,27 +1027,32 @@ fn SetAgentEnabled_Disable_NotFound_001() {
 }
 
 // 重复禁用 → Err
+// 关闭时备份位已有同名旧备份 → 覆盖（以用户这次操作为准），不报错
 #[test]
-fn SetAgentEnabled_Disable_AlreadyDisabled_001() {
+fn SetAgentEnabled_Disable_覆盖同名旧备份_001() {
     let active = tempfile::tempdir().unwrap();
     let disabled = tempfile::tempdir().unwrap();
-    std::fs::write(active.path().join("reviewer.md"), "x").unwrap();
-    std::fs::write(disabled.path().join("reviewer.md"), "x").unwrap();
+    std::fs::write(active.path().join("reviewer.md"), "new").unwrap();
+    std::fs::write(disabled.path().join("reviewer.md"), "old").unwrap();
 
-    let r = set_agent_enabled_in(active.path(), disabled.path(), "reviewer", false);
-    assert!(r.is_err());
+    set_agent_enabled_in(active.path(), disabled.path(), "reviewer", false).unwrap();
+
+    assert!(!active.path().join("reviewer.md").exists());
+    assert_eq!(std::fs::read_to_string(disabled.path().join("reviewer.md")).unwrap(), "new");
 }
 
-// 启用冲突 → Err
+// 启用时 active 已有同名 → 被启用的那一份覆盖 active，不报错
 #[test]
-fn SetAgentEnabled_Enable_Conflict_001() {
+fn SetAgentEnabled_Enable_覆盖active同名_001() {
     let active = tempfile::tempdir().unwrap();
     let disabled = tempfile::tempdir().unwrap();
-    std::fs::write(active.path().join("reviewer.md"), "x").unwrap();
-    std::fs::write(disabled.path().join("reviewer.md"), "x").unwrap();
+    std::fs::write(active.path().join("reviewer.md"), "old").unwrap();
+    std::fs::write(disabled.path().join("reviewer.md"), "new").unwrap();
 
-    let r = set_agent_enabled_in(active.path(), disabled.path(), "reviewer", true);
-    assert!(r.is_err());
+    set_agent_enabled_in(active.path(), disabled.path(), "reviewer", true).unwrap();
+
+    assert!(!disabled.path().join("reviewer.md").exists());
+    assert_eq!(std::fs::read_to_string(active.path().join("reviewer.md")).unwrap(), "new");
 }
 
 // 路径穿越 → Err
@@ -1429,40 +1446,51 @@ fn SetMcpEnabled_MissingEntry_Err() {
     assert!(set_mcp_server_enabled_in(&claude_json, &disabled_dir, "zread", true).is_err());
 }
 
-// 重复禁用（backup 已存在）→ Err
+// 关闭时备份位已有同名旧备份 → 覆盖（以用户这次操作为准），不报错
 #[test]
-fn SetMcpEnabled_Disable_AlreadyDisabled_001() {
+fn SetMcpEnabled_Disable_覆盖同名旧备份_001() {
     let tmp = tempfile::tempdir().unwrap();
     let claude_json = tmp.path().join(".claude.json");
     let disabled_dir = tmp.path().join("disabled_mcp");
     std::fs::create_dir_all(&disabled_dir).unwrap();
     std::fs::write(
         &claude_json,
-        r#"{"mcpServers":{"zread":{"url":"x"}}}"#,
+        r#"{"mcpServers":{"zread":{"url":"new"}}}"#,
     )
     .unwrap();
-    std::fs::write(disabled_dir.join("zread.json"), r#"{"url":"x"}"#).unwrap();
+    std::fs::write(disabled_dir.join("zread.json"), r#"{"url":"old"}"#).unwrap();
 
-    let r = set_mcp_server_enabled_in(&claude_json, &disabled_dir, "zread", false);
-    assert!(r.is_err());
+    set_mcp_server_enabled_in(&claude_json, &disabled_dir, "zread", false).unwrap();
+
+    let root: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&claude_json).unwrap()).unwrap();
+    assert!(root["mcpServers"].get("zread").is_none());
+    let backup: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(disabled_dir.join("zread.json")).unwrap()).unwrap();
+    assert_eq!(backup["url"], "new");
 }
 
-// 启用时主配置已有同名 → conflict Err
+// 启用时主配置已有同名 → 被启用的备份覆盖主配置里的旧条目，不报错
 #[test]
-fn SetMcpEnabled_Enable_Conflict_001() {
+fn SetMcpEnabled_Enable_覆盖主配置同名_001() {
     let tmp = tempfile::tempdir().unwrap();
     let claude_json = tmp.path().join(".claude.json");
     let disabled_dir = tmp.path().join("disabled_mcp");
     std::fs::create_dir_all(&disabled_dir).unwrap();
     std::fs::write(
         &claude_json,
-        r#"{"mcpServers":{"zread":{"url":"old"}}}"#,
+        r#"{"mcpServers":{"zread":{"url":"old"},"other":{"url":"keep"}}}"#,
     )
     .unwrap();
     std::fs::write(disabled_dir.join("zread.json"), r#"{"url":"new"}"#).unwrap();
 
-    let r = set_mcp_server_enabled_in(&claude_json, &disabled_dir, "zread", true);
-    assert!(r.is_err());
+    set_mcp_server_enabled_in(&claude_json, &disabled_dir, "zread", true).unwrap();
+
+    let root: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&claude_json).unwrap()).unwrap();
+    assert_eq!(root["mcpServers"]["zread"]["url"], "new");
+    assert_eq!(root["mcpServers"]["other"]["url"], "keep");
+    assert!(!disabled_dir.join("zread.json").exists());
 }
 
 // .claude.json 不存在时禁用 → Err

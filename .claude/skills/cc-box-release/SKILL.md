@@ -7,7 +7,7 @@ description: CC-Box 发布（桌面安装包 / WebUI / relay / 官网 / Claude C
 
 ## 先判断：这次要发什么
 
-CC-Box 有 **5 个相互独立的发布对象**。桌面版本发布 ≠ 其他生效；不同改动只需要发对应部分。
+CC-Box 有 **6 个相互独立的发布对象**。桌面版本发布 ≠ 其他生效；不同改动只需要发对应部分。
 先读 `git log` / `git diff --stat` 与用户意图，按下表决定动作，再逐项执行。
 
 | # | 发布对象 | 内容 | 命令 | 什么时候需要 |
@@ -17,6 +17,7 @@ CC-Box 有 **5 个相互独立的发布对象**。桌面版本发布 ≠ 其他�
 | 3 | **relay 二进制** | 服务端（认证/配对/透传） | `npm run deploy:relay` | `remote/relay/`、`remote/web-assets/` 服务逻辑改动 |
 | 4 | **官网** | `website/`（ccbox.orczh.top） | `npm run deploy:site` | `website/` 改动，或参考文档数据更新后需要上线 |
 | 5 | **Claude Code 参考文档** | `website/content/claude-code-docs/` 数据源 | `npm run sync:cc-docs`（只更新本地） | 需要同步最新官方文档时；上线还要跟 #4 |
+| 6 | **ccbox-market 插件市场** | OSS 上的 archive 源清单 + 插件 zip（`oss://cc-box/market/`） | `npm run deploy:market -- --market C:/ccbox-plugins` | `C:/ccbox-plugins` 仓库的插件内容或清单有变动 |
 
 **常见组合**
 
@@ -32,7 +33,8 @@ CC-Box 有 **5 个相互独立的发布对象**。桌面版本发布 ≠ 其他�
 **顺序规则（涉及多个对象时）**
 
 1. **先桌面 #1，后 WebUI #2 / relay #3**：新桌面向后兼容旧 UI；反序会出现新 UI 调用旧桌面 `rpc_dispatch` 白名单外的命令
-2. 官网与参考文档互不依赖桌面版本，可随时独立发布
+2. **推荐市场清单（`deploy:data`）的 source 切换必须在承载它的桌面版 #1 之后**：清单是热更新、全体客户端即时生效，旧桌面版读不了 url 源市场的注册形态（→ #6）
+3. 官网与参考文档互不依赖桌面版本，可随时独立发布
 
 ---
 
@@ -210,6 +212,21 @@ npm run sync:cc-docs     # 拉取最新官方文档到本地（需要代理）
 
 - **只更新本地，不自动部署**；要让线上生效，再执行 `npm run deploy:site`
 - 同步后检查 `git status` 的变更范围，只提交文档数据本身
+
+---
+
+## 6. ccbox-market 插件市场
+
+源码仓库 `C:/ccbox-plugins`（先提交并推 Gitee 镜像），发布到 OSS 不需要代理：
+
+```bash
+npm run deploy:market -- --market C:/ccbox-plugins              # 构建 + 上传 + 公网校验
+npm run deploy:market -- --market C:/ccbox-plugins --build-only # 只构建
+```
+
+- 机制、更新语义、ossutil `cp -r` 踩坑 → docs/release-process.md「ccbox-market 发布」
+- 只发市场对线上用户无影响，可随时独立发布；历史 zip 不删
+- **切换 `data/plugin-markets.json` 里 ccbox-market 的 source 是单独的一步**，前提是带 `read_marketplace_json` 修复的桌面版已发布（步骤见 release-process 同节；2026-12-28 时 OSS 市场已就位、清单仍指 Gitee，待桌面版发布后切换并 `deploy:data`）
 
 ---
 

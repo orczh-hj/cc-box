@@ -208,6 +208,26 @@ cp scripts/oss-config.example.json scripts/oss-config.json
 - spend_limit 美元值：v2.1.284 起；`workspace.repo` / `last_miss_cause`：v2.1.260 起
 - 版本清单数据源：npm registry（`time` 字段）；功能节点判定源：`website/content/claude-code-docs/getting-started/changelog.md`（`npm run sync:cc-docs` 更新，需代理）
 
+## ccbox-market 发布（插件市场 → OSS）
+
+ccbox-market 面向用户的形态是 OSS 上的 archive 源清单（为什么不是 Gitee、清单怎么生成 → docs/extensions.md「ccbox-market」）。源码仓库 `C:/ccbox-plugins` 仍推 Gitee 做镜像，但用户不碰它。
+
+```bash
+npm run deploy:market -- --market C:/ccbox-plugins              # 构建 + 上传 + 公网校验（无需代理）
+npm run deploy:market -- --market C:/ccbox-plugins --build-only # 只构建，产物在 C:/ccbox-plugins/dist/market/
+```
+
+- **做什么**：每个插件打成一个 zip（固定时间戳 + 固定压缩级别，同内容同字节），文件名即 sha256，上传到 `oss://cc-box/market/plugins/<name>/<sha256>.zip`（`Cache-Control: immutable`）；最后上传 `market/marketplace.json`（`Cache-Control: no-cache`）并逐个校验公网可达。先包后清单，清单引用的包一定先就位。
+- **更新语义**：zip 文件名是内容哈希，历史包永不下线（已安装用户仍可能按旧清单下载）；只覆盖上传、不删除远端对象。插件有 plugin.json 版本的要 bump 版本才算更新（与 git 形态一致），纯技能包按内容自动追踪。
+- **改插件名**：Claude Code 保留 `claude-`/`anthropic-` 等前缀给官方插件（名字里任何位置有这两个整词至少是警告），镜像的上游插件撞上时在本仓库改名，并在清单顶层 `renames` 记「旧名 → 新名」（只追加）。已在 CLI 2.1.318 实测：市场更新后 `settings.json::enabledPlugins` 的键自动改写为新名，但新名的缓存要等用户 `/plugin install 新名@ccbox-market` 一次才就位。
+- **ossutil 1.x 踩坑**：`cp -r <dir> oss://bucket/<非空前缀>/` 传的是 `<dir>` 的**内容**（不含目录名）——传到 `market/` 会落成 `market/<插件名>/`，目标必须写全到 `market/plugins/`；根前缀 `oss://bucket/` 才保留目录名（deploy-site 的 `assets`）。`cp -r` 的 `--meta` 递归时不落，长缓存头用 `set-meta -r` 补。脚本的公网校验会在传错位置时直接报 404。
+- **红线：先发桌面版，再切推荐清单**。`data/plugin-markets.json` 是热更新、全体客户端即时生效的；旧桌面版（≤0.17.30）的 `read_marketplace_json` 读不了 url 源的注册形态，提前切会让它们注册后整列 loadError。顺序：
+  1. `deploy:market` 发布 OSS 上的市场（对线上用户无影响，旧清单仍指 Gitee）
+  2. 带修复的桌面版正式发布并被用户装上
+  3. 把 `data/plugin-markets.json` 里 ccbox-market 的 `source` 改为 `https://ccbox.orczh.top/market/marketplace.json`（描述去掉「Gitee」）→ `npm run deploy:data`
+  4. 真机核对：未注册的 ccbox-market 能浏览、安装、显示「包含内容」
+- **已知边界**：存量用户已注册的是 gitee git 源，不自动迁移（`marketplace remove` 会连带卸载插件）；他们在要求登录的网络下 `marketplace update` 会失败，已装插件不受影响。
+
 ## 产品官网（ccbox.orczh.top）
 
 官网源码在 `website/`（独立 Vite 站点，正本见 [website.md](website.md)），部署在同一 OSS bucket 根路径，与版本发布互不依赖（页面动态 fetch `/cc-box/latest.json`，发版后官网自动更新）。此处只记录 **OSS 侧配置与证书**。

@@ -143,7 +143,7 @@ npm run dev:relay          # 本地中继全链路（relay + tauri dev，改远�
 | [docs/startup-checks.md](docs/startup-checks.md)             | 启动先决条件检查、路径检测与自动保存、检查文案双语                            |
 | [docs/logging.md](docs/logging.md)                           | 日志文件路径、级别策略、轮转与清理机制                                   |
 | [docs/network.md](docs/network.md)                           | **出站网关**：对外 HTTP 的唯一出口、直连 / 系统代理选路规则、调用方式、踩坑         |
-| [docs/release-process.md](docs/release-process.md)           | 版本号管理、自动化发布、远程组件发布清单、Claude CLI 版本存档、OSS、故障恢复          |
+| [docs/release-process.md](docs/release-process.md)           | 版本号管理、自动化发布、远程组件发布清单、Claude CLI 版本存档、ccbox-market 发布、OSS、故障恢复 |
 | [docs/website.md](docs/website.md)                           | **产品官网正本**：渲染/虚拟模块/排序/SEO/全文搜索/手机适配、部署命令与安全红线        |
 | [remote/README.md](remote/README.md)                         | **远程连接设计文档**：双模式架构、统一管理、消息协议、中继部署、实施阶段 |
 | [remote/docs/deploy.md](remote/docs/deploy.md)               | **中继部署指南**：构建、systemd、nginx 反代、桌面接入、本地测试、日常更新部署 |

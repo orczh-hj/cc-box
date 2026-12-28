@@ -692,7 +692,33 @@ fn ReadMarketplaceJson_直接指向Json文件() {
     assert_eq!(out[0].plugins[0].name, "p1");
 }
 
-// ---------- 推荐市场（OSS 下发数据） ----------
+/// url 源市场（ccbox-market 在 OSS 上的形态）：Claude 把下载的清单存成
+/// `plugins/marketplaces/<name>`——是文件但没有扩展名。只按 `.json` 后缀判文件
+/// 会把它当目录去拼 `.claude-plugin/marketplace.json`，已注册市场整列 loadError。
+/// installLocation 形态取自真实 CLI 2.1.318 `marketplace add <url>` 的落盘结果
+#[test]
+fn ReadMarketplaceJson_url源清单文件无扩展名() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("my-market");
+    std::fs::write(
+        &file,
+        r#"{ "name": "my-market", "plugins": [ { "name": "p1", "source": { "source": "archive", "url": "https://x/p1.zip", "sha256": "00" } } ] }"#,
+    )
+    .unwrap();
+
+    let known = format!(
+        r#"{{ "my-market": {{ "source": {{ "source": "url", "url": "https://x/marketplace.json" }}, "installLocation": "{}" }} }}"#,
+        file.to_string_lossy().replace('\\', "\\\\"),
+    );
+    std::fs::create_dir_all(tmp.path().join("plugins")).unwrap();
+    std::fs::write(tmp.path().join("plugins").join("known_marketplaces.json"), known).unwrap();
+
+    let out = get_plugin_marketplaces_in(tmp.path(), &HashMap::new(), &[], &[], "").unwrap();
+    assert_eq!(out.len(), 1);
+    assert!(out[0].load_error.is_none(), "load_error = {:?}", out[0].load_error);
+    assert_eq!(out[0].plugins.len(), 1);
+    assert_eq!(out[0].plugins[0].name, "p1");
+}
 
 /// 推荐市场解析：修剪空白、丢弃空名/空来源、按名称去重（保留首个）
 #[test]
@@ -899,6 +925,40 @@ fn ParsePluginHooksDetail_逐条展开含matcher与摘要() {
     assert_eq!(detail[1].summary.as_deref(), Some("https://x/post"));
 }
 
+/// archive 源市场（ccbox-market 在 OSS 上）：未安装的插件没有本地源码目录可扫，
+/// 「包含内容」退到发布端写在条目 `ccbox.components`（Claude 忽略该字段）的摘要；
+/// 有本地源码时以扫目录/声明为准，摘要不参与
+#[test]
+fn ParseComponents_ccboxComponents摘要回退_001() {
+    let entry = serde_json::json!({
+        "name": "pdf",
+        "source": { "source": "archive", "url": "https://x/pdf.zip", "sha256": "00" },
+        "ccbox": {
+            "pinned": true,
+            "components": { "skills": ["pdf", "forms"], "hooks": ["PostToolUse"], "mcpServers": ["srv"] }
+        }
+    });
+
+    // 无本地源码 → 摘要
+    let c = crate::store::parse_components(&entry, None).expect("应回退到摘要");
+    assert_eq!(c.skills, vec!["pdf", "forms"]);
+    assert_eq!(c.hooks, vec!["PostToolUse"]);
+    assert_eq!(c.mcp_servers, vec!["srv"]);
+    assert!(c.commands.is_empty() && c.agents.is_empty() && c.lsp_servers.is_empty());
+
+    // 有本地源码 → 目录扫描优先，摘要被忽略
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("skills").join("local")).unwrap();
+    std::fs::write(tmp.path().join("skills").join("local").join("SKILL.md"), "# local").unwrap();
+    let c = crate::store::parse_components(&entry, Some(tmp.path())).unwrap();
+    assert_eq!(c.skills, vec!["local"]);
+    assert!(c.hooks.is_empty() && c.mcp_servers.is_empty());
+
+    // 没有 ccbox.components → 维持原行为（None）
+    let plain = serde_json::json!({ "name": "x", "ccbox": { "icon": "📦" } });
+    assert!(crate::store::parse_components(&plain, None).is_none());
+}
+
 // ---------- 市场浏览与注册解耦 ----------
 
 /// 来源分类：URL(.json) / git URL / GitHub 简写 / 本地目录 / 非法
@@ -1086,18 +1146,24 @@ fn preset_of(name: &str, source: &str) -> MarketPreset {
 /// 点精选「＋」被保留名守卫拒绝的 bug
 #[test]
 fn WithBuiltinMarket_为空时合成且不重复() {
-    // 空列表 + preset 提供来源 → 合成，用 preset 的源（可热更新换仓库）
-    let presets = vec![preset_of("ccbox-market", "https://gitee.com/orczh/ccbox-market.git")];
+    let oss = "https://ccbox.orczh.top/market/marketplace.json";
+    // 空列表 + preset 提供来源 → 合成，用 preset 的源（可热更新换源）
+    let presets = vec![preset_of("ccbox-market", "https://example.com/any-source")];
     let out = with_builtin_market(&[], &presets);
     assert_eq!(out.len(), 1);
     assert_eq!(out[0].name, "ccbox-market");
-    assert_eq!(out[0].source, "https://gitee.com/orczh/ccbox-market.git");
+    assert_eq!(out[0].source, "https://example.com/any-source");
 
-    // preset 拉取失败（离线）→ 回退内置 Gitee 直连源
+    // preset 拉取失败（离线）→ 回退内置源：OSS 上的 marketplace.json URL（不依赖 git）
     let out = with_builtin_market(&[], &[]);
     assert_eq!(out.len(), 1);
     assert_eq!(out[0].name, "ccbox-market");
-    assert_eq!(out[0].source, "https://gitee.com/orczh/ccbox-market.git");
+    assert_eq!(out[0].source, oss);
+    // 兜底源必须能被分类为 marketplace.json URL（而非 git 源），否则又回到 git clone
+    assert!(matches!(
+        crate::store::classify_market_source(oss).unwrap(),
+        crate::store::MarketSource::JsonUrl(_)
+    ));
 
     // 已在列表（大小写不同）→ 原样返回，不重复、不改写用户条目
     let custom = vec![CustomMarket {
