@@ -38,50 +38,75 @@
 
 ## 自动化发布（推荐）
 
-使用 `scripts/release.js` 脚本全自动发布（2026-10 重构为**两阶段 + 断点续跑**版）：
+使用 `scripts/release.js` 脚本全自动发布。**2026-12 起标准路径为 `--local` 本地三机构建**，不再依赖 GitHub CI（排队不可控）；2026-10 重构的断点续跑结构保留：
 
 ```bash
 # 全程开着代理即可一次跑完（脚本按命令分域,不需要中途开关）
-npm run release -- --bump patch --notes "### Fixed\n- Fix terminal copy issue"
+npm run release -- --local --bump patch --notes "### Fixed\n- Fix terminal copy issue"
 
 # 或直接运行脚本
-node scripts/release.js --bump minor --notes "### Features\n- Add sidebar panel\n\n### Fixed\n- Memory leak"
+node scripts/release.js --local --bump minor --notes "### Features\n- Add sidebar panel\n\n### Fixed\n- Memory leak"
 ```
+
+### 本地构建拓扑（为什么是这三台机器）
+
+**Linux x64 只能在 x86_64 上原生构建**——开发用 mac 是 Apple Silicon，装 Linux 虚拟机只能出 aarch64 包（现有 linux-x64 用户的更新通道会断），因此 Linux 包固定放 F416-02 的 WSL2（原生 x64、零模拟），mac 只出 mac 包：
+
+| 构建机 | 产物 | 调用方式 |
+|---|---|---|
+| win 开发机（本机） | `CC-Box_x.y.z_x64-setup.exe` + `.sig` | 本机 `npm run tauri:build` |
+| mac 测试机（192.168.5.119） | `..._aarch64.dmg`、`..._aarch64.app.tar.gz` + `.sig` | ssh，仓库 `/Users/wangdatong/Desktop/czh/cc-box` |
+| F416-02 的 WSL2（Ubuntu） | `..._amd64.AppImage` + `.sig` | ssh → `wsl -d <发行版>`，仓库 `~/cc-box` |
+
+- **远端统一入口** `scripts/remote-release-build.sh`：校验 HEAD == Release commit（pull 失败 / Gitee 镜像滞后在此拦截，绝不构建错版本）→ `npm install` → 注入签名钥 → `tauri build --config scripts/tauri-updater-config.json`。阻塞式 ssh，输出逐行带 `[mac]`/`[wsl]`/`[win]` 前缀实时回传。
+- **签名私钥每机一份**（原只在 GitHub secrets）：约定路径 `~/.cc-box/release/signing.key` + `signing.pwd`。**红线：绝不入仓库**——持有者可给全体用户推任意更新。
+- **顺序**：prepare + 推送 → 三机并行构建（收 `releases/vX.Y.Z/`）→ **OSS 先上（更新通道先上线）** → GitHub Release 建正式 + 产物 best-effort 上传（失败仅告警，重跑补传）。
+- **每机独立幂等**：该机产物已就位（存在且非空）即跳过；失败的机器修复后重跑同一命令只补缺的机器。
+- **产物完整性**：远端产物 scp 后做字节数核对（mac `stat -f%z` / WSL `stat -c%s`），拦半截传输（v0.13.7 半截产物教训）；内容完整性由签名链兜底（updater 校验 sig）。
+- **WSL 产物中转**：WSL 文件系统无法直接 scp——先 `cp` 到 `/mnt/c/Users/F416-02/cc-box-out/`（每次收集前清旧文件），再按 Windows 路径 scp。
+- **机器可覆盖**：环境变量 `CC_BOX_MAC_SSH` / `CC_BOX_WSL_SSH` / `CC_BOX_WSL_DISTRO` 临时改目标机器/发行版。
+- **单机超时上限 60 分钟**；超时 kill 的只是本机 ssh，**远端进程可能仍在跑**——重跑前先确认该机安静（两个并发构建会同抢 cargo 锁）。
 
 ### 设计要点（为什么这样）
 
-- **网络域路由**：每条网络命令显式声明域——GitHub（推送/CI/产物下载,注入代理,默认 `127.0.0.1:33210`,`CC_BOX_PROXY` 可覆盖）/ Gitee·OSS·阿里云（强制直连,清空代理 env,不受外部污染）。**开着代理可一次跑完**,阶段二的 ossutil 永不走代理
-- **断点续跑**：每个阶段幂等（版本文件/CHANGELOG 段/Release commit/远端 ref/CI 结论/Release 状态/产物 digest/OSS HEAD 逐项检查）,任何一步失败后**重跑同一命令自动跳过已完成部分**——不再需要 `--exact/--skip-ci` 组合记忆
+### 设计要点（为什么这样）
+
+- **网络域路由**：每条网络命令显式声明域——GitHub（推送/Release/产物下载,注入代理,默认 `127.0.0.1:33210`,`CC_BOX_PROXY` 可覆盖）/ Gitee·OSS·阿里云（强制直连,清空代理 env,不受外部污染）/ 局域网 ssh·scp（`lan` 域,清代理含 ALL_PROXY）。**开着代理可一次跑完**,ossutil 永不走代理
+- **断点续跑**：每个阶段幂等（版本文件/CHANGELOG 段/Release commit/远端 ref/各机产物/Release 状态/OSS HEAD 逐项检查）,任何一步失败后**重跑同一命令自动跳过已完成部分**——不再需要 `--exact/--skip-ci` 组合记忆
 - **断点锁定（防二次 bump）**：`--bump` 重跑时,若检测到在途发布（版本文件与 CHANGELOG 顶部已是某版本、但该版本 tag/Release/OSS 未完整）,自动**锁定该版本续跑**而不是基于已变的 currentVersion 再 bump 一次——0.16.1 中断后重跑 `--bump patch` 曾二次 bump 出孤儿版本 0.16.2,此逻辑为该教训的修复。判定依据 `releaseFullyDone`（tag + 非 draft Release + OSS 三项全过才算完整）;gh 查询失败按未完整处理,锁定续跑只会触发幂等跳过,无破坏性
-- **分仓库推送**：origin 配置了双 push URL,一条 `git push origin` 跨两域必挂一半——脚本改为单 URL 显式分推：GitHub（代理,失败阻断）+ Gitee（直连,失败仅告警可后补）。**注意：GitHub Actions 并不会自动同步 Gitee**（release.yml 注释声称同步但无此代码）,Gitee 同步只能靠脚本的手动推送
-- **CI 按 tag 匹配**：轮询等待该 tag 的 run 出现再 watch（避免错拿别的 run）;CI 失败立即中止（旧版继续走会在 Release 步骤卡死）
-- **产物完整性**：size + sha256 digest 双校验（防半截文件,也防 CI re-run 后同 size 不同内容的漂移）
+- **分仓库推送**：origin 配置了双 push URL,一条 `git push origin` 跨两域必挂一半——脚本改为单 URL 显式分推：GitHub（代理,失败阻断）+ Gitee（直连,失败仅告警可后补）。**注意：GitHub Actions 并不会自动同步 Gitee**,Gitee 同步只能靠脚本的手动推送;Gitee 滞后会让 WSL 构建机（remote 走 Gitee）SHA 校验失败——先补推再重跑
+- **CI 已退出标准路径**（2026-12）：release.yml 改为仅 `workflow_dispatch` 手动触发,`--local` 推 tag 不再排队 CI;兜底用法见下文「CI 兜底」
+- **产物完整性**：远端构建产物 scp 后做字节数核对;CI 兜底路径的 GitHub 下载仍为 size + sha256 digest 双校验（防半截文件,也防 CI re-run 后同 size 不同内容的漂移）
 - **GIT_TERMINAL_PROMPT=0**：git 凭据缺失时直接失败,不在 execSync 下挂死等输入
 
 ### 参数说明
 
 | 参数 | 必填 | 说明 |
 |------|------|------|
+| `--local` |  | **本地三机构建（标准路径）**：win 本机 + mac 测试机 + F416-02 WSL 并行构建，不触发/等待 GitHub CI |
 | `--bump` | ✓* | 版本更新类型：`major` / `minor` / `patch`（与 `--exact` 二选一） |
 | `--exact` | ✓* | 使用当前版本发布，不 bump 版本号（断点续跑时通常不需要——直接重跑原命令） |
 | `--notes` | ✓ | Release notes 内容，用 `\n` 表示换行 |
-| `--skip-ci` |  | 跳过 CI 监控（用于已构建的标签） |
+| `--skip-ci` |  | 跳过 CI 监控（仅 CI 兜底路径收尾时使用） |
 | `--oss-only` |  | 仅下载指定版本并上传 OSS（如 `--oss-only v0.5.1`；产物已完整时全程免代理） |
 
 ### 执行流程
 
 ```
-阶段一 GitHub 域（代理）
+--local（标准路径）:
   1. 更新版本号（Cargo.toml, package.json, tauri.conf.json）
   2. 更新 CHANGELOG.md（幂等:已含该版本段则跳过）
   3. Git 提交（幂等:Release commit 已存在则跳过）
   4. 分仓库推送 main + tag（GitHub 阻断 / Gitee 告警）
+  5. 三机并行构建 → 收集到 releases/<ver>/（每机独立幂等,scp 后字节数核对）
+  6. OSS 上传（幂等:latest.json version + 三产物 HEAD 校验;更新通道先上线）
+  7. GitHub Release:建正式版 + 定制 notes + 产物 best-effort 上传（失败仅告警）
+
+CI 兜底（旧链路,需先手动 dispatch workflow,见「CI 兜底」）:
   5. 按 tag 匹配并监控 CI（失败中止）
   6. GitHub Release:draft 转正式 + 定制 notes（幂等）
   7. 下载产物到 releases/<ver>/（size+digest 校验,完整则跳过）
-
-阶段二 国内直连域（清空代理）
-  8. OSS 上传（幂等:latest.json version + 三产物 HEAD 校验）
+  8. OSS 上传
 ```
 
 失败时脚本会打印续跑指引——**开/关代理（如需）后重跑同一命令**即可。
@@ -106,16 +131,34 @@ node scripts/release.js --bump minor --notes "### Features\n- Add sidebar panel\
 ### 常用示例
 
 ```bash
-# 新版本发布
-npm run release -- --bump patch --notes "### Fixed\n- 修复复制问题"
-npm run release -- --bump minor --notes "### Features\n- 新增侧边栏面板"
+# 新版本发布（标准:本地三机构建）
+npm run release -- --local --bump patch --notes "### Fixed\n- 修复复制问题"
+npm run release -- --local --bump minor --notes "### Features\n- 新增侧边栏面板"
 
-# 重新发布当前版本（CI 已构建）
+# CI 兜底收尾（先手动 dispatch workflow,见「CI 兜底」）
 npm run release -- --exact --notes "### Fixed\n- Fix issue" --skip-ci
 
 # 仅上传 OSS（补传某个版本）
 npm run release -- --oss-only v0.5.1
 ```
+
+## 构建机一次性准备（--local 前提）
+
+三台机器共同一件事：签名私钥放 `~/.cc-box/release/`（Windows 本机 = `%USERPROFILE%\.cc-box\release\`）——`signing.key`（私钥原文）+ `signing.pwd`（密码,一行）；mac/WSL 侧 `chmod 600`。**从密钥生成时的原件复制，绝不入仓库**（release.js 的提交是 `git add -A`，放仓库内必泄漏）。
+
+1. **win 开发机**：构建链已就绪（日常打包在用），只放签名钥
+2. **mac 测试机**：仓库 `/Users/wangdatong/Desktop/czh/cc-box` 与 node（`/opt/homebrew/bin`）已就绪（development.md「测试机」），只需放签名钥；要求 mac 能 `git pull`（现网已可用）
+3. **F416-02 装 WSL2**（系统级安装需管理员 + 重启，用户手动执行）：
+   ```powershell
+   wsl --install -d Ubuntu-24.04    # 完成后重启；记下发行版名(决定 CC_BOX_WSL_DISTRO)
+   ```
+4. **WSL 内环境**（装好 WSL 后可由开发机经 ssh 代跑）：
+   - apt（与旧 CI 同清单 + git）：`sudo apt update && sudo apt install -y build-essential curl file git libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev`
+   - node 20（nvm）+ rustup；国内慢则换镜像源；`npm config set registry https://registry.npmmirror.com`（可选，装依赖提速）
+   - 仓库：`git clone https://gitee.com/orczh/cc-box.git ~/cc-box`——**remote 用 Gitee 直连**（国内免代理）；镜像滞后由 `remote-release-build.sh` 的 SHA 校验拦截，报错先补推 Gitee 再重跑
+   - 签名钥放 WSL 内 `~/.cc-box/release/`（WSL 与 Windows 侧 home 不共享）
+5. **发行版名对齐**：release.js 默认 `wsl -d Ubuntu`；装的是 `Ubuntu-24.04` 时发布命令前缀 `CC_BOX_WSL_DISTRO=Ubuntu-24.04`，或改 release.js 顶部默认值
+6. **验证**：任一台手动全量跑 `ssh <host> "cd <repo> && bash scripts/remote-release-build.sh <release-commit-sha>"`（约一次完整构建时长），出现 `BUILD_OK` 且 bundle 目录出现产物即就绪（验证产物删掉即可）；日常验证交给首次 `--local` 发布本身
 
 ## 仅上传到 OSS
 
@@ -130,7 +173,7 @@ npm run release:oss -- v0.5.1
 node scripts/release.js --oss-only v0.5.1
 ```
 
-OSS 侧幂等：latest.json version 正确且三主安装包 HEAD 200 时自动跳过重复上传。
+OSS 侧幂等：latest.json version 正确且三主安装包 HEAD 200 时自动跳过重复上传。产物获取顺序：先从 GitHub Release 下载；GitHub 不可用（`--local` 发布后 best-effort 上传没传齐）时**自动回退本机 `releases/<ver>/` 的 7 个产物**——本地发布的补传全程免代理。
 
 ## OSS 配置
 
@@ -180,13 +223,19 @@ cp scripts/oss-config.example.json scripts/oss-config.json
 - **versions.json 覆盖风险**：拉取现有 versions.json 失败时若按空列表合并会**丢掉全部历史版本条目**（曾发生）。现策略：网络失败抛错中止写入，仅 HTTP 404（首次）才允许空
 - **中断残留**：Ctrl+C 需连带杀 curl 子进程（已加 SIGINT 处理），否则 `.tmp` 被占用导致 EBUSY
 
-### 已存档版本（2026-11 快照）
+### 已存档版本（2026-12 快照）
 
-12 个版本，`latest = 2.1.318`。新 6 版为三主平台，旧 6 版保留原 8 平台。
+18 个版本，`latest = 2.1.358`。2026-11 快照起的 6 个新版为三主平台，更早 12 版不变。
 
 | 版本 | 发布日期 | 平台 | 定位 |
 |---|---|---|---|
-| 2.1.318 | 2026-11-03 | 3 主 | 当前最新；追新用户目的版本 |
+| 2.1.358 | 2026-12-24 | 3 主 | 当前最新；追新用户目的版本 |
+| 2.1.354 | 2026-12-22 | 3 主 | Opus/Sonnet 5.6 模型代际起点；「会话在别处打开」resume 提示等多会话改进 |
+| 2.1.352 | 2026-12-05 | 3 主 | **第三方网关兼容大修收尾**（网关拒最新模型自动回退、整包 input、transcript GB 级增长修复）——多协议 provider 用户的推荐升级下限；`/v1/messages/` 子路径起点 |
+| 2.1.348 | 2026-12-16 | 3 主 | UserPromptSubmit hook 新增 `attachments` 起点；349 大改（MCP 事件订阅、并发子代理 64）前收尾 |
+| 2.1.339 | 2026-12-08 | 3 主 | 二进制全平台 AOT 化起点（Linux/macOS 运行时前提变化；受限栈主机可能启动失败） |
+| 2.1.325 | 2026-11-14 | 3 主 | zstd 解码安全修复 + 沙箱逃逸修复 + sandbox 权限流默认值翻转收尾——明确的安全升级理由 |
+| 2.1.318 | 2026-11-03 | 3 主 | 2026-11 快照时的最新；2.1.319 起权限/沙箱收紧波与 settings 并发写修复的对照锚点 |
 | 2.1.316 | 2026-10-31 | 3 主 | cc-box 内置 changelog 快照的最新稳定锚点 |
 | 2.1.295 | 2026-10-08 | 3 主 | statusline 数据面最全早期稳定点；10 月大改前收尾 |
 | 2.1.284 | 2026-09-28 | 3 主 | spend_limit 美元值（used_usd/limit_usd）补全 |
@@ -206,6 +255,8 @@ cp scripts/oss-config.example.json scripts/oss-config.json
 - `--settings`（文件路径形态，会话状态条注入的前提）：**v1.0.61**（2025-07-25）起支持——门槛极低，文案写「v1.0.61+」
 - statusLine 丰富数据字段（rate_limits / prompt_cache / spend_limit 百分比）：**v2.1.251** 起
 - spend_limit 美元值：v2.1.284 起；`workspace.repo` / `last_miss_cause`：v2.1.260 起
+- statusLine `used_percentage` / `remaining_percentage` 语义：**v2.1.336** 起按 auto-compact 窗口计（对齐 `/context`），此前是全窗口口径——状态条展示百分比时按版本区分语义
+- `/v1/messages/` 子路径请求：**v2.1.352** 起自定义证书/TLS 的付费订阅部分请求改走子路径，**2027-01-05 起**扩大到所有经代理/自定义 CA 的付费订阅，官方要求反代按 `/v1/messages` 前缀匹配；Broker 本地代理已做前缀兼容（docs/provider-management.md「请求转发」）
 - 版本清单数据源：npm registry（`time` 字段）；功能节点判定源：`website/content/claude-code-docs/getting-started/changelog.md`（`npm run sync:cc-docs` 更新，需代理）
 
 ## ccbox-market 发布（插件市场 → OSS）
@@ -265,42 +316,27 @@ npm run deploy:market -- --market C:/ccbox-plugins --build-only # 只构建，�
 | package.json | `package.json` → `version` |
 | tauri.conf.json | `src-tauri/tauri.conf.json` → `version` |
 
-## 手动发布（备用）
+## CI 兜底（本地机器全不可用时）
 
-```bash
-# 1. 更新版本号（编辑三个文件）
+标准路径是 `--local` 本地构建。release.yml 已改为**仅手动触发**（2026-12）——`--local` 推送的 tag 不会自动排队 CI。仅当三台构建机都不可用时使用：
 
-# 2. 提交并推送（需要代理）
-export HTTP_PROXY=http://127.0.0.1:33210
-git add -A && git commit -m "Release v0.2.5"
-git push origin main
+1. GitHub 仓库 → Actions → Release → **Run workflow，ref 选已推送的 `vX.Y.Z` tag**（dispatch 必须选 tag ref，Release job 才会创建 draft）
+2. 等 CI 完成（排队不可控——这正是本地化的原因）
+3. 本地收尾：`npm run release -- --exact --notes "<同首次>" --skip-ci`——脚本幂等跳过已完成部分，draft 转正、下载产物、传 OSS
 
-# 3. 创建并推送标签（触发 CI 构建）
-git tag -a v0.2.5 -m "Release v0.2.5"
-git push origin v0.2.5
-
-# 4. 监控 CI 构建
-gh run watch <run-id> --exit-status
-# 或访问 https://github.com/orczh-hj/cc-box/actions
-
-# 5. 发布 Release
-gh release edit v0.2.5 --draft=false --notes "## What's Changed\n\n..."
-
-# 6. 上传到 OSS（无需代理）
-node scripts/release.js --oss-only v0.2.5
-```
+旧「手动发布」分步命令（手工改版本号 / commit / tag）已被脚本阶段覆盖，不再维护。
 
 ## 构建产物
 
-CI 自动构建并上传：
+三台构建机产出，`--local` 统一收集到 `releases/<ver>/` 后上传（OSS + GitHub）：
 
-| 平台 | 产物 |
+| 构建机 | 产物 |
 |------|------|
-| Windows (x64) | `.exe` (NSIS) + `.exe.sig` |
-| macOS (ARM) | `.dmg` + `.app.tar.gz` + `.app.tar.gz.sig` |
-| Linux (x64) | `.AppImage` + `.AppImage.sig` |
+| win 开发机 (x64) | `.exe` (NSIS) + `.exe.sig` |
+| mac 测试机 (ARM) | `.dmg` + `.app.tar.gz` + `.app.tar.gz.sig` |
+| F416-02 WSL2 (x64) | `.AppImage` + `.AppImage.sig` |
 
-**本地 `npm run tauri:build` 只产出 NSIS exe、不生成签名产物**（`tauri.conf.json` 默认 `targets: "nsis"` 且未启用 `createUpdaterArtifacts`，本地无私钥也不会报错）。签名产物（自动更新必需的 `*.sig`）由 Release CI 通过 `--config '{"bundle":{"createUpdaterArtifacts":true}}'` 启用，并用 secret `TAURI_SIGNING_PRIVATE_KEY` 签名；macOS/Linux 的打包目标由 `tauri.macos.conf.json` / `tauri.linux.conf.json` 平台专属配置提供。MSI 已移除（CI 从未上传过）。
+**裸 `npm run tauri:build` 只产出安装包、不生成签名产物**（`tauri.conf.json` 默认 `targets: "nsis"` 且未启用 `createUpdaterArtifacts`，无私钥也不报错）。发布构建统一走 `--config scripts/tauri-updater-config.json`（内容 = `{"bundle":{"createUpdaterArtifacts":true}}`；独立文件是为了绕开 cmd/bash/wsl 三层引号），updater 签名用各机 `~/.cc-box/release/signing.key`；macOS/Linux 的打包目标由 `tauri.macos.conf.json` / `tauri.linux.conf.json` 平台专属配置提供。MSI 已移除。
 
 **Windows 安装包随带新版 ConPTY**：`src-tauri/conpty/` 下的 `conpty.dll`、`OpenConsole.exe` 由 `installer.nsh` 装到 `cc-box.exe` 同目录，卸载时删除；CI 和本地构建都从这个目录取，不需要额外步骤。背景与机制见 [docs/terminal-integration.md](terminal-integration.md)「安装包随带新版 ConPTY」。更新版本时：从 NuGet 取稳定版（不用 preview），替换两个文件，用 `Get-AuthenticodeSignature` 复核微软签名，更新 `src-tauri/conpty/README.md` 里的版本和 SHA256。
 
@@ -326,6 +362,7 @@ CI 自动构建并上传：
 4. **OSS 配置文件包含敏感信息**，已在 `.gitignore` 中排除
 5. **新增 Rust crate 时必须把它的 `target/` 加入 `.gitignore`**——release 脚本 `git add -A` 会把构建产物（.o/.pdb/.dll，数百文件）提交进 Release commit
 6. **OSS 安装包路径带 v 前缀**：`/cc-box/v<x.y.z>/`（验收时注意，latest.json 内 url 为准）
+7. **updater 签名私钥只在各构建机 `~/.cc-box/release/`**（signing.key + signing.pwd）——绝不入仓库、不进截图/日志；持有者可向全体用户推送任意更新
 
 ## 发布故障恢复（脚本中断后续跑）
 
@@ -344,7 +381,8 @@ CI 自动构建并上传：
 3. **特殊情况手动步骤**（脚本已覆盖常规断点,以下仅在脚本本身故障时使用）：
 
    ```bash
-   git tag -a v<x.y.z> -m "Release v<x.y.z>" && git push <两远程> v<x.y.z>   # 触发 CI
+   git tag -a v<x.y.z> -m "Release v<x.y.z>" && git push <两远程> v<x.y.z>
+   # tag 推送不再自动触发 CI(2026-12):兜底构建去 Actions 手动 dispatch(ref 选该 tag)
    gh run watch <run-id> --exit-status                                        # 监控 CI
    sed -n '/^## \[<ver>\]/,/^## \[/p' CHANGELOG.md | sed '$d' > /tmp/notes.txt
    gh release edit v<x.y.z> --draft=false --notes-file /tmp/notes.txt         # CI 建 draft 后转正式

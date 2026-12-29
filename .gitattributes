@@ -1,3 +1,5 @@
 # 随包分发的二进制（见 src-tauri/conpty/README.md）：禁止换行符转换
 src-tauri/conpty/*.dll binary
 src-tauri/conpty/*.exe binary
+# shell 脚本在 mac 测试机 / F416-02 WSL 上执行：任何环境 checkout 均为 LF
+*.sh text eol=lf

@@ -17,22 +17,26 @@
  *   条会错拿别的 run);CI 失败立即中止(旧版继续走会卡死在 Release 步骤)。
  *
  * 阶段划分(逻辑分组):
- *   阶段一 GitHub 域:prepare(bump/CHANGELOG/commit,逐项幂等)→ push → tag
- *            → CI → Release(draft 转正式 + 定制 notes)→ 下载产物
- *   阶段二 国内直连域:OSS 上传(HEAD 校验幂等)
+ *   --local(标准,2026-12 本地化):prepare(bump/CHANGELOG/commit,逐项幂等)
+ *            → push → 三机并行本地构建(win 本机 / ssh mac / ssh F416-02 WSL)
+ *            → OSS 上传 → GitHub Release 建正 + 产物 best-effort 上传
+ *   旧 CI 模式(兜底):prepare → push → CI 监控 → Release(draft 转正)
+ *            → 下载产物 → OSS 上传。release.yml 已改 workflow_dispatch 手动触发,
+ *            兜底时手动 dispatch(选 tag ref),再以 --exact --skip-ci 收尾
  *
  * 用法:
- *   npm run release -- --bump patch --notes "### Fixed\n- Fix issue"
+ *   npm run release -- --local --bump patch --notes "### Fixed\n- Fix issue"
  *   npm run release -- --oss-only v0.16.0   # 补传 OSS(产物完整时免代理)
  *
  * 环境变量:CC_BOX_PROXY 覆盖默认代理地址(127.0.0.1:33210)
+ *          CC_BOX_MAC_SSH / CC_BOX_WSL_SSH / CC_BOX_WSL_DISTRO 覆盖构建机
  */
 
 const fs = require('fs')
 const path = require('path')
 const os = require('os')
 const crypto = require('crypto')
-const { execSync } = require('child_process')
+const { execSync, spawn } = require('child_process')
 
 // ============================================
 // 配置
@@ -55,6 +59,23 @@ const PROXY_VARS = ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy']
 // 23 写失败，即使状态码已输出）——所有丢弃输出的调用统一用平台空设备
 const NULL_DEVICE = process.platform === 'win32' ? 'NUL' : '/dev/null'
 
+// —— 本地化发布:三机构建(--local 模式)——
+// 机器事实见 docs/development.md「测试机与环境事实」;一次性准备(签名钥、
+// WSL 环境)见 docs/release-process.md「构建机一次性准备」
+const LAN_VARS = [...PROXY_VARS, 'ALL_PROXY', 'all_proxy']
+const MAC_SSH = process.env.CC_BOX_MAC_SSH || 'wangdatong@192.168.5.119'
+const MAC_HOME = '/Users/wangdatong'
+const MAC_REPO = `${MAC_HOME}/Desktop/czh/cc-box`
+const WSL_SSH = process.env.CC_BOX_WSL_SSH || 'F416-02@192.168.5.200'
+const WSL_DISTRO = process.env.CC_BOX_WSL_DISTRO || 'Ubuntu'
+const WSL_REPO = '~/cc-box'
+// WSL 文件系统无法直接 scp:产物先经 /mnt/c 中转目录,再按 Windows 路径 scp
+const WSL_USER = WSL_SSH.split('@')[0]
+const WSL_OUT_LINUX = `/mnt/c/Users/${WSL_USER}/cc-box-out`
+const WSL_OUT_WIN = `C:/Users/${WSL_USER}/cc-box-out`
+// 单个构建机任务上限(首跑含依赖安装;超时后远端进程可能仍在跑,重跑前先确认该机安静)
+const BUILD_TIMEOUT_MS = 60 * 60 * 1000
+
 // ============================================
 // 日志与断点提示
 // ============================================
@@ -76,6 +97,7 @@ function printResumeHint() {
  * 按命令所属网络域执行:
  * - 'github' 注入代理 env(GitHub 推送/大文件下载,必须代理)
  * - 'direct' 清空代理 env(Gitee/ossutil/阿里云,不容代理污染)
+ * - 'lan'    清空代理含 ALL_PROXY(局域网 ssh/scp 到构建机,见 docs/development.md)
  * - 'auto'   直连优先,失败换代理重试(gh api 轻调用,两路都可能通)
  * 失败时:allowFail 返回 null;否则打印断点提示并以非零码退出。
  * git 网络命令统一注入 GIT_TERMINAL_PROMPT=0——凭据缺失时直接失败,
@@ -87,7 +109,8 @@ function run(cmd, domain = 'direct', options = {}) {
     if (withProxy) {
       for (const v of PROXY_VARS) env[v] = PROXY
     } else {
-      for (const v of PROXY_VARS) delete env[v]
+      const strip = domain === 'lan' ? LAN_VARS : PROXY_VARS
+      for (const v of strip) delete env[v]
     }
     if (/^git /.test(cmd)) env.GIT_TERMINAL_PROMPT = '0'
     return env
@@ -539,6 +562,242 @@ function uploadToOSS(version, versionDir, releaseNotes) {
 }
 
 // ============================================
+// 本地化发布:三机并行构建(--local 模式)
+// ============================================
+
+/**
+ * 三平台产物命名契约(version 带/带 v 前缀均可)。
+ * 名字不是随意拼的:ossAlreadyDone 的 HEAD 检查、generateLatestJson 的文件
+ * 匹配、Tauri bundle 输出名三处必须一致(Tauri v2 命名 = 产品_版本_架构)。
+ */
+function expectedArtifactNames(version) {
+  const v = version.replace(/^v/, '')
+  return {
+    win: [`CC-Box_${v}_x64-setup.exe`, `CC-Box_${v}_x64-setup.exe.sig`],
+    mac: [`CC-Box_${v}_aarch64.dmg`, `CC-Box_${v}_aarch64.app.tar.gz`, `CC-Box_${v}_aarch64.app.tar.gz.sig`],
+    wsl: [`CC-Box_${v}_amd64.AppImage`, `CC-Box_${v}_amd64.AppImage.sig`],
+  }
+}
+
+/** 断点续跑的"该机产物已就位"判据:全部存在且非空 */
+function artifactsPresent(versionDir, names) {
+  return names.every((n) => {
+    const p = path.join(versionDir, n)
+    try {
+      return fs.statSync(p).size > 0
+    } catch {
+      return false
+    }
+  })
+}
+
+/**
+ * 并行构建执行器:子进程输出逐行加 [key] 前缀回显(三机日志交错可辨)。
+ * 超时 kill 的是本机 ssh/cmd——远端构建进程可能仍在跑,报错文案里提示。
+ */
+function spawnLogged(key, cmd, env, cwd) {
+  return new Promise((resolve, reject) => {
+    logInfo(`[${key}] $ ${cmd}`)
+    const child = spawn(cmd, { shell: true, env: env || process.env, cwd: cwd || PROJECT_ROOT })
+    const timer = setTimeout(() => {
+      try { child.kill() } catch {}
+      reject(new Error(`${key} 构建超时(${BUILD_TIMEOUT_MS / 60000} 分钟)——远端进程可能仍在跑,重跑前先确认该机已安静`))
+    }, BUILD_TIMEOUT_MS)
+    const pipe = (stream) => {
+      let buf = ''
+      stream.setEncoding('utf-8')
+      stream.on('data', (d) => {
+        buf += d
+        let idx
+        while ((idx = buf.indexOf('\n')) >= 0) {
+          console.log(`[${key}] ${buf.slice(0, idx)}`)
+          buf = buf.slice(idx + 1)
+        }
+      })
+      stream.on('end', () => { if (buf.trim()) console.log(`[${key}] ${buf}`) })
+    }
+    pipe(child.stdout)
+    pipe(child.stderr)
+    child.on('error', (e) => { clearTimeout(timer); reject(e) })
+    child.on('exit', (code) => {
+      clearTimeout(timer)
+      if (code === 0) resolve()
+      else reject(new Error(`${key} 构建失败(exit ${code})——见上方 [${key}] 日志`))
+    })
+  })
+}
+
+/** win 本机构建 + 收集(签名钥约定路径 ~/.cc-box/release/,与 mac/WSL 一致) */
+async function runWinBuild(version, versionDir) {
+  const keyDir = path.join(os.homedir(), '.cc-box', 'release')
+  const keyPath = path.join(keyDir, 'signing.key')
+  const pwdPath = path.join(keyDir, 'signing.pwd')
+  if (!fs.existsSync(keyPath) || !fs.existsSync(pwdPath)) {
+    throw new Error(`win 签名钥缺失: ${keyDir} 下需 signing.key 与 signing.pwd(准备见 docs/release-process.md「构建机一次性准备」)`)
+  }
+  const env = {
+    ...process.env,
+    TAURI_SIGNING_PRIVATE_KEY: keyPath,
+    TAURI_SIGNING_PRIVATE_KEY_PASSWORD: fs.readFileSync(pwdPath, 'utf-8').trim(),
+  }
+  await spawnLogged(
+    'win',
+    'npm run tauri:build -- --config scripts/tauri-updater-config.json',
+    env,
+    PROJECT_ROOT,
+  )
+  const bundle = path.join(PROJECT_ROOT, 'src-tauri', 'target', 'release', 'bundle', 'nsis')
+  const { win } = expectedArtifactNames(version)
+  for (const n of win) fs.copyFileSync(path.join(bundle, n), path.join(versionDir, n))
+  logSuccess('win 产物已收集(本机 NSIS)')
+}
+
+/** 远端构建机命令:同步代码(sync 域,清代理)→ 校验 SHA → 构建。阻塞式 ssh,输出实时回传 */
+function remoteBuildCmd(key, sha) {
+  const sshOpts = '-o BatchMode=yes -o ConnectTimeout=10'
+  if (key === 'mac') {
+    return `ssh ${sshOpts} ${MAC_SSH} "cd ${MAC_REPO} && git pull --ff-only -q && bash scripts/remote-release-build.sh ${sha}"`
+  }
+  // F416-02 远端默认 shell 是 cmd:双引号保护 &&,单引号整体交给 wsl 内的 bash;
+  // bash -lc(登录 shell)加载 nvm/rust 的 PATH
+  return `ssh ${sshOpts} ${WSL_SSH} "wsl -d ${WSL_DISTRO} -- bash -lc 'cd ${WSL_REPO} && git pull --ff-only -q && bash scripts/remote-release-build.sh ${sha}'"`
+}
+
+/** 远端产物字节数核对(mac 为 BSD stat,WSL 为 GNU stat)——拦半截 scp(v0.13.7 教训) */
+async function verifyRemoteSize(key, remotePath, localFile) {
+  const sshOpts = '-o BatchMode=yes -o ConnectTimeout=10'
+  const cmd = key === 'mac'
+    ? `ssh ${sshOpts} ${MAC_SSH} "stat -f%z '${remotePath}'"`
+    : `ssh ${sshOpts} ${WSL_SSH} "wsl -d ${WSL_DISTRO} -- bash -lc 'stat -c%s ${remotePath}'"`
+  const out = String(execQuiet(cmd, 'lan') || '').trim()
+  const remoteSize = Number(out.split('\n').pop())
+  const localSize = fs.statSync(localFile).size
+  if (!Number.isFinite(remoteSize) || remoteSize !== localSize) {
+    throw new Error(`${key} 产物字节数不一致(远端 ${remoteSize} vs 本地 ${localSize}): ${path.basename(localFile)}——删除后重跑同一命令`)
+  }
+}
+
+async function collectMacArtifacts(version, versionDir) {
+  const bundle = `${MAC_REPO}/src-tauri/target/release/bundle`
+  const { mac } = expectedArtifactNames(version)
+  for (const name of mac) {
+    const sub = name.endsWith('.dmg') ? 'dmg' : 'macos'
+    const local = path.join(versionDir, name)
+    run(`scp -q -o BatchMode=yes "${MAC_SSH}:${bundle}/${sub}/${name}" "${local}"`, 'lan')
+    await verifyRemoteSize('mac', `${bundle}/${sub}/${name}`, local)
+  }
+  logSuccess('mac 产物已收集(scp + 字节数核对)')
+}
+
+async function collectWslArtifacts(version, versionDir) {
+  const { wsl } = expectedArtifactNames(version)
+  // WSL → /mnt/c 中转(先清旧文件防版本混入),再按 Windows 路径 scp 回本机
+  run(
+    `ssh -o BatchMode=yes -o ConnectTimeout=10 ${WSL_SSH} "wsl -d ${WSL_DISTRO} -- bash -lc 'rm -f ${WSL_OUT_LINUX}/CC-Box_*; mkdir -p ${WSL_OUT_LINUX}; cp ${WSL_REPO}/src-tauri/target/release/bundle/appimage/CC-Box_* ${WSL_OUT_LINUX}/'"`,
+    'lan',
+  )
+  for (const name of wsl) {
+    const local = path.join(versionDir, name)
+    run(`scp -q -o BatchMode=yes "${WSL_SSH}:${WSL_OUT_WIN}/${name}" "${local}"`, 'lan')
+    await verifyRemoteSize('wsl', `${WSL_OUT_LINUX}/${name}`, local)
+  }
+  logSuccess('linux 产物已收集(scp 经 /mnt/c 中转 + 字节数核对)')
+}
+
+/**
+ * 三机并行构建 + 收集到 releases/<tag>/。每机独立幂等:该机产物已就位则跳过
+ * (断点重跑只补缺的机器)。任一失败:打印原因并退出,已完成的产物保留。
+ */
+async function buildLocalArtifacts(version, sha, tag) {
+  const versionDir = path.join(PROJECT_ROOT, 'releases', tag)
+  fs.mkdirSync(versionDir, { recursive: true })
+  const names = expectedArtifactNames(version)
+
+  logStep(`本地三机构建 v${version}(commit ${sha.slice(0, 8)}):win 本机 / mac 测试机 / F416-02 WSL...`)
+  const jobs = []
+  if (artifactsPresent(versionDir, names.win)) logSuccess('win 产物已就位,跳过本机构建')
+  else jobs.push(runWinBuild(version, versionDir))
+  if (artifactsPresent(versionDir, names.mac)) logSuccess('mac 产物已就位,跳过远程构建')
+  else jobs.push((async () => {
+    await spawnLogged('mac', remoteBuildCmd('mac', sha), lanEnv())
+    await collectMacArtifacts(version, versionDir)
+  })())
+  if (artifactsPresent(versionDir, names.wsl)) logSuccess('linux 产物已就位,跳过远程构建')
+  else jobs.push((async () => {
+    await spawnLogged('wsl', remoteBuildCmd('wsl', sha), lanEnv())
+    await collectWslArtifacts(version, versionDir)
+  })())
+
+  if (jobs.length === 0) {
+    logSuccess('三平台产物齐备(全部断点跳过)')
+    return versionDir
+  }
+
+  const results = await Promise.allSettled(jobs)
+  const failed = results.filter((r) => r.status === 'rejected')
+  if (failed.length > 0) {
+    for (const f of failed) logError(String(f.reason?.message || f.reason))
+    logError('失败的机器可修复后重跑同一命令——已完成的平台产物会自动跳过')
+    printResumeHint()
+    process.exit(1)
+  }
+
+  const all = [...names.win, ...names.mac, ...names.wsl]
+  if (!artifactsPresent(versionDir, all)) {
+    logError('构建全部成功但产物收集不完整——检查上方日志')
+    printResumeHint()
+    process.exit(1)
+  }
+  logSuccess(`三平台 7 个产物齐备: ${versionDir}`)
+  return versionDir
+}
+
+function lanEnv() {
+  const env = { ...process.env }
+  for (const v of LAN_VARS) delete env[v]
+  return env
+}
+
+/**
+ * 本地模式的 GitHub Release:直接建正式版(CI 兜底路径产生的 draft 也会在此转正),
+ * 之后产物 best-effort 上传——更新通道在 OSS,上传失败仅告警,重跑同一命令会补传。
+ */
+function publishReleaseLocal(version, releaseNotes, versionDir) {
+  logStep('发布 GitHub Release(本地模式)...')
+
+  const firstNoteLine = releaseNotes.split('\n').find((l) => l.trim())
+  const state = releaseState(version)
+  const alreadyPublished = state && !state.isDraft && state.body && firstNoteLine && state.body.includes(firstNoteLine)
+  if (alreadyPublished) {
+    logSuccess(`Release v${version} 已发布且 notes 匹配,跳过建/改`)
+  } else {
+    const fullNotes = `## What's Changed\n\n${releaseNotes}`
+    const notesFile = path.join(os.tmpdir(), `cc-box-release-notes-${version}.txt`)
+    fs.writeFileSync(notesFile, fullNotes)
+    try {
+      if (!state) {
+        run(`gh release create v${version} --title "v${version}" --notes-file "${notesFile}"`, 'github')
+        logSuccess(`GitHub Release v${version} 已创建(正式)`)
+      } else {
+        run(`gh release edit v${version} --draft=false --notes-file "${notesFile}"`, 'github')
+        logSuccess(`GitHub Release v${version} 已转正 + notes 更新`)
+      }
+    } finally {
+      try { fs.unlinkSync(notesFile) } catch {}
+    }
+  }
+
+  const { win, mac, wsl } = expectedArtifactNames(version)
+  const files = [...win, ...mac, ...wsl].map((n) => `"${path.join(versionDir, n)}"`).join(' ')
+  const ok = run(`gh release upload v${version} ${files} --clobber`, 'github', { allowFail: true })
+  if (ok === null) {
+    logError('GitHub 产物上传失败(不阻断——更新通道为 OSS)。重跑同一命令会自动补传')
+  } else {
+    logSuccess('GitHub Release 产物已上传(7 个)')
+  }
+}
+
+// ============================================
 // 双格式 JSON 生成(可独立测试)
 // ============================================
 
@@ -590,7 +849,7 @@ function generateLatestJson({ version, releaseNotes, files, bucketName, endpoint
   }
 }
 
-module.exports = { generateLatestJson, changelogHasEntry, bumpVersion, changelogTopVersion }
+module.exports = { generateLatestJson, changelogHasEntry, bumpVersion, changelogTopVersion, expectedArtifactNames, artifactsPresent }
 
 // ============================================
 // 独立 OSS 上传命令(断点续跑友好:产物完整时全程免代理)
@@ -599,7 +858,17 @@ module.exports = { generateLatestJson, changelogHasEntry, bumpVersion, changelog
 function ossUploadOnly(version) {
   // 兼容 --oss-only v0.16.2 与 --oss-only 0.16.2 两种传参，统一为带 v 的 tag 名
   version = version.startsWith('v') ? version : `v${version}`
-  const result = downloadGitHubRelease(version)
+  let result = downloadGitHubRelease(version)
+  if (!result) {
+    // 本地模式(--local)发布时产物先在本机 releases/<tag>/;GitHub 产物没传齐
+    // (best-effort 失败)时,补传 OSS 不应被 GitHub 下载卡死——本机 7 产物齐即用
+    const versionDir = path.join(PROJECT_ROOT, 'releases', version)
+    const all = Object.values(expectedArtifactNames(version)).flat()
+    if (artifactsPresent(versionDir, all)) {
+      logInfo(`GitHub 产物不可用,改用本地产物: ${versionDir}`)
+      result = { versionDir }
+    }
+  }
   if (!result) {
     logError('产物下载失败,无法上传 OSS')
     printResumeHint()
@@ -673,7 +942,7 @@ function resolveTargetVersion(args) {
 
 function parseArgs() {
   const args = process.argv.slice(2)
-  const parsed = { bumpType: null, releaseNotes: null, skipCI: false, ossOnly: null, yes: true, exact: false }
+  const parsed = { bumpType: null, releaseNotes: null, skipCI: false, ossOnly: null, yes: true, exact: false, local: false }
 
   for (let i = 0; i < args.length; i++) {
     switch (args[i]) {
@@ -685,6 +954,9 @@ function parseArgs() {
         break
       case '--skip-ci':
         parsed.skipCI = true
+        break
+      case '--local':
+        parsed.local = true
         break
       case '--oss-only':
         parsed.ossOnly = args[++i]
@@ -701,30 +973,35 @@ function parseArgs() {
       case '--help':
       case '-h':
         console.log(`
-CC-Box 自动化发布脚本(两阶段 + 断点续跑)
+CC-Box 自动化发布脚本(本地化构建 + 断点续跑)
 
 用法:
-  npm run release -- --bump <type> --notes "<notes>"    发布新版本
-  npm run release -- --exact --notes "<notes>"          发布当前版本(不 bump)
-  npm run release -- --oss-only <version>               仅下载并上传 OSS
+  npm run release -- --local --bump <type> --notes "<notes>"   发布新版本(标准:三机本地构建)
+  npm run release -- --exact --notes "<notes>" --skip-ci      CI 兜底收尾(先手动 dispatch workflow)
+  npm run release -- --oss-only <version>                     仅上传 OSS(产物完整时免代理)
 
 设计:
+  - --local:win 本机 / ssh mac 测试机 / ssh F416-02 WSL 三机并行构建,
+    不再依赖 GitHub CI 排队;产物收齐后传 OSS,最后建 GitHub Release(产物 best-effort)
   - 每个阶段幂等:任何一步失败后重跑同一命令,自动跳过已完成部分
+    (构建按机器粒度跳过:该机产物已就位则不再构建)
   - 网络域路由:GitHub 走代理(默认 ${PROXY},CC_BOX_PROXY 可覆盖),
-    Gitee/OSS/阿里云强制直连(不受外部代理环境污染)——全程开着代理可一次跑完
-  - 分仓库推送:GitHub(阻断)与 Gitee(告警可后补)独立推送
+    Gitee/OSS/阿里云强制直连,局域网 ssh 清代理——全程开着代理可一次跑完
+  - 签名私钥:各构建机 ~/.cc-box/release/signing.key + signing.pwd,
+    绝不入仓库(准备见 docs/release-process.md「构建机一次性准备」)
 
 参数:
+  --local            本地三机构建(标准路径,不再触发/等待 GitHub CI)
   --bump <type>      版本类型: major / minor / patch(与 --exact 二选一)
   --exact            使用当前版本发布,不 bump 版本号
   --notes "<notes>"  Release notes,用 \\n 表示换行(必填)
-  --skip-ci          跳过 CI 监控(tag 已构建完成时使用)
+  --skip-ci          跳过 CI 监控(CI 兜底路径收尾时使用)
   --oss-only <ver>   仅处理指定版本的 OSS(如 --oss-only v0.16.0;产物完整时免代理)
   --yes              自动确认(默认)
   --no               显示确认提示(人工执行时使用)
 
 示例:
-  npm run release -- --bump patch --notes "### Fixed\\n- Fix copy issue"
+  npm run release -- --local --bump patch --notes "### Fixed\\n- Fix copy issue"
   npm run release -- --oss-only v0.16.0
 `)
         process.exit(0)
@@ -784,8 +1061,8 @@ async function main() {
     }
   }
 
-  // ===== 阶段一:GitHub 域 =====
-  logStep('\n—— 阶段一:GitHub(推送/CI/Release/产物下载)——')
+  // ===== 阶段一:prepare + 分仓库推送(两种模式共用) =====
+  logStep('\n—— 阶段一:prepare 与推送(GitHub 走代理 / Gitee 直连)——')
   if (!args.exact && !versionFilesReady(newVersion)) {
     updateVersionFiles(newVersion)
   } else if (versionFilesReady(newVersion)) {
@@ -795,22 +1072,39 @@ async function main() {
   gitCommit(newVersion)
   pushRelease(newVersion)
 
-  if (!args.skipCI) {
-    await watchCIBuild(newVersion)
-  } else {
-    logInfo('--skip-ci:跳过 CI 监控')
-  }
-
-  publishRelease(newVersion, args.releaseNotes)
-
-  const downloaded = downloadGitHubRelease(`v${newVersion}`)
-
-  // ===== 阶段二:国内直连域 =====
-  logStep('\n—— 阶段二:OSS 上传(直连,不受代理影响)——')
   let ossOk = false
-  if (downloaded) {
-    uploadToOSS(`v${newVersion}`, downloaded.versionDir, args.releaseNotes)
+  if (args.local) {
+    // ===== 本地模式(标准):三机并行构建 → OSS → GitHub Release =====
+    const tag = `v${newVersion}`
+    const sha = localRefSha(tag)
+    if (!sha) {
+      logError(`tag ${tag} 不存在——推送阶段异常,请人工检查`)
+      process.exit(1)
+    }
+    const versionDir = await buildLocalArtifacts(newVersion, sha, tag)
+
+    logStep('\n—— OSS 上传(直连,不受代理影响)——')
+    uploadToOSS(tag, versionDir, args.releaseNotes)
     ossOk = true
+
+    publishReleaseLocal(newVersion, args.releaseNotes, versionDir)
+  } else {
+    // ===== CI 兜底模式(旧链路;release.yml 已改手动 dispatch,见文档「CI 兜底」) =====
+    if (!args.skipCI) {
+      await watchCIBuild(newVersion)
+    } else {
+      logInfo('--skip-ci:跳过 CI 监控')
+    }
+
+    publishRelease(newVersion, args.releaseNotes)
+
+    const downloaded = downloadGitHubRelease(`v${newVersion}`)
+
+    logStep('\n—— OSS 上传(直连,不受代理影响)——')
+    if (downloaded) {
+      uploadToOSS(`v${newVersion}`, downloaded.versionDir, args.releaseNotes)
+      ossOk = true
+    }
   }
 
   console.log(`\n\x1b[32m======================================`)

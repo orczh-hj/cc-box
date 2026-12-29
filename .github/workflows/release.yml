@@ -1,11 +1,12 @@
-# 本工作流用于：构建跨平台应用 -> 在 GitHub 发布 -> 自动同步到 Gitee（含 Release 和附件）
+# 本工作流用于：CI 兜底构建（2026-12 起标准发布走 `release.js --local` 本地三机构建，
+# 不再触发 CI）。仅手动触发：release.js 推送的 tag 不会自动排队构建。
+# 兜底用法：在 Actions 页手动 dispatch（ref 选已推送的 vX.Y.Z tag）→ 走完整旧链路
+# （构建 + draft Release）→ 本地 `npm run release -- --exact --notes "..." --skip-ci` 收尾。
+# 注意：本工作流并不会自动同步 Gitee（Gitee 由 release.js 推送）。
 name: Release
 
 on:
-  push:
-    tags:
-      - 'v*'          # 推送 v 开头的标签时触发（例如 v1.0.0）
-  workflow_dispatch:  # 允许在 GitHub 页面上手动触发
+  workflow_dispatch:  # 允许在 GitHub 页面上手动触发（ref 可选 tag）
 
 permissions:
   contents: write    # 赋予写入 Release 的权限

@@ -12,7 +12,7 @@ CC-Box 有 **6 个相互独立的发布对象**。桌面版本发布 ≠ 其他�
 
 | # | 发布对象 | 内容 | 命令 | 什么时候需要 |
 |---|---|---|---|---|
-| 1 | **桌面程序包** | 各平台安装包 + `latest.json`（GitHub Release + OSS） | `npm run release -- --bump patch --notes "..."` | 任何 `src-tauri/`、`src/`（桌面内嵌 UI）、版本号、发布说明改动 |
+| 1 | **桌面程序包** | 各平台安装包 + `latest.json`（OSS 更新通道 + GitHub Release 存档） | `npm run release -- --local --bump patch --notes "..."` | 任何 `src-tauri/`、`src/`（桌面内嵌 UI）、版本号、发布说明改动 |
 | 2 | **WebUI** | 手机/浏览器页面（生产 relay 磁盘目录 `/opt/cc-box/web`） | `npm run deploy:web` | `src/` 前端改动，且希望手机端立刻看到新 UI |
 | 3 | **relay 二进制** | 服务端（认证/配对/透传） | `npm run deploy:relay` | `remote/relay/`、`remote/web-assets/` 服务逻辑改动 |
 | 4 | **官网** | `website/`（ccbox.orczh.top） | `npm run deploy:site` | `website/` 改动，或参考文档数据更新后需要上线 |
@@ -46,30 +46,34 @@ CC-Box 有 **6 个相互独立的发布对象**。桌面版本发布 ≠ 其他�
 2. **协议改动**：确认四处同步（crate 定义 / protocol.ts / samples / remote/docs/protocol.md）
 3. **敏感文件与无关改动**：`git status` 不应有 oss-config.json、截图、日志、本地测试安装包（`*-setup-local.exe` 已在 .gitignore）。**release.js 提交是 `git add -A`**——无关改动会一并进 Release commit，发现时先单独提交或暂存
 4. **版本号一致性**：`package.json` 与 `src-tauri/tauri.conf.json` 由脚本统一 bump；手工本地试构建不要只改其中一个（`APP_VERSION` 取 `package.json`，包版本取 `tauri.conf.json`，二者不一致会让更新标记 `fromVersion` 判等失效）
+5. **构建机就位（`--local` 前提）**：三台构建机（win 本机 / mac 测试机 / F416-02 WSL）的 `~/.cc-box/release/signing.key + signing.pwd` 在位且 mac、F416-02 可 ssh；一次性准备见 docs/release-process.md「构建机一次性准备」
 
 ### 标准流程
 
 ```bash
-npm run release -- --bump <level> --notes "<notes>"
+npm run release -- --local --bump <level> --notes "<notes>"
 ```
 
-自动更新版本号 → CHANGELOG → 提交推送 → 标签 → CI → GitHub Release → OSS（产物 + `latest.json`）。
+自动更新版本号 → CHANGELOG → 提交推送 → **三机并行本地构建**（win 本机 + ssh mac + ssh F416-02 WSL，不走 GitHub CI）→ OSS（产物 + `latest.json`）→ GitHub Release 建正式版（产物 best-effort 上传，失败仅告警）。
 
-- **断点续跑**：任何一步失败 → **重跑与首次完全相同的命令**（含 `--bump` 与 `--notes`），脚本幂等并自动锁定在途版本。不要改成 `--exact`
-- **网络域**：GitHub 走代理（默认 `127.0.0.1:33210`，`CC_BOX_PROXY` 可覆盖），Gitee/OSS 强制直连。代理不可用但 GitHub 直连正常时，用 `NO_PROXY="github.com,githubusercontent.com,objects.githubusercontent.com"` 前缀直连续跑（`release.js` 只覆盖 `*_PROXY`，不碰 `NO_PROXY`）
-- **分仓库推送**：GitHub 失败阻断；Gitee 失败仅告警（GitHub Actions **不会**自动同步 Gitee，需按提示补推）
+- **断点续跑**：任何一步失败 → **重跑与首次完全相同的命令**（含 `--bump` 与 `--notes`），脚本幂等并自动锁定在途版本。不要改成 `--exact`。构建按机器粒度跳过：该机产物已就位（存在且非空）则不再构建，失败的机器修复后重跑只补缺的机器
+- **构建机日志**：远端输出逐行带 `[mac]`/`[wsl]`/`[win]` 前缀实时回传；单机超时 60 分钟，超时只 kill 本机 ssh，**远端进程可能仍在跑**，重跑前先确认该机安静
+- **网络域**：GitHub 走代理（默认 `127.0.0.1:33210`，`CC_BOX_PROXY` 可覆盖），Gitee/OSS 强制直连，局域网 ssh/scp 清代理（`lan` 域，含 ALL_PROXY）。代理不可用但 GitHub 直连正常时，用 `NO_PROXY="github.com,githubusercontent.com,objects.githubusercontent.com"` 前缀直连续跑（`release.js` 只覆盖 `*_PROXY`，不碰 `NO_PROXY`）
+- **分仓库推送**：GitHub 失败阻断；Gitee 失败仅告警。**Gitee 滞后会让 WSL 构建机（remote 走 Gitee）SHA 校验失败**——报错先按提示补推 Gitee 再重跑
 
 ### 特殊情况
 
 | 场景 | 处理 |
 |------|------|
 | 脚本中断/失败 | 重跑同一命令（首选） |
-| 仅补传 OSS | `npm run release -- --oss-only vX.Y.Z` |
-| CI 已完成的重发 | `--exact --skip-ci` |
+| 单个构建机失败 | 修复该机后重跑同一命令（已完成平台自动跳过）；SHA 校验失败 = 构建机代码没同步到 Release commit，先补同步 |
+| 仅补传 OSS | `npm run release -- --oss-only vX.Y.Z`（GitHub 产物没传齐时自动回退本机 `releases/<ver>/` 产物，全程免代理） |
+| GitHub Release 产物上传失败 | 不阻断（更新通道在 OSS）；重跑同一命令自动补传 |
+| CI 兜底重发 | 三台构建机全不可用时：Actions 手动 dispatch（ref 选 tag）→ `--exact --skip-ci` 收尾，见 release-process.md「CI 兜底」 |
 | 指定级别 | `--bump patch/minor/major`（**major/minor 仅在用户明确要求时使用**） |
 | 没有变更 | 提示用户，中止 |
 | 撤回某版本后重发下一版 | **先清 CHANGELOG 顶部段 + 三处 tag**，见「删除/回滚已发布版本」 |
-| 产物下载失败（CDN `PROTOCOL_ERROR` / 代理不通） | 手动断点续传预下载到 `releases/vX.Y.Z/`，再 `--oss-only`（脚本按 size+digest 校验，完整即跳过下载） |
+| 产物下载失败（CDN `PROTOCOL_ERROR` / 代理不通，仅 CI 兜底路径） | 手动断点续传预下载到 `releases/vX.Y.Z/`，再 `--oss-only`（脚本按 size+digest 校验，完整即跳过下载） |
 
 **产物下载失败时的补救**（代理长期不可用、CDN 间歇性中断）：
 
@@ -226,7 +230,7 @@ npm run deploy:market -- --market C:/ccbox-plugins --build-only # 只构建
 
 - 机制、更新语义、ossutil `cp -r` 踩坑 → docs/release-process.md「ccbox-market 发布」
 - 只发市场对线上用户无影响，可随时独立发布；历史 zip 不删
-- **切换 `data/plugin-markets.json` 里 ccbox-market 的 source 是单独的一步**，前提是带 `read_marketplace_json` 修复的桌面版已发布（步骤见 release-process 同节；2026-12-28 时 OSS 市场已就位、清单仍指 Gitee，待桌面版发布后切换并 `deploy:data`）
+- **切换 `data/plugin-markets.json` 里 ccbox-market 的 source 是单独的一步**，前提是带 `read_marketplace_json` 修复的桌面版已发布（步骤见 release-process 同节）。2026-12-29 已随 v0.17.31 切到 OSS，清单现为 url 源；再改 source 同样先发桌面版
 
 ---
 
@@ -236,7 +240,7 @@ npm run deploy:market -- --market C:/ccbox-plugins --build-only # 只构建
 
 | 对象 | 检查方式 | 预期 |
 |------|----------|------|
-| 桌面：GitHub Release | `gh release view v<x.y.z>` | 存在、非 draft、资产齐全（3 平台安装包 + `.sig` + mac `.app.tar.gz`） |
+| 桌面：GitHub Release | `gh release view v<x.y.z>` | 存在、非 draft、notes 匹配；产物为 best-effort——缺失不阻断，重跑同一命令补传 |
 | 桌面：Notes | `gh release view` | 非字面 `\n`，内容与改动匹配 |
 | 桌面：Gitee | `git ls-remote https://gitee.com/orczh/cc-box.git refs/heads/main` | 与 GitHub main 一致 |
 | 桌面：OSS | curl `https://cc-box.oss-cn-beijing.aliyuncs.com/cc-box/latest.json` | `version` 正确（无 `v` 前缀）；`v<x.y.z>/` 下三平台安装包 HEAD 200 |

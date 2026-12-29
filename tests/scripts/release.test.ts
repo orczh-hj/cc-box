@@ -1,12 +1,17 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterEach } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 // release.js 是 CJS,module.exports 经 Vitest 互操作为默认导出
 import releaseModule from '../../scripts/release.js'
 
-const { generateLatestJson, changelogHasEntry, bumpVersion, changelogTopVersion } = releaseModule as {
+const { generateLatestJson, changelogHasEntry, bumpVersion, changelogTopVersion, expectedArtifactNames, artifactsPresent } = releaseModule as {
   generateLatestJson: (p: Record<string, unknown>) => Record<string, any>
   changelogHasEntry: (content: string, version: string) => boolean
   bumpVersion: (v: string, t: string) => string
   changelogTopVersion: (content: string) => string | null
+  expectedArtifactNames: (v: string) => Record<'win' | 'mac' | 'wsl', string[]>
+  artifactsPresent: (dir: string, names: string[]) => boolean
 }
 
 describe('changelogHasEntry（CHANGELOG 幂等查重,格式无 v 前缀）', () => {
@@ -94,5 +99,77 @@ describe('generateLatestJson（双格式 updater 清单）', () => {
     expect(json.assets.windows.url).toContain('-setup.exe')
     expect(json.assets.macos.url).toContain('.dmg')
     expect(json.assets.linux.size).toBe(123)
+  })
+})
+
+describe('expectedArtifactNames（--local 三平台产物命名契约,共 7 个）', () => {
+  // 真值来源 = Tauri v2 bundle 输出命名(产品_版本_架构),且必须与 release.js 里
+  // ossAlreadyDone 的 HEAD 检查名、generateLatestJson 的文件匹配名一致——
+  // 三处任何一处漂移,OSS 幂等/updater 清单/产物收集就会错位
+  it('ReleaseScript_ArtifactNames_001', () => {
+    const n = expectedArtifactNames('0.16.0')
+    expect(n.win).toEqual(['CC-Box_0.16.0_x64-setup.exe', 'CC-Box_0.16.0_x64-setup.exe.sig'])
+    expect(n.mac).toEqual([
+      'CC-Box_0.16.0_aarch64.dmg',
+      'CC-Box_0.16.0_aarch64.app.tar.gz',
+      'CC-Box_0.16.0_aarch64.app.tar.gz.sig',
+    ])
+    expect(n.wsl).toEqual(['CC-Box_0.16.0_amd64.AppImage', 'CC-Box_0.16.0_amd64.AppImage.sig'])
+    expect([...n.win, ...n.mac, ...n.wsl]).toHaveLength(7)
+  })
+
+  // 带 v 前缀传入归一(--local 传无 v 版本号,--oss-only 传带 v tag,两路共用此函数)
+  it('ReleaseScript_ArtifactNames_002', () => {
+    expect(expectedArtifactNames('v0.16.0').win).toEqual(expectedArtifactNames('0.16.0').win)
+  })
+
+  // 命名与 generateLatestJson 的匹配契约互相咬合:7 个名字喂进去,
+  // 三平台 signature/url 全部非空(收集器拼错名字会在这里现形)
+  it('ReleaseScript_ArtifactNames_003', () => {
+    const v = '0.17.32'
+    const all = Object.values(expectedArtifactNames(v)).flat()
+    const files = all.map((name) => ({ name, path: `dir/${name}` }))
+    const json = generateLatestJson({
+      version: `v${v}`,
+      releaseNotes: 'n',
+      files,
+      bucketName: 'cc-box',
+      endpoint: 'oss-cn-beijing.aliyuncs.com',
+      readFileContent: (p: string) => (p ? 'sig' : ''),
+      getFileSize: (p: string) => (p ? 1 : 0),
+    })
+    expect(json.platforms['windows-x86_64'].signature).toBe('sig')
+    expect(json.platforms['darwin-aarch64'].signature).toBe('sig')
+    expect(json.platforms['linux-x86_64'].signature).toBe('sig')
+    expect(json.assets.macos.size).toBe(1)
+  })
+})
+
+describe('artifactsPresent（--local 断点续跑的"该机产物已就位"判据）', () => {
+  const tmpDirs: string[] = []
+  const makeDir = () => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-box-rel-'))
+    tmpDirs.push(d)
+    return d
+  }
+  afterEach(() => {
+    for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
+  })
+
+  // 全部存在且非空 → true(重跑跳过该机构建)
+  it('ReleaseScript_ArtifactsPresent_001', () => {
+    const dir = makeDir()
+    const names = ['a.exe', 'a.exe.sig']
+    for (const n of names) fs.writeFileSync(path.join(dir, n), 'x')
+    expect(artifactsPresent(dir, names)).toBe(true)
+  })
+
+  // 缺文件或 0 字节(半截 scp/被杀) → false,重跑会补该机
+  it('ReleaseScript_ArtifactsPresent_002', () => {
+    const dir = makeDir()
+    fs.writeFileSync(path.join(dir, 'a.exe'), 'x')
+    expect(artifactsPresent(dir, ['a.exe', 'a.exe.sig'])).toBe(false)
+    fs.writeFileSync(path.join(dir, 'a.exe.sig'), '')
+    expect(artifactsPresent(dir, ['a.exe', 'a.exe.sig'])).toBe(false)
   })
 })
