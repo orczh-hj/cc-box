@@ -278,6 +278,7 @@ ProviderEditPanel 的 `jsonContent` 持有当前展示内容：
 
 ### 请求转发与协议转换（`provider_proxy/forward.rs`、`provider_proxy/transform/`）
 
+- 服务端路由接受 `/v1/messages` 及其**子路径与尾斜杠**（Claude Code 2.1.352 起在自定义证书/TLS 下把部分模型请求发到 `/v1/messages/` 下的子路径，2027-01-05 起扩大到所有经代理/自定义 CA 的付费订阅，官方反代指引是按 `/v1/messages` 前缀匹配）；子路径请求一律仍按 messages 端点处理，鉴权与转发逻辑不变。守卫测试 `ProxyServer_SubPathMessages_015`。踩坑：axum 0.7 的通配段 `/*rest` 不匹配空尾段，尾斜杠要单列一条路由；`Path<String>` 在带通配参数的路由下有两个捕获段，提取直接 500，route_id 要从 `Uri` 手动解析
 - 一个函数 `forward(clients, snapshot, codex, body)`：按协议转请求体 → 发上游 → 把响应流转回 Anthropic SSE。错误一律按 Anthropic `{type:"error", error:{type, message}}` 返回，message 以 `[code]` 结尾；上游 Key / access token 在错误信息里被替换成 `[redacted]`，不回显上游地址
 - 客户端要流式还是一次性 JSON（`forward` 的 `wants_stream`）：`stream` 写了听它的；没写看 `Accept`（含 `text/event-stream` 才算流式）；再没有按非流式。**缺省不能当流式**——Anthropic SDK 发非流式请求时请求体里没有 `stream` 字段，Claude Code 的模型验证（`/model <名字>`，`max_tokens: 1`）就是这种，回事件流会让 SDK 报 `undefined is not an object (evaluating 'uo.usage.input_tokens')`。规则与 cc-switch 一致；守卫测试 `ProxyServer_StreamOmittedFollowsAccept_014`
 - 非流式请求不拒绝：上游仍按流式拿，代理把事件流聚合成一条 Messages JSON（`aggregate_message_events`：`id` / `model` / `content` / `stop_reason` / `usage`，thinking 与 tool_use 分片归位；没有内容块时补一个空文本块）；流内 `error` 事件转成 502 错误体。守卫测试 `ProxyServer_NonStreamRequest_013`、`Aggregate_*`

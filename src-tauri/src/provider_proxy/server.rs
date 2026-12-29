@@ -1,4 +1,4 @@
-//! loopback 代理服务端：只暴露 `POST /p/<route_id>/v1/messages`。
+//! loopback 代理服务端：只暴露 `POST /p/<route_id>/v1/messages`（含 `/v1/messages` 下的子路径）。
 //!
 //! 请求必须同时带对 route 与能力令牌（`x-api-key` 或 `Authorization: Bearer`），
 //! 命中后按该路由绑定的激活快照转发；不提供任何别的地址 / 方法 / 任意 URL 转发。
@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use axum::{
     body::Bytes,
-    extract::{DefaultBodyLimit, Path, State},
-    http::{header, HeaderMap},
+    extract::{DefaultBodyLimit, State},
+    http::{header, HeaderMap, Uri},
     response::Response,
     routing::post,
     Router,
@@ -30,6 +30,12 @@ pub struct ProxyCore {
 pub fn router(core: Arc<ProxyCore>, max_body: usize) -> Router {
     Router::new()
         .route("/p/:route_id/v1/messages", post(messages))
+        // Claude Code 2.1.352 起在自定义证书/TLS 下把部分模型请求发到 `/v1/messages/` 下的子路径，
+        // 2027-01-05 起扩大到所有经代理/自定义 CA 的付费订阅；官方反代指引是按 `/v1/messages` 前缀
+        // 匹配。子路径请求一律仍按 messages 端点处理（鉴权、body 校验、转发逻辑完全相同）。
+        // axum 0.7 的通配段不匹配空尾段，尾斜杠形态需单列一条。
+        .route("/p/:route_id/v1/messages/", post(messages))
+        .route("/p/:route_id/v1/messages/*rest", post(messages))
         .fallback(not_found)
         .layer(DefaultBodyLimit::max(max_body))
         .with_state(core)
@@ -51,7 +57,18 @@ fn bearer_or_api_key(headers: &HeaderMap) -> Option<String> {
         .map(str::to_string)
 }
 
-async fn messages(State(core): State<Arc<ProxyCore>>, Path(route_id): Path<String>, headers: HeaderMap, body: Bytes) -> Response {
+async fn messages(State(core): State<Arc<ProxyCore>>, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
+    // 路径形如 /p/<route_id>/v1/messages[/<subpath>]。不用 Path 提取：通配路由下有两个捕获段，
+    // Path<String> 会因参数个数不符直接 500；手动取 `/p/` 后的第一段
+    let Some(route_id) = uri
+        .path()
+        .strip_prefix("/p/")
+        .and_then(|rest| rest.split('/').next())
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+    else {
+        return anthropic_error_response(axum::http::StatusCode::NOT_FOUND, "CC-Box provider proxy only implements POST /p/<route>/v1/messages[/<subpath>].");
+    };
     // 锁只在查表时持有，返回的快照是 Arc，转发阶段不占锁
     let lookup = bearer_or_api_key(&headers)
         .map(|token| core.routes.lock().resolve(&route_id, &token))
@@ -87,6 +104,6 @@ async fn messages(State(core): State<Arc<ProxyCore>>, Path(route_id): Path<Strin
 async fn not_found() -> Response {
     anthropic_error_response(
         axum::http::StatusCode::NOT_FOUND,
-        "CC-Box provider proxy only implements POST /p/<route>/v1/messages.",
+        "CC-Box provider proxy only implements POST /p/<route>/v1/messages[/<subpath>].",
     )
 }

@@ -226,7 +226,7 @@ async fn ProxyServer_HappyPath_001() {
     proxy.shutdown().await;
 }
 
-// 鉴权与边界：route 或令牌不对 → 401；非流式 / 非 JSON / 超限 → 4xx；未实现的路径 → 404；
+// 鉴权与边界：route 或令牌不对 → 401；非流式 / 非 JSON / 超限 → 4xx；
 // 这些都不会打到上游
 #[tokio::test]
 async fn ProxyServer_AuthAndLimits_002() {
@@ -265,14 +265,7 @@ async fn ProxyServer_AuthAndLimits_002() {
         .unwrap();
     assert_eq!(oversized.status().as_u16(), 413, "request bodies are capped");
 
-    let count_tokens = http_client()
-        .post(format!("{}/v1/messages/count_tokens", route.base_url))
-        .header("x-api-key", &route.local_token)
-        .json(&json!({ "model": "gpt-4o", "messages": [] }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(count_tokens.status().as_u16(), 404);
+    // （`/v1/messages` 子路径不再 404：2.1.352 起官方要求反代按前缀匹配，见 ProxyServer_SubPathMessages_015）
 
     let get = http_client().get(format!("{}/v1/messages", route.base_url)).send().await.unwrap();
     assert_eq!(get.status().as_u16(), 405);
@@ -614,5 +607,46 @@ async fn ProxyServer_StreamOmittedFollowsAccept_014() {
     let text = response.text().await.unwrap();
     assert!(content_type.starts_with("text/event-stream"), "{content_type}");
     assert_eq!(names(&text), LIFECYCLE.to_vec(), "{text}");
+    proxy.shutdown().await;
+}
+
+// `/v1/messages` 子路径与尾斜杠按同一端点处理：Claude Code 2.1.352 起在自定义证书/TLS 下把部分
+// 模型请求发到 `/v1/messages/` 下的子路径（官方反代指引：按 `/v1/messages` 前缀匹配），
+// 2027-01-05 起扩大到所有经代理/自定义 CA 的付费订阅。历史 bug：路由只注册了精确路径，
+// 子路径请求一律 404，CLI 直接拿不到模型响应。
+#[tokio::test]
+async fn ProxyServer_SubPathMessages_015() {
+    let dir = tempfile::tempdir().unwrap();
+    let (upstream, requests) = chat_upstream().await;
+    let proxy = start(dir.path(), 1 << 20, no_rebuild()).await;
+    let route = proxy.activate(snapshot("p1", ProviderProtocol::OpenAiChat, &upstream, "sk-upstream-A", "d1")).await.unwrap();
+
+    // 尾斜杠：与精确路径同一处理，完整走通到上游
+    let trailing = http_client()
+        .post(format!("{}/v1/messages/", route.base_url))
+        .header("x-api-key", &route.local_token)
+        .json(&client_request("gpt-4o"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(trailing.status().as_u16(), 200, "{}", trailing.text().await.unwrap());
+    assert_eq!(hits(&requests), 1);
+
+    // 有内容的子路径（如 count_tokens）也按 messages 端点处理，不再 404
+    let (status, _, text) = post_messages(&format!("{}/v1/messages/count_tokens", route.base_url), Some(&route.local_token), client_request("gpt-4o")).await;
+    assert_eq!(status, 200, "{text}");
+    assert_eq!(names(&text), LIFECYCLE.to_vec(), "{text}");
+    assert_eq!(last(&requests).path, "/v1/chat/completions", "still forwarded as a messages request");
+
+    // 子路径上的鉴权边界不变：令牌不对 → 401
+    let (status, _, _) = post_messages(&format!("{}/v1/messages/count_tokens", route.base_url), Some("wrong"), client_request("gpt-4o")).await;
+    assert_eq!(status, 401);
+
+    // 子路径不改变方法约束：GET → 405；route 不存在的子路径 → 401
+    let get = http_client().get(format!("{}/v1/messages/", route.base_url)).send().await.unwrap();
+    assert_eq!(get.status().as_u16(), 405);
+    let unknown = format!("http://127.0.0.1:{}/p/{}/v1/messages/x", proxy.port(), "0".repeat(64));
+    let (status, _, _) = post_messages(&unknown, Some(&route.local_token), client_request("gpt-4o")).await;
+    assert_eq!(status, 401);
     proxy.shutdown().await;
 }
