@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -8,7 +16,9 @@
 
 > [!NOTE]
 >
-> Channels 处于[研究预览](#research-preview)阶段。它们需要通过 claude.ai 或控制台 API 密钥进行 Anthropic 身份验证，在 Amazon Bedrock、Google Cloud 的 Agent Platform 或 Microsoft Foundry 上不可用。Team 和 Enterprise 组织必须[明确启用它们](#enterprise-controls)。
+> 频道处于[研究预览](#research-preview)阶段。它们需要通过 claude.ai 或 Console API 密钥进行 Anthropic 身份验证，在 Amazon Bedrock、Google Cloud 的 Agent Platform 或 Microsoft Foundry 上不可用。Team 和 Enterprise 组织必须[明确启用它们](#enterprise-controls)。
+>
+> 要使用频道，请保持[功能标志获取](https://code.claude.com/docs/zh-CN/env-vars.md#features-that-need-feature-flag-fetching)处于开启状态。
 
 Channel 是一个 MCP 服务器，它将事件推送到您运行中的 Claude Code 会话中，以便 Claude 可以对您不在终端时发生的事情做出反应。Channels 可以是双向的：Claude 读取事件并通过同一 channel 回复，就像聊天桥接一样。事件仅在会话打开时到达，因此对于始终在线的设置，您可以在后台进程或持久终端中运行 Claude。
 
@@ -16,9 +26,9 @@ Channel 是一个 MCP 服务器，它将事件推送到您运行中的 Claude Co
 
 您将 channel 作为插件安装并使用您自己的凭据配置它。Telegram、Discord 和 iMessage 包含在研究预览中。
 
-当 Claude 通过 channel 回复时，您会在终端中看到入站消息，但看不到回复文本。终端显示工具调用和确认（如"已发送"），实际回复出现在其他平台上。
+当 Claude 通过 channel 回复时，您会在终端中看到入站消息，但看不到回复文本。终端显示工具调用和确认（如"sent"），实际回复出现在其他平台上。
 
-如果您管理 Team、Enterprise 或控制台组织，请参阅[为您的组织启用 channels](#enterprise-controls)。要构建您自己的 channel，请参阅 [Channels 参考](https://code.claude.com/docs/zh-CN/channels-reference.md)。
+如果您管理 Team、Enterprise 或控制台组织，请参阅[为您的组织启用 channels](#enterprise-controls)。要构建您自己的 channel，请参阅[频道参考](https://code.claude.com/docs/zh-CN/channels-reference.md)。
 
 ## 支持的频道
 
@@ -34,18 +44,15 @@ Channel 是一个 MCP 服务器，它将事件推送到您运行中的 Claude Co
 >
 > **2. 安装插件**
 >
-> 在终端中运行 `claude` 启动 Claude Code，然后在其输入框中输入以下内容：
+> 要安装 Telegram 插件，请在终端中运行 `claude`，然后将以下命令粘贴到 Claude Code 输入框中：
 >
 > ```
 > /plugin install telegram@claude-plugins-official
 > ```
 >
-> 如果安装失败，请匹配 Claude Code 报告的消息：
+> 在打开的面板中，选择 **Install for you (user scope)**，使插件在您的所有项目中可用。看到 `Plugin is now active.` 时即表示安装完成。
 >
-> * `Marketplace "claude-plugins-official" not found`：使用 `/plugin marketplace add anthropics/claude-plugins-official` 添加市场，然后重试安装。
-> * `Plugin "<name>" not found in marketplace "claude-plugins-official"`：您本地的市场目录副本可能已过期。使用 `/plugin marketplace update claude-plugins-official` 刷新它，然后重试安装。如果重试后打印相同的消息，请参阅[在市场中找不到插件](https://code.claude.com/docs/zh-CN/plugins/troubleshooting.md#plugin-not-found-in-marketplace)。
->
-> 当安装要求选择安装作用域时，选择用户作用域选项，以便插件在所有项目中可用。检查安装摘要：如果它报告 `Run /reload-plugins to apply.`，请参阅[在不重启的情况下应用插件更改](https://code.claude.com/docs/zh-CN/plugins/cli-reference.md#reload-plugins)以使插件的配置命令可用。
+> 要修复安装错误，请在[插件故障排除](https://code.claude.com/docs/zh-CN/plugins/troubleshooting.md)中搜索其消息。
 >
 > **3. 配置您的令牌**
 >
@@ -59,11 +66,19 @@ Channel 是一个 MCP 服务器，它将事件推送到您运行中的 Claude Co
 >
 > **4. 重启并启用频道**
 >
-> 退出 Claude Code 并使用频道标志重启。这会启动 Telegram 插件，它开始轮询来自您的机器人的消息：
+> 要让发送给机器人的消息到达会话，请退出 Claude Code 并使用频道标志重启：
 >
 > ```bash theme={null}
 > claude --channels plugin:telegram@claude-plugins-official
 > ```
+>
+> 然后，要使用您的令牌启动插件的 [MCP 服务器](https://code.claude.com/docs/zh-CN/mcp.md#plugin-provided-mcp-servers)，请在 Claude Code 输入框中重新连接它：
+>
+> ```
+> /mcp reconnect plugin:telegram:telegram
+> ```
+>
+> 启动后，您会看到 `Reconnected to plugin:telegram:telegram`。
 >
 > **5. 配对您的账户**
 >
@@ -79,7 +94,7 @@ Channel 是一个 MCP 服务器，它将事件推送到您运行中的 Claude Co
 > /telegram:access pair <code>
 > ```
 >
-> 然后锁定访问权限，以便只有您的账户可以发送消息：
+> 然后锁定访问权限，以便只有您的账户可以发送私信：
 >
 > ```
 > /telegram:access policy allowlist
@@ -91,39 +106,37 @@ Channel 是一个 MCP 服务器，它将事件推送到您运行中的 Claude Co
 >
 > **1. 创建 Discord 机器人**
 >
-> 转到 [Discord 开发者门户](https://discord.com/developers/applications)，点击**新应用程序**，并为其命名。在**机器人**部分中，创建用户名，然后点击**重置令牌**并复制令牌。
+> 转到 [Discord 开发者门户](https://discord.com/developers/applications)，点击 **New Application**，并为其命名。在 **Bot** 部分中，创建用户名，然后点击 **Reset Token** 并复制令牌。
 >
-> **2. 启用消息内容意图**
+> **2. 启用 Message Content Intent**
 >
-> 在您的机器人设置中，滚动到**特权网关意图**并启用**消息内容意图**。
+> 在您的机器人设置中，滚动到 **Privileged Gateway Intents** 并启用 **Message Content Intent**。
 >
 > **3. 邀请机器人加入您的服务器**
 >
-> 转到 **OAuth2 > URL 生成器**。选择 `bot` 作用域并启用这些权限：
+> 转到 **OAuth2 > URL Generator**。选择 `bot` 作用域并启用这些权限：
 >
-> * 查看频道
-> * 发送消息
-> * 在线程中发送消息
-> * 读取消息历史记录
-> * 附加文件
-> * 添加反应
+> * View Channels
+> * Send Messages
+> * Send Messages in Threads
+> * Create Public Threads
+> * Read Message History
+> * Attach Files
+> * Add Reactions
 >
 > 打开生成的 URL 以将机器人添加到您的服务器。
 >
 > **4. 安装插件**
 >
-> 在终端中运行 `claude` 启动 Claude Code，然后在其输入框中输入以下内容：
+> 要安装 Discord 插件，请在终端中运行 `claude`，然后将以下命令粘贴到 Claude Code 输入框中：
 >
 > ```
 > /plugin install discord@claude-plugins-official
 > ```
 >
-> 如果安装失败，请匹配 Claude Code 报告的消息：
+> 在打开的面板中，选择 **Install for you (user scope)**，使插件在您的所有项目中可用。看到 `Plugin is now active.` 时即表示安装完成。
 >
-> * `Marketplace "claude-plugins-official" not found`：使用 `/plugin marketplace add anthropics/claude-plugins-official` 添加市场，然后重试安装。
-> * `Plugin "<name>" not found in marketplace "claude-plugins-official"`：您本地的市场目录副本可能已过期。使用 `/plugin marketplace update claude-plugins-official` 刷新它，然后重试安装。如果重试后打印相同的消息，请参阅[在市场中找不到插件](https://code.claude.com/docs/zh-CN/plugins/troubleshooting.md#plugin-not-found-in-marketplace)。
->
-> 当安装要求选择安装作用域时，选择用户作用域选项，以便插件在所有项目中可用。检查安装摘要：如果它报告 `Run /reload-plugins to apply.`，请参阅[在不重启的情况下应用插件更改](https://code.claude.com/docs/zh-CN/plugins/cli-reference.md#reload-plugins)以使插件的配置命令可用。
+> 要修复安装错误，请在[插件故障排除](https://code.claude.com/docs/zh-CN/plugins/troubleshooting.md)中搜索其消息。
 >
 > **5. 配置您的令牌**
 >
@@ -137,11 +150,19 @@ Channel 是一个 MCP 服务器，它将事件推送到您运行中的 Claude Co
 >
 > **6. 重启并启用频道**
 >
-> 退出 Claude Code 并使用频道标志重启。这会连接 Discord 插件，以便您的机器人可以接收和响应消息：
+> 要让发送给机器人的消息到达会话，请退出 Claude Code 并使用频道标志重启：
 >
 > ```bash theme={null}
 > claude --channels plugin:discord@claude-plugins-official
 > ```
+>
+> 然后，要使用您的令牌启动插件的 [MCP 服务器](https://code.claude.com/docs/zh-CN/mcp.md#plugin-provided-mcp-servers)，请在 Claude Code 输入框中重新连接它：
+>
+> ```
+> /mcp reconnect plugin:discord:discord
+> ```
+>
+> 启动后，您会看到 `Reconnected to plugin:discord:discord`。
 >
 > **7. 配对您的账户**
 >
@@ -157,7 +178,7 @@ Channel 是一个 MCP 服务器，它将事件推送到您运行中的 Claude Co
 > /discord:access pair <code>
 > ```
 >
-> 然后锁定访问权限，以便只有您的账户可以发送消息：
+> 然后锁定访问权限，以便只有您的账户可以发送私信：
 >
 > ```
 > /discord:access policy allowlist
@@ -177,20 +198,15 @@ Channel 是一个 MCP 服务器，它将事件推送到您运行中的 Claude Co
 >
 > **2. 安装插件**
 >
-> 在终端中运行 `claude` 启动 Claude Code，然后在其输入框中输入以下内容：
+> 要安装 iMessage 插件，请在终端中运行 `claude`，然后将以下命令粘贴到 Claude Code 输入框中：
 >
 > ```
 > /plugin install imessage@claude-plugins-official
 > ```
 >
-> 如果安装失败，请匹配 Claude Code 报告的消息：
+> 在打开的面板中，选择 **Install for you (user scope)**，使插件在您的所有项目中可用。看到 `Plugin is now active.` 时即表示安装完成。
 >
-> * `Marketplace "claude-plugins-official" not found`：使用 `/plugin marketplace add anthropics/claude-plugins-official` 添加市场，然后重试安装。
-> * `Plugin "<name>" not found in marketplace "claude-plugins-official"`：您本地的市场目录副本可能已过期。使用 `/plugin marketplace update claude-plugins-official` 刷新它，然后重试安装。如果重试后打印相同的消息，请参阅[在市场中找不到插件](https://code.claude.com/docs/zh-CN/plugins/troubleshooting.md#plugin-not-found-in-marketplace)。
->
-> 当安装要求选择安装作用域时，选择用户作用域选项，以便插件在所有项目中可用。
->
-> 如果安装摘要报告 `Run /reload-plugins to apply.`，您无需在此处理，因为下一步中的重启会加载该插件。
+> 要修复安装错误，请在[插件故障排除](https://code.claude.com/docs/zh-CN/plugins/troubleshooting.md)中搜索其消息。
 >
 > **3. 重启并启用频道**
 >
@@ -232,20 +248,15 @@ Fakechat 是一个官方支持的演示 channel，在 localhost 上运行聊天 
 
 **1. 安装 fakechat 频道插件**
 
-在终端中运行 `claude` 启动 Claude Code，然后在其输入框中输入安装命令：
+要安装 fakechat 插件，请在终端中运行 `claude`，然后将此命令粘贴到 Claude Code 输入框中：
 
 ```text theme={null}
 /plugin install fakechat@claude-plugins-official
 ```
 
-如果安装失败，请匹配 Claude Code 报告的消息：
+在打开的面板中，选择 **Install for you (user scope)**，使插件在您的所有项目中可用。当您看到 `Plugin is now active.` 时，安装即完成。
 
-* `Marketplace "claude-plugins-official" not found`：使用 `/plugin marketplace add anthropics/claude-plugins-official` 添加市场，然后重试安装。
-* `Plugin "<name>" not found in marketplace "claude-plugins-official"`：您本地的市场目录副本可能已过期。使用 `/plugin marketplace update claude-plugins-official` 刷新它，然后重试安装。如果重试后仍显示相同的消息，请参阅[在市场中找不到插件](https://code.claude.com/docs/zh-CN/plugins/troubleshooting.md#plugin-not-found-in-marketplace)。
-
-当安装要求安装范围时，选择用户范围选项，以便插件在您的所有项目中可用。
-
-如果安装摘要报告 `Run /reload-plugins to apply.`，您不需要在此处采取行动，因为下一步中的重启会加载该插件。
+要修复安装错误，请在[插件故障排除](https://code.claude.com/docs/zh-CN/plugins/troubleshooting.md)中搜索其消息。
 
 **2. 重启并启用 channel**
 
@@ -255,7 +266,7 @@ Fakechat 是一个官方支持的演示 channel，在 localhost 上运行聊天 
 claude --channels plugin:fakechat@claude-plugins-official
 ```
 
-fakechat 服务器会自动启动。启动屏幕显示一个 channels 通知，说明来自 `plugin:fakechat@claude-plugins-official` 的消息直接注入此会话。如果插件未安装或不在批准的允许列表中，问题名称下方会出现警告行。
+fakechat 服务器会自动启动。启动屏幕显示一个 channels 通知，说明来自 `plugin:fakechat@claude-plugins-official` 的消息直接注入此会话。如果插件未安装或不在批准的允许列表中，该通知下方会出现一行指明问题的警告。
 
 > [!TIP]
 >
@@ -271,54 +282,54 @@ what's in my working directory?
 
 消息到达您的 Claude Code 会话。终端将其显示为入站 channel 行，如 `← fakechat · web: what's in my working directory?`，而模型将其接收为 `<channel source="plugin:fakechat:fakechat">` 事件，使用插件的作用域服务器名称。Claude 读取它，完成工作，并调用 fakechat 的 `reply` 工具。如果 Claude Code 要求第一次回复的权限，请批准。答案显示在聊天 UI 中。
 
-如果 Claude 在您离开终端时遇到权限提示，会话会暂停，直到您响应。声明[权限中继功能](https://code.claude.com/docs/zh-CN/channels-reference.md#relay-permission-prompts)的 Channel 服务器可以将这些提示转发给您，以便您可以远程批准或拒绝。对于无人值守使用，[`--dangerously-skip-permissions`](https://code.claude.com/docs/zh-CN/permission-modes#skip-all-checks-with-bypasspermissions-mode) 绕过大多数提示，但仅在您信任的环境中使用。即使这样，[任何模式都不会自动批准的操作](https://code.claude.com/docs/zh-CN/permission-modes.md#actions-no-mode-auto-approves)仍然适用。
+如果 Claude 在您离开终端时遇到权限提示，会话会暂停，直到您响应。声明[权限中继功能](https://code.claude.com/docs/zh-CN/channels-reference.md#relay-permission-prompts)的频道服务器可以将这些提示转发给您，以便您可以远程批准或拒绝。对于无人值守使用，[`--dangerously-skip-permissions`](https://code.claude.com/docs/zh-CN/permission-modes#skip-all-checks-with-bypasspermissions-mode) 绕过大多数提示，但仅在您信任的环境中使用。[任何模式都不会自动批准的操作](https://code.claude.com/docs/zh-CN/permission-modes.md#actions-no-mode-auto-approves)仍然适用。
 
 当您使用 `-p` 以非交互模式运行 channels 时，需要终端输入的工具（如多选问题和 Plan Mode 批准）被禁用，以便会话永远不会因等待输入而停滞。
 
 ## 安全性
 
-每个批准的 channel 插件都维护一个发送者允许列表：只有您添加的 ID 可以推送消息，其他所有人都会被静默丢弃。
+Telegram、Discord 和 iMessage 频道插件会根据发送者允许列表检查私信。只有在您将其他人添加到该列表后，他们的私信才会到达您的会话。
 
 Telegram 和 Discord 通过配对来引导列表：
 
 1. 在 Telegram 或 Discord 中找到您的机器人并向其发送任何消息
 2. 机器人回复一个配对代码
-3. 在您的 Claude Code 会话中，在提示时批准代码
+3. 在您的 Claude Code 会话中，运行 `/telegram:access pair <code>` 或 `/discord:access pair <code>`
 4. 您的发送者 ID 被添加到允许列表
 
 iMessage 的工作方式不同：给自己发短信会自动绕过门禁，您可以使用 `/imessage:access allow` 通过句柄添加其他联系人。
 
-除此之外，您可以使用 `--channels` 控制每个会话启用哪些服务器，您的组织可以使用 [`channelsEnabled`](#enterprise-controls) 在 claude.ai Team 和 Enterprise 计划以及部署托管设置的控制台组织上控制可用性。
+您可以使用 `--channels` 控制每个会话启用哪些服务器。在 claude.ai Team 和 Enterprise 计划以及部署托管设置的 Console 组织上，您的组织可以使用 [`channelsEnabled`](#enterprise-controls) 控制可用性。仅在 `.mcp.json` 中还不足以推送频道消息。
 
-仅在 `.mcp.json` 中还不足以推送消息：服务器还必须在 `--channels` 中命名。
-
-允许列表也会限制[权限中继](https://code.claude.com/docs/zh-CN/channels-reference.md#relay-permission-prompts)（如果 channel 声明了它）。任何可以通过 channel 回复的人都可以批准或拒绝您会话中的工具使用，因此只允许列表您信任具有该权限的发送者。
+允许列表也会限制[权限中继](https://code.claude.com/docs/zh-CN/channels-reference.md#relay-permission-prompts)（如果 channel 声明了它）。任何可以通过 channel 回复的人都可以批准或拒绝您会话中的工具使用，因此请只将您放心授予该权限的发送者加入允许列表。
 
 ## Enterprise 控制
 
 管理员通过两个[托管设置](https://code.claude.com/docs/zh-CN/settings.md)控制可用性，用户无法覆盖。默认值取决于您如何进行身份验证：
 
-* **claude.ai Team 和 Enterprise**：channels 被阻止，直到所有者[启用它们](#enable-channels-for-your-organization)。
+* **claude.ai Team 和 Enterprise**：频道被阻止，直到 Owner [启用它们](#enable-channels-for-your-organization)。
 * **Anthropic 控制台与 API 密钥身份验证**：channels 默认被允许。仅当您的组织部署托管设置时才需要此设置。
 
 在所有情况下，在用户使用 `--channels` 为会话选择加入之前，没有 channel 会运行。
 
 | 设置 | 目的 | 未配置时 |
 | :- | :- | :- |
-| `channelsEnabled` | 主开关。必须为 `true` 才能让任何 channel 传递消息。阻止所有 channels，包括开发标志（关闭时）。请参阅[为您的组织启用 channels](#enable-channels-for-your-organization)。 | claude.ai Team 和 Enterprise：channels 被阻止。控制台：channels 被允许，除非您的组织部署托管设置，在这种情况下 channels 被阻止，直到设置此密钥 |
+| `channelsEnabled` | 主开关。必须为 `true` 才能让任何 channel 传递消息。阻止所有 channels，包括开发标志（关闭时）。请参阅[为您的组织启用 channels](#enable-channels-for-your-organization)。 | claude.ai Team 和 Enterprise：channels 被阻止。控制台：channels 被允许，除非您的组织部署托管设置，在这种情况下 channels 被阻止，直到设置此键 |
 | `allowedChannelPlugins` | 启用 channels 后哪些插件可以注册。设置时替换 Anthropic 维护的列表。 | 应用 Anthropic 默认列表 |
 
-没有组织的 Pro、Max 和 Ultra 用户完全跳过这些检查：频道可用，用户使用 `--channels` 按会话选择加入。
+在 Pro、Max 和 Ultra 计划中，无需 `channelsEnabled` 即可使用频道，用户使用 `--channels` 按会话选择加入。
 
 ### 为您的组织启用 channels
 
-可以从 [**Organization settings > Claude Code > Channels**](https://claude.ai/admin-settings/claude-code) 为您的组织启用频道（需要所有者角色），或通过在托管设置中将 `channelsEnabled` 设置为 `true`。
+可以从 [**Organization settings > Claude Code > Channels**](https://claude.ai/admin-settings/claude-code) 为您的组织启用频道（需要 Owner 角色），或在托管设置中将 `channelsEnabled` 设置为 `true`。
 
 启用后，您组织中的用户可以使用 `--channels` 将 channel 服务器选择加入到各个会话中。如果设置被禁用或未设置，MCP 服务器仍会连接，其工具可以工作，但 channel 消息不会到达。启动警告会告诉用户让管理员启用该设置。
 
-### 限制哪些 channel 插件可以运行
+### 限制哪些频道插件可以运行
 
-默认情况下，Anthropic 维护的允许列表上的任何插件都可以注册为 channel。Team 和 Enterprise 计划上的管理员可以通过在托管设置中设置 `allowedChannelPlugins` 来替换该允许列表。使用此功能来限制允许哪些官方插件、批准来自您自己的内部市场的 channels，或两者兼有。每个条目命名一个插件及其来自的市场：
+默认情况下，Anthropic 维护的允许列表上的任何插件都可以注册为频道。Team、Enterprise 和控制台管理员可以通过在托管设置中设置 `allowedChannelPlugins`，用自己的允许列表替换该允许列表。使用此功能来限制允许哪些官方插件、批准来自您自己的内部市场的频道，或两者兼有。
+
+每个条目命名一个插件及其来自的市场：
 
 ```json theme={null}
 {
@@ -331,13 +342,13 @@ iMessage 的工作方式不同：给自己发短信会自动绕过门禁，您�
 }
 ```
 
-如果您设置空数组，您会阻止所有 channel 插件从允许列表中，但 `--dangerously-load-development-channels` 仍可以为本地测试绕过该阻止。要完全阻止 channels，包括开发标志，请改为保持 `channelsEnabled` 未设置。
+如果您设置空数组，您会阻止允许列表中的所有频道插件，但 `--dangerously-load-development-channels` 仍可以为本地测试绕过该阻止。若要对 Team、Enterprise 和控制台登录同时阻止开发标志，请改为保持 `channelsEnabled` 未设置。
 
-此设置需要 `channelsEnabled: true`。如果用户将不在您列表中的插件传递给 `--channels`，Claude Code 会正常启动，但 channel 不会注册，启动通知会解释该插件不在组织的批准列表中。在 v2 MCP 客户端运行时上，channel 也可能无法注册，因为 Claude Code [不会注册协商协议修订版本 2026-07-28 的 channel 服务器](https://code.claude.com/docs/zh-CN/mcp.md#push-messages-with-channels)。
+`allowedChannelPlugins` 设置需要 `channelsEnabled: true`。如果用户将不在您列表中的插件传递给 `--channels`，Claude Code 会正常启动，但该频道不会注册。如果您列表中的某个频道的服务器[协商 MCP 协议修订版本 2026-07-28](https://code.claude.com/docs/zh-CN/mcp.md#push-messages-with-channels)，该频道同样无法注册。
 
 ## 研究预览
 
-Channels 是一个研究预览功能。可用性正在逐步推出，`--channels` 标志语法和协议契约可能会根据反馈而改变。
+频道是一个研究预览功能。`--channels` 标志语法和协议契约可能会根据反馈而改变。
 
 在预览期间，`--channels` 和 `--dangerously-load-development-channels` 都不会出现在 `claude --help` 中。这些标志即使未列出也能正常工作。
 
@@ -354,11 +365,11 @@ Channels 是一个研究预览功能。可用性正在逐步推出，`--channels
 | 功能 | 它做什么 | 适合 |
 | - | - | - |
 | [云端会话](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md) | 在新的云沙箱中运行任务，从 GitHub 克隆 | 委派您稍后检查的自包含异步工作 |
-| [Slack 中的 Claude](https://code.claude.com/docs/zh-CN/slack.md) | 从频道或线程中的 `@Claude` 提及生成云端会话 | 直接从团队对话上下文启动任务 |
-| 标准 [MCP 服务器](https://code.claude.com/docs/zh-CN/mcp.md) | Claude 在任务期间查询它；没有任何内容被推送到会话 | 给 Claude 按需访问以读取或查询系统 |
+| [Claude Tag](https://claude.com/docs/claude-tag/overview) | 从频道或线程中的 `@Claude` 提及生成云端会话 | 直接从团队对话中启动任务 |
+| 标准 [MCP 服务器](https://code.claude.com/docs/zh-CN/mcp.md) | Claude 在任务期间查询它，或[订阅其事件](https://code.claude.com/docs/zh-CN/mcp.md#mcp-events) | 给 Claude 按需访问以读取或查询系统 |
 | [Remote Control](https://code.claude.com/docs/zh-CN/remote-control.md) | 您从 claude.ai 或 Claude 移动应用程序驱动您的本地会话 | 在离开您的办公桌时指导进行中的会话 |
 
-Channels 通过将来自非 Claude 源的事件推送到您已经运行的本地会话中，填补了该列表中的空白。
+Channels 将来自非 Claude 源的消息推送到您已经运行的本地会话中。
 
 * **聊天桥接**：通过 Telegram、Discord 或 iMessage 从您的手机向 Claude 询问某事，答案会在同一聊天中返回，而工作在您的机器上针对您的真实文件运行。
 * **[Webhook 接收器](https://code.claude.com/docs/zh-CN/channels-reference.md#example-build-a-webhook-receiver)**：来自 CI、您的错误跟踪器、部署管道或其他外部服务的 webhook 到达 Claude 已经打开您的文件并记得您正在调试的内容的地方。

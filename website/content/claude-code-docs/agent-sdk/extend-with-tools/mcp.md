@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -74,7 +82,9 @@ asyncio.run(main())
 
 ### 在代码中添加服务器
 
-在 `mcpServers` 选项中直接传递 MCP 服务器。此示例为 `/Users/me/projects` 启动本地文件系统 MCP 服务器。将该路径替换为您机器上的目录：
+在 `mcpServers` 选项中直接传递 MCP 服务器。以下示例启动一个本地文件系统 MCP 服务器。`args` 中的路径必须存在，服务器才能启动。
+
+将 `/Users/me/projects` 替换为您会话的[工作目录](https://code.claude.com/docs/zh-CN/agent-sdk/configuration.md#set-the-working-directory)：
 
 ```typescript TypeScript theme={null}
 import { query } from "@anthropic-ai/claude-agent-sdk";
@@ -142,24 +152,21 @@ asyncio.run(main())
 
 ## 连接时序
 
-Claude Code 在会话启动时开始连接您的 MCP 服务器，并在第一轮等待（如果有的话）结束后发送 [init 消息](#error-handling)。第一轮等待某个服务器的时长取决于您在何处配置它。如果您设置了 `permissionPromptToolName`，无论您在何处配置该工具的服务器，第一轮始终会等待该服务器，最多等待 `MCP_TIMEOUT`。
+您的 MCP 服务器会在会话启动时开始连接，第一轮会等待其中部分服务器，以便 Claude 能够立即使用它们的工具。
 
-对于 `options.mcpServers` 中的服务器，请在第一列中找到其类型，以查看第一轮等待它的时长。
+下表显示了第一轮等待来自 `options.mcpServers`、插件和设置文件的服务器的时长：
 
-| 服务器类型 | 延迟第一轮？ | 第一轮等待超时 |
-| :- | :- | :- |
-| stdio 服务器，或没有缓存工具列表的 HTTP/SSE 服务器 | 是，直到连接 | [`MCP_TIMEOUT`](https://code.claude.com/docs/zh-CN/env-vars)，默认 30 秒；连接在该截止时间失败 |
-| 具有缓存工具列表的远程服务器，由 Claude Code 从之前的连接保存 | 否；缓存的工具从第一轮开始可用 | 无；在其第一次工具调用时连接，该延迟连接有其自己的超时 |
-| 进程内 [SDK 服务器](#sdk-mcp-servers) | 是，直到连接并列出其工具 | [`MCP_TIMEOUT`](https://code.claude.com/docs/zh-CN/env-vars)，默认 30 秒，每次连接尝试；连接在该截止时间失败 |
+| 服务器 | 第一轮等待时长 |
+| :- | :- |
+| 具有[缓存工具列表](https://code.claude.com/docs/zh-CN/mcp.md#server-status-detail)的 HTTP 或 SSE 服务器 | 不等待。第一轮使用缓存的工具开始 |
+| 提供您的 [`permissionPromptToolName`](https://code.claude.com/docs/zh-CN/agent-sdk/typescript#options) 工具的任何其他服务器 | 最多等待 [`MCP_TIMEOUT`](https://code.claude.com/docs/zh-CN/env-vars) 值，默认 30 秒 |
+| `options.mcpServers` 中的任何其他 stdio、HTTP 或 SSE 服务器 | 直到服务器连接或失败。连接在 `MCP_TIMEOUT` 后[超时](#connection-timeouts) |
+| `options.mcpServers` 中的进程内 [SDK 服务器](#sdk-mcp-servers) | 直到服务器连接并列出其工具。每次连接尝试在 `MCP_TIMEOUT` 后超时 |
+| 来自插件或[设置文件](#from-a-config-file)（如 `.mcp.json`）的任何其他服务器，当 `options.mcpServers` 包含 stdio、HTTP 或 SSE 服务器时 | 最多等待 `MCP_TIMEOUT` |
+| 来自插件或设置文件的任何其他服务器，当您关闭[工具搜索](https://code.claude.com/docs/zh-CN/agent-sdk/tool-search.md#configure-tool-search)、您的模型不支持它，或您将 `ANTHROPIC_BASE_URL` 设置为[网关](https://code.claude.com/docs/zh-CN/mcp.md#tool-search-through-a-gateway)且未设置 `ENABLE_TOOL_SEARCH` 时 | 最多等待 2 秒 |
+| 来自插件或设置文件的任何其他服务器 | 对于[指名服务器](#named-servers)或设置了 [`alwaysLoad: true`](#make-startup-wait-for-servers) 的服务器最多等待 2 秒，对于其他服务器不等待 |
 
-只有在启用 [MCP 发现缓存](https://code.claude.com/docs/zh-CN/mcp.md#server-status-detail)时，服务器才会有缓存的工具列表。
-
-来自 [设置文件](#from-a-config-file)（如 `.mcp.json`）或插件的服务器通常在 init 消息中仍显示 `pending`。第一轮等待它们的时长取决于 `options.mcpServers` 和 tool search：
-
-* **`options.mcpServers` 包含 stdio、HTTP 或 SSE 服务器**：第一轮也会等待待处理的设置文件服务器和插件服务器，最多等待 `MCP_TIMEOUT`。
-* **否则，当 `ANTHROPIC_BASE_URL` 指向[网关](https://code.claude.com/docs/zh-CN/mcp.md#tool-search-through-a-gateway)且未设置 [`ENABLE_TOOL_SEARCH`](https://code.claude.com/docs/zh-CN/mcp#configure-tool-search) 时**：第一轮最多等待 2 秒，等待每个待处理的设置文件服务器和插件服务器。
-* **否则，在启用 [tool search](https://code.claude.com/docs/zh-CN/agent-sdk/tool-search.md)（默认启用）时**：第一轮最多等待 2 秒，且仅等待设置了 [`alwaysLoad: true`](https://code.claude.com/docs/zh-CN/mcp#exempt-a-server-from-deferral) 或您已[指名](#named-servers)的待处理服务器。其余服务器继续在后台连接，Claude 会在它们连接后[访问其工具](https://code.claude.com/docs/zh-CN/mcp.md#tool-availability)。
-* **否则，在关闭 tool search 时**：第一轮最多等待 2 秒，等待每个待处理的设置文件服务器和插件服务器。当您的 [`ENABLE_TOOL_SEARCH` 值或模型](https://code.claude.com/docs/zh-CN/agent-sdk/tool-search#configure-tool-search)将其关闭，或当您排除 `ToolSearch` 工具（例如通过 `disallowedTools`）时，tool search 处于关闭状态。
+第一轮开始时仍在连接的服务器会在 [init 消息](#error-handling)中显示 `pending` 状态。它会继续在后台连接，Claude 可以在其连接后[使用该服务器的工具](https://code.claude.com/docs/zh-CN/mcp.md#tool-availability)。
 
 ### 指名服务器
 
@@ -167,15 +174,15 @@ Claude Code 在会话启动时开始连接您的 MCP 服务器，并在第一轮
 
 ### 自行设置第一轮等待
 
-要自行选择第一轮等待时长，请在 [`env` 选项](https://code.claude.com/docs/zh-CN/agent-sdk/configuration#set-environment-variables)中设置 `CLAUDE_CODE_MCP_STARTUP_WAIT_MS`，例如 `CLAUDE_CODE_MCP_STARTUP_WAIT_MS: "5000"`。此后第一轮会最多等待该毫秒数，以等待待处理的设置文件服务器和插件服务器，无论 tool search 是否启用。同一上限也会替代 `options.mcpServers` 中 stdio、HTTP 和 SSE 服务器的 `MCP_TIMEOUT` 等待。
+要延长或缩短第一轮等待，请在 [`env` 选项](https://code.claude.com/docs/zh-CN/agent-sdk/configuration#set-environment-variables)中设置 `CLAUDE_CODE_MCP_STARTUP_WAIT_MS` 环境变量，例如 `CLAUDE_CODE_MCP_STARTUP_WAIT_MS: "5000"`。需要 Claude Code v2.1.274 或更高版本。
+
+此后，无论您在何处配置 stdio、HTTP 和 SSE 服务器，第一轮都会最多等待该毫秒数，以等待其中仍在连接的服务器。将该变量设置为 `0` 可跳过该等待。
 
 无论您设置什么值（包括 `0`），以下三种等待都适用：
 
 * **`permissionPromptToolName` 服务器**：最多等待 `MCP_TIMEOUT`。
 * **进程内 [SDK 服务器](#sdk-mcp-servers)**：每次连接尝试最多等待 `MCP_TIMEOUT`。
 * **仍在连接中的[指名服务器](#named-servers)**：等待上限至少为 2 秒，因此低于 `2000` 的值不会缩短其等待时间。
-
-将该变量设置为 `0` 可跳过对其他所有服务器的等待。等待结束时仍处于待处理状态的服务器会继续在后台连接。`CLAUDE_CODE_MCP_STARTUP_WAIT_MS` 需要 Claude Code v2.1.274 或更高版本。
 
 ### 让启动等待服务器
 
@@ -205,18 +212,18 @@ MCP 工具的命名格式为 `mcp__<server-name>__<tool-name>`，其中 `<server
 
 ### 使用 allowedTools 自动批准
 
-使用 `allowedTools` 自动批准特定的 MCP 工具，这样 Claude 就可以在没有权限提示的情况下使用它们：
+使用 `allowedTools` 自动批准特定的 MCP 工具：
 
 ```typescript TypeScript hidelines={1,-1} theme={null}
 const _ = {
   options: {
     mcpServers: {
-      // your servers
+      // 您的服务器
     },
     allowedTools: [
-      "mcp__github__*", // All tools from the github server
-      "mcp__db__query", // Only the query tool from db server
-      "mcp__slack__send_message" // Only send_message from slack server
+      "mcp__github__*", // github 服务器中的所有工具
+      "mcp__db__query", // 仅 db 服务器中的 query 工具
+      "mcp__slack__send_message" // 仅 slack 服务器中的 send_message
     ]
   }
 };
@@ -225,12 +232,12 @@ const _ = {
 ```python Python theme={null}
 options = ClaudeAgentOptions(
     mcp_servers={
-        # your servers
+        # 您的服务器
     },
     allowed_tools=[
-        "mcp__github__*",  # All tools from the github server
-        "mcp__db__query",  # Only the query tool from db server
-        "mcp__slack__send_message",  # Only send_message from slack server
+        "mcp__github__*",  # github 服务器中的所有工具
+        "mcp__db__query",  # 仅 db 服务器中的 query 工具
+        "mcp__slack__send_message",  # 仅 slack 服务器中的 send_message
     ],
 )
 ```
@@ -245,7 +252,7 @@ options = ClaudeAgentOptions(
 
 要查看 MCP 服务器提供的工具，请检查服务器的文档或检查 `system` init 消息中的 `tools` 数组。MCP 工具名称以 `mcp__` 开头。
 
-Claude Code 在 [首次连接等待](#connection-timing) 之后为在 `options.mcpServers` 中传递的服务器发出 init 消息，因此 `tools` 数组列出了到那时已连接的每个服务器的 `mcp__` 工具，以及具有 [缓存工具列表](#connection-timing) 的服务器的工具，这些服务器在首次使用时连接。任何其他尚未连接的服务器的工具不存在；请参阅 [错误处理](#error-handling) 了解如何读取每个服务器的状态。
+对于在 `options.mcpServers` 中传递的服务器，Claude Code 会在[首轮连接等待](#connection-timing)之后发出 init 消息。`tools` 数组列出到那时已连接的每个服务器的 `mcp__` 工具，以及具有[缓存工具列表](#connection-timing)的服务器的工具。任何其他尚未连接的服务器的工具都不会出现在其中；请参阅 [错误处理](#error-handling) 了解如何读取每个服务器的状态。
 
 此过滤器打印 MCP 工具名称：
 
@@ -254,7 +261,7 @@ import { query } from "@anthropic-ai/claude-agent-sdk";
 
 const options = {
   mcpServers: {
-    // your servers
+    // 您的服务器
   },
 };
 
@@ -274,7 +281,7 @@ from claude_agent_sdk import query, ClaudeAgentOptions, SystemMessage
 async def main():
     options = ClaudeAgentOptions(
         mcp_servers={
-            # your servers
+            # 您的服务器
         },
     )
     async for message in query(prompt="...", options=options):
@@ -332,7 +339,7 @@ options = ClaudeAgentOptions(
 
 ### HTTP/SSE 服务器
 
-对于云托管的 MCP 服务器和远程 API，请使用 HTTP 或 SSE。对于 `.mcp.json` 形式，请使用 [HTTP headers for remote servers](#http-headers-for-remote-servers) 中示例的相同字段，对于 SSE 服务器使用 `"type": "sse"`。在代码中，传递服务器的 URL：
+对于云托管的 MCP 服务器和远程 API，请使用 HTTP 或 SSE。对于 `.mcp.json` 形式，请使用 [远程服务器的 HTTP 头](#http-headers-for-remote-servers) 中示例的相同字段，对于 SSE 服务器使用 `"type": "sse"`。在代码中，传递服务器的 URL：
 
 ```typescript TypeScript hidelines={1,-1} theme={null}
 const _ = {
@@ -368,9 +375,9 @@ options = ClaudeAgentOptions(
 
 ### SDK MCP 服务器
 
-直接在您的应用程序代码中定义自定义工具，而不是运行单独的服务器进程。有关实现详情，请参阅 [custom tools guide](https://code.claude.com/docs/zh-CN/agent-sdk/custom-tools.md)。
+直接在您的应用程序代码中定义自定义工具，而不是运行单独的服务器进程。有关实现详情，请参阅[自定义工具指南](https://code.claude.com/docs/zh-CN/agent-sdk/custom-tools.md)。
 
-由 [`initialize` control request](https://code.claude.com/docs/zh-CN/agent-sdk/typescript#sdkcontrolinitializeresponse) 注册的 SDK MCP 服务器在 Claude Code 处理请求后立即开始连接。
+由 [`initialize` 控制请求](https://code.claude.com/docs/zh-CN/agent-sdk/typescript#sdkcontrolinitializeresponse)注册的 SDK MCP 服务器在 Claude Code 处理请求后立即开始连接。
 
 ## MCP 工具搜索
 
@@ -386,7 +393,7 @@ options = ClaudeAgentOptions(
 
 使用 `env` 字段将 API 密钥、令牌和其他凭证传递给 MCP 服务器：
 
-> [tab] In code
+> [tab] 在代码中
 >
 > ```typescript TypeScript hidelines={1,-1} theme={null}
 > const _ = {
@@ -394,7 +401,7 @@ options = ClaudeAgentOptions(
 >     mcpServers: {
 >       "api-server": {
 >         command: "npx",
->         args: ["-y", "@your-org/api-mcp-server"],
+>         args: ["-y", "<MCP_SERVER_PACKAGE>"],
 >         env: {
 >           API_KEY: process.env.API_KEY
 >         }
@@ -410,7 +417,7 @@ options = ClaudeAgentOptions(
 >     mcp_servers={
 >         "api-server": {
 >             "command": "npx",
->             "args": ["-y", "@your-org/api-mcp-server"],
+>             "args": ["-y", "<MCP_SERVER_PACKAGE>"],
 >             "env": {"API_KEY": os.environ["API_KEY"]},
 >         }
 >     },
@@ -425,7 +432,7 @@ options = ClaudeAgentOptions(
 >   "mcpServers": {
 >     "api-server": {
 >       "command": "npx",
->       "args": ["-y", "@your-org/api-mcp-server"],
+>       "args": ["-y", "<MCP_SERVER_PACKAGE>"],
 >       "env": {
 >         "API_KEY": "${API_KEY}"
 >       }
@@ -440,7 +447,7 @@ options = ClaudeAgentOptions(
 
 对于 HTTP 和 SSE 服务器，直接在服务器配置中传递身份验证头：
 
-> [tab] In code
+> [tab] 在代码中
 >
 > ```typescript TypeScript hidelines={1,-1} theme={null}
 > const _ = {
@@ -569,12 +576,12 @@ for await (const message of query({
     allowedTools: ["mcp__github__list_issues"]
   }
 })) {
-  // Verify MCP server connected successfully
+  // 验证 MCP 服务器已成功连接
   if (message.type === "system" && message.subtype === "init") {
     console.log("MCP servers:", message.mcp_servers);
   }
 
-  // Log when Claude calls an MCP tool
+  // 在 Claude 调用 MCP 工具时记录日志
   if (message.type === "assistant") {
     for (const block of message.message.content) {
       if (block.type === "tool_use" && block.name.startsWith("mcp__")) {
@@ -583,7 +590,7 @@ for await (const message of query({
     }
   }
 
-  // Print the final result
+  // 打印最终结果
   if (message.type === "result" && message.subtype === "success") {
     console.log(message.result);
   }
@@ -618,17 +625,17 @@ async def main():
         prompt="List the 3 most recent issues in anthropics/claude-code",
         options=options,
     ):
-        # Verify MCP server connected successfully
+        # 验证 MCP 服务器已成功连接
         if isinstance(message, SystemMessage) and message.subtype == "init":
             print("MCP servers:", message.data.get("mcp_servers"))
 
-        # Log when Claude calls an MCP tool
+        # 在 Claude 调用 MCP 工具时记录日志
         if isinstance(message, AssistantMessage):
             for block in message.content:
                 if hasattr(block, "name") and block.name.startswith("mcp__"):
                     print("MCP tool called:", block.name)
 
-        # Print the final result
+        # 打印最终结果
         if isinstance(message, ResultMessage) and message.subtype == "success":
             print(message.result)
 
@@ -636,7 +643,7 @@ async def main():
 asyncio.run(main())
 ```
 
-在 `MCP servers:` 行中，`github` 的 `status` 为 `connected` 确认令牌有效。如果 Claude Code 对服务器有 [缓存的工具列表](#connection-timing)，状态可以改为 `pending`，服务器在首次工具调用时连接。如果状态为 `failed` 或 `needs-auth`，在信任结果之前请参阅 [错误处理](#error-handling)，因为当服务器不可用时 Claude 可能会回退到内置工具。
+在 `MCP servers:` 行中，`github` 的 `status` 为 `connected` 确认令牌有效。如果 Claude Code 对服务器有 [缓存的工具列表](#connection-timing)，状态可能会显示为 `pending`。如果状态为 `failed` 或 `needs-auth`，在信任结果之前请参阅 [错误处理](#error-handling)，因为当服务器不可用时 Claude 可能会回退到内置工具。
 
 ### 查询数据库
 
@@ -665,13 +672,13 @@ export DATABASE_URL=postgresql://user:password@localhost:5432/mydb
 import { query } from "@anthropic-ai/claude-agent-sdk";
 
 for await (const message of query({
-  // Natural language query - Claude writes the SQL
+  // 自然语言查询 - Claude 编写 SQL
   prompt: "How many users signed up last week? Break it down by day.",
   options: {
     mcpServers: {
       postgres: {
         command: "npx",
-        // dbhub.toml sets readonly = true, so execute_sql rejects writes
+        // dbhub.toml 设置了 readonly = true，因此 execute_sql 会拒绝写入操作
         args: ["-y", "@bytebase/dbhub", "--config", "dbhub.toml"]
       }
     },
@@ -694,7 +701,7 @@ async def main():
         mcp_servers={
             "postgres": {
                 "command": "npx",
-                # dbhub.toml sets readonly = true, so execute_sql rejects writes
+                # dbhub.toml 设置了 readonly = true，因此 execute_sql 会拒绝写入操作
                 "args": [
                     "-y",
                     "@bytebase/dbhub",
@@ -706,7 +713,7 @@ async def main():
         allowed_tools=["mcp__postgres__execute_sql"],
     )
 
-    # Natural language query - Claude writes the SQL
+    # 自然语言查询 - Claude 编写 SQL
     async for message in query(
         prompt="How many users signed up last week? Break it down by day.",
         options=options,
@@ -722,12 +729,12 @@ asyncio.run(main())
 
 MCP 服务器可能因各种原因连接失败：服务器进程可能未安装、凭证可能无效，或远程服务器可能无法访问。
 
-Claude Code 在每个查询开始时发出一条 `system` 类型、子类型为 `init` 的消息。此消息包括每个 MCP 服务器的连接状态。`status` 字段可以是 `"pending"`、`"connected"`、`"failed"`、`"needs-auth"` 或 `"disabled"`。Claude Code 在 [首次转换连接等待](#connection-timing) 之后为在 `options.mcpServers` 中传递的服务器发出 init 消息，因此在等待时间内连接的服务器会显示 `"connected"`。
+Claude Code 在每个查询开始时发出一条 `system` 类型、子类型为 `init` 的消息。此消息包括每个 MCP 服务器的连接状态。`status` 字段可以是 `"pending"`、`"connected"`、`"failed"`、`"needs-auth"` 或 `"disabled"`。Claude Code 在 [首轮连接等待](#connection-timing) 之后为在 `options.mcpServers` 中传递的服务器发出 init 消息，因此在等待时间内连接的服务器会显示 `"connected"`。
 
 在 init 消息中，不要将 `"pending"` 本身视为失败。它可能意味着以下任何一种情况：
 
-* 服务器尚未连接。请参阅 [Claude Code 在首次转换前等待多长时间](#connection-timing)
-* 服务器的工具列表是 [从缓存提供的](#connection-timing)，连接在首次使用时建立
+* 服务器尚未连接。请参阅 [Claude Code 在首轮之前等待多长时间](#connection-timing)
+* 服务器的工具列表是 [从缓存提供的](#connection-timing)
 * 连接截止时间已过期。此类服务器根据时间报告 `"pending"` 或 `"failed"`
 
 检查 `"failed"` 或 `"needs-auth"` 以检测无法使用的服务器：
@@ -740,7 +747,7 @@ try {
     prompt: "Process data",
     options: {
       mcpServers: {
-        // Replace dataServer with your server configuration
+        // 将 dataServer 替换为您的服务器配置
         "data-processor": dataServer
       }
     }
@@ -760,12 +767,12 @@ try {
     }
   }
 } catch (error) {
-  // A single-shot query() throws after yielding an error result. If the
-  // failure was an error result, the error subtype branch above has
-  // already run; a failure to start or reach the Claude Code process
-  // yields no result message. MCP servers that fail to connect don't
-  // throw: use the status check above, and note that servers still
-  // "pending" at init need a later status check.
+  // 单次 query() 在产出错误结果后会抛出异常。如果
+  // 失败是错误结果，上面的错误子类型分支
+  // 已经执行；无法启动或无法连接到 Claude Code 进程时
+  // 不会产出结果消息。连接失败的 MCP 服务器不会
+  // 抛出异常：请使用上面的状态检查，并注意在 init 时仍处于
+  // "pending" 状态的服务器需要稍后再次检查状态。
   console.log(`Session ended with an error: ${error}`);
 }
 ```
@@ -776,7 +783,7 @@ from claude_agent_sdk import query, ClaudeAgentOptions, SystemMessage, ResultMes
 
 
 async def main():
-    # Replace data_server with your server configuration
+    # 将 data_server 替换为您的服务器配置
     options = ClaudeAgentOptions(mcp_servers={"data-processor": data_server})
 
     try:
@@ -797,19 +804,19 @@ async def main():
             ):
                 print("Execution failed")
     except Exception as error:
-        # A single-shot query() raises after yielding an error result. If the
-        # failure was an error result, the error subtype branch above has
-        # already run; a failure to start or reach the Claude Code process
-        # yields no result message. MCP servers that fail to connect don't
-        # raise: use the status check above, and note that servers still
-        # "pending" at init need a later status check.
+        # 单次 query() 在产出错误结果后会引发异常。如果
+        # 失败是错误结果，上面的错误子类型分支
+        # 已经执行；无法启动或无法连接到 Claude Code 进程时
+        # 不会产出结果消息。连接失败的 MCP 服务器不会
+        # 引发异常：请使用上面的状态检查，并注意在 init 时仍处于
+        # "pending" 状态的服务器需要稍后再次检查状态。
         print(f"Session ended with an error: {error}")
 
 
 asyncio.run(main())
 ```
 
-远程服务器的状态在报告 `"connected"` 后也可能会改变。当连接在会话中途断开时，Claude Code 会在 [重新连接](https://code.claude.com/docs/zh-CN/mcp.md#automatic-reconnection) 时将服务器移回 `"pending"`。之后在 TypeScript 中调用 `mcpServerStatus()`，或在 Python 中调用 [`ClaudeSDKClient.get_mcp_status()`](https://code.claude.com/docs/zh-CN/agent-sdk/python#methods)，可能会为您之前看到已连接的服务器报告 `"pending"`，而您这一方没有进行任何配置更改。
+远程服务器的状态在报告 `"connected"` 后也可能会改变。Claude Code 在[重新连接](https://code.claude.com/docs/zh-CN/mcp.md#automatic-reconnection)期间会将服务器移回 `"pending"`。之后在 TypeScript 中调用 `mcpServerStatus()`，或在 Python 中调用 [`ClaudeSDKClient.get_mcp_status()`](https://code.claude.com/docs/zh-CN/agent-sdk/python#methods)，可能会为您之前看到已连接的服务器报告 `"pending"`，而您这一方没有进行任何配置更改。
 
 在五次重新连接尝试失败后，服务器报告 `"failed"`，或在需要再次授权时报告 `"needs-auth"`。处于 `"failed"` 状态的 HTTP 或 SSE 服务器仍可能在您无需调用任何方法的情况下恢复为 `"connected"`，因为 Claude Code 在发生暂时性错误后会持续[在后台重试](https://code.claude.com/docs/zh-CN/mcp.md#mid-session-drops-of-a-remote-server)。要手动重试，请在 TypeScript 中调用 [`reconnectMcpServer()`](https://code.claude.com/docs/zh-CN/agent-sdk/typescript#methods) 或在 Python 中调用 [`ClaudeSDKClient.reconnect_mcp_server()`](https://code.claude.com/docs/zh-CN/agent-sdk/python#methods)。
 
@@ -900,7 +907,7 @@ SDK 应用与 Claude Code 相同的 MCP 输出限制。当不含图像内容的�
 ## 相关资源
 
 * **[自定义工具指南](https://code.claude.com/docs/zh-CN/agent-sdk/custom-tools.md)**：构建您自己的 MCP 服务器，在 SDK 应用程序中进程内运行
-* **[权限](https://code.claude.com/docs/zh-CN/agent-sdk/permissions.md)**：使用 `allowedTools` 和 `disallowedTools` 控制您的代理可以使用哪些 MCP 工具
+* **[权限](https://code.claude.com/docs/zh-CN/agent-sdk/permissions.md)**：使用 `allowedTools` 预先批准 MCP 工具，并使用 `disallowedTools` 拒绝它们
 * **[TypeScript SDK 参考](https://code.claude.com/docs/zh-CN/agent-sdk/typescript.md)**：完整的 API 参考，包括 MCP 配置选项
 * **[Python SDK 参考](https://code.claude.com/docs/zh-CN/agent-sdk/python.md)**：完整的 API 参考，包括 MCP 配置选项
 * **[MCP 服务器目录](https://github.com/modelcontextprotocol/servers)**：浏览可用的 MCP 服务器，用于数据库、API 等

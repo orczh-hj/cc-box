@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -22,12 +30,12 @@
 | 方法 | 下一个回合何时开始 | 停止条件 |
 | :- | :- | :- |
 | `/goal` | 前一个回合完成时，或在交互式会话中，[空闲检查](#background-work-defers-evaluation)或[自动重试](#other-errors-retry-or-pause-the-goal)到期时 | 模型确认条件已满足或判断其不可能，或回合因[你必须修复的错误](#errors-you-have-to-fix-clear-the-goal)而失败，或你运行[`/goal clear`](#clear-a-goal) |
-| [`/loop`](https://code.claude.com/docs/zh-CN/scheduled-tasks#run-a-prompt-repeatedly-with-%2Floop) | 时间间隔过去时 | 你停止它，或 Claude 决定工作完成 |
+| [`/loop`](https://code.claude.com/docs/zh-CN/scheduled-tasks#run-a-prompt-repeatedly-with-%2Floop) | 时间间隔过去时 | 您停止它，或[循环自行结束](https://code.claude.com/docs/zh-CN/scheduled-tasks.md#stop-a-loop) |
 | [Stop hook](https://code.claude.com/docs/zh-CN/hooks-guide.md#prompt-based-hooks) | 前一个回合完成时 | 你自己的脚本或提示决定 |
 
 `/goal` 和 Stop hook 都在每个回合后触发。`/goal` 是一个会话范围的快捷方式：你输入一个条件，它仅在当前会话中活跃。Stop hook 存在于你的设置文件中，适用于其范围内的每个会话，可以运行脚本进行确定性检查或运行提示进行模型评估的检查。
 
-[Auto mode](https://code.claude.com/docs/zh-CN/auto-mode-config.md) 本身在单个回合内批准工具调用，但不会启动新的回合。Claude 在判断工作完成时停止。`/goal` 添加了一个单独的评估器，在每个回合后检查你的条件，因此完成由一个新鲜的模型而不是执行工作的模型决定。这两者是互补的：auto mode 消除了每个工具的提示，`/goal` 消除了每个回合的提示。
+[自动模式](https://code.claude.com/docs/zh-CN/auto-mode-config.md)本身在单个回合内批准工具调用，但不会启动新的回合。Claude 在判断工作完成时停止。`/goal` 添加了一个单独的评估器，在每个回合后检查你的条件，因此完成由一个新鲜的模型而不是执行工作的模型决定。这两者是互补的：自动模式消除了每个工具的提示，`/goal` 消除了每个回合的提示。
 
 > [!TIP]
 >
@@ -47,7 +55,7 @@
 
 设置目标会立即启动一个回合，条件本身作为指令。你不需要发送单独的提示。当目标活跃时，`◎ /goal active` 指示器显示目标已运行多长时间。
 
-目标不会改变你的权限模式。要让目标回合无人值守地运行，请在[自动模式](https://code.claude.com/docs/zh-CN/auto-mode-config.md)中运行 `/goal`。在[手动模式](https://code.claude.com/docs/zh-CN/permission-modes.md)中，Claude 在进行工具调用前仍会询问，这些工具调用是你的设置不允许的，例如上面的测试命令。
+目标不会更改您的权限模式。要让目标轮次无人值守地运行，请在[自动模式](https://code.claude.com/docs/zh-CN/auto-mode-config.md)下运行 `/goal`。在 [Manual 模式](https://code.claude.com/docs/zh-CN/permission-modes.md)下，对于您的设置尚未允许的工具调用（例如上面的测试命令），Claude 仍会在执行前询问。
 
 当目标活跃时，记录显示评估器返回的每个判决，你可以按 Ctrl+O 查看其背后的原因。状态视图也显示最近的原因，所以你可以看到 Claude 接下来要朝着什么工作。
 
@@ -63,7 +71,7 @@
 
 条件最多可以是 4,000 个字符。
 
-要限制目标运行的时间，在条件中包含一个回合或时间子句，例如 `or stop after 20 turns`。Claude 每个回合都会针对该子句报告进度，评估器从对话中判断它。
+要限制目标运行的时间，请在条件中包含一个轮次或时间子句，例如 `or stop after 20 turns`。
 
 ### 检查状态
 
@@ -83,7 +91,7 @@
 
 回合计数和最近的原因在第一次评估运行后出现。
 
-如果没有活跃的目标，但在会话早期实现了一个目标，状态显示已实现的条件及其持续时间、回合计数和令牌支出。
+如果当前没有活跃的目标，但此前在本会话中有一个目标已实现或[因其自身的停止规则而结束](#when-a-goal-ends-at-a-limit-in-its-condition)，终端中的状态会显示该目标的条件。您还会看到它是如何结束的，以及其持续时间、轮次计数和输出 token 数。
 
 ### 清除目标
 
@@ -99,16 +107,18 @@ Claude 打印 `Goal cleared:` 后跟条件以确认，或如果没有活跃的�
 
 ### 使用活跃目标恢复
 
-当你恢复会话时，Claude Code 会恢复在会话结束时仍然活跃的目标。Claude Code 在每个恢复路由上恢复它：`--continue`、`--resume` 带有会话 ID、名称或[记录文件路径](https://code.claude.com/docs/zh-CN/sessions.md#resume-a-session)，以及[会话选择器](https://code.claude.com/docs/zh-CN/sessions.md#use-the-session-picker)。在 v2.1.239 之前，Claude Code 在除了 `claude --resume` 选择器之外的每个路由上恢复目标。
+当您使用 `--continue`、`--resume` 或[会话选择器](https://code.claude.com/docs/zh-CN/sessions.md#use-the-session-picker)[恢复会话](https://code.claude.com/docs/zh-CN/sessions.md#resume-a-session)时，会话结束时仍然活跃的目标会随之恢复。从 `claude --resume` 选择器恢复需要 Claude Code v2.1.239 或更高版本。
 
-Claude Code 保留条件但重置回合计数、计时器和令牌支出基线。它不会恢复已经实现或清除的目标。
+目标的轮次计数和计时器会重置。
 
 ### 非交互式运行
 
-`/goal` 在[非交互式模式](https://code.claude.com/docs/zh-CN/headless.md)、[桌面应用](https://code.claude.com/docs/zh-CN/desktop.md)中工作，并通过[远程控制](https://code.claude.com/docs/zh-CN/remote-control.md)工作。使用 `-p` 设置目标会在单个调用中运行循环至完成：
+`/goal` 可在[非交互模式](https://code.claude.com/docs/zh-CN/headless.md)、[桌面应用](https://code.claude.com/docs/zh-CN/desktop.md)中使用，也可通过 [Remote Control](https://code.claude.com/docs/zh-CN/remote-control.md) 使用。
+
+要在单次调用中运行目标的循环，请像以下命令一样使用 `-p` 标志，该命令添加了[自动模式](https://code.claude.com/docs/zh-CN/permission-modes.md#eliminate-prompts-with-auto-mode)，以便 Claude 可以编辑文件：
 
 ```bash theme={null}
-claude -p "/goal CHANGELOG.md has an entry for every PR merged this week"
+claude -p "/goal CHANGELOG.md has an entry for every PR merged this week" --permission-mode auto
 ```
 
 使用默认文本输出时，Claude 的最终回复会在循环结束时打印，因此运行许多轮次的目标可能看起来卡住了。添加 `--output-format stream-json --verbose` 以在循环运行时输出每条消息。
@@ -120,10 +130,14 @@ claude -p "/goal CHANGELOG.md has an entry for every PR merged this week"
 `/goal` 是会话范围的[基于提示词的 Stop hook](https://code.claude.com/docs/zh-CN/hooks.md#prompt-based-hooks)的包装器。每次 Claude 完成一个轮次时，Claude Code 会将条件和到目前为止的对话发送到您配置的[小型快速模型](https://code.claude.com/docs/zh-CN/model-config.md)。该模型返回三个判决之一，每个都带有简短的原因：
 
 * **尚未满足**：Claude 继续工作，并将原因作为下一个回合的指导。
-* **已满足**：Claude Code 清除目标并在记录中记录一个已实现的条目。
+* **已满足**：Claude Code 清除目标，并在会话记录中记录目标已实现，或记录目标[因其条件中的限制而结束](#when-a-goal-ends-at-a-limit-in-its-condition)。
 * **不可能**：评估器判断该条件永远无法满足。Claude Code 清除目标并在记录中记录一个失败的条目以及原因。你不需要自己清除它。
 
-如果 Claude 持续回答评估器而没有取得进展（连续多个回合没有工具使用），Claude Code 会停止循环，打印警告，并将控制权返回给你，目标仍然设置。评估在你的下一个提示后恢复。[hooks 指南](https://code.claude.com/docs/zh-CN/hooks-guide.md#stop-hook-hits-the-block-cap)解释了底层机制。
+如果 Claude 连续多个轮次回答评估器而没有使用工具，Claude Code 会停止循环，并将控制权返回给您，目标仍然保持设置。评估在您的下一个提示词后恢复。[hooks 指南](https://code.claude.com/docs/zh-CN/hooks-guide.md#stop-hook-hits-the-block-cap)解释了底层机制。
+
+### 当目标因其条件中的限制而结束时
+
+如果您在终端中看到 `Goal ended by its own stop rule`，说明目标达到了其[条件](#write-an-effective-condition)中的某个限制或退出条件，例如 `or stop after 20 turns`。工作可能尚未完成，因此请阅读该消息下方的原因，了解还剩下哪些内容。要让 Claude 继续，请使用新的限制[再次设置目标](#set-a-goal)。
 
 ### 当一个回合失败时
 
@@ -131,9 +145,10 @@ claude -p "/goal CHANGELOG.md has an entry for every PR merged this week"
 
 #### 你必须修复的错误会清除目标
 
-如果一个回合因为一个在你修复之前不会清除的错误而失败，Claude Code 会清除目标并打印一个警告，说明原因。警告以 `Goal cleared after an unrecoverable error` 开头，以 `Run /goal again to continue` 结尾。修复原因，然后使用 `/goal <condition>` [再次设置目标](#set-a-goal)。四种失败会清除目标：
+如果一个轮次因为一个在您修复之前不会清除的错误而失败，Claude Code 会清除目标并打印一个警告，说明原因。警告以 `Goal cleared after an unrecoverable error` 开头，以 `Run /goal again to continue` 结尾。修复原因，然后使用 `/goal <condition>` [再次设置目标](#set-a-goal)。会清除目标的失败包括：
 
 * 身份验证失败，当 Claude Code 管理自己的凭证时。当主机为你管理凭证时，例如桌面应用或[云会话](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md)，Claude Code 会保持目标活跃，因为主机会自动恢复访问权限。
+* 磁盘空间已满，导致 Claude Code 无法续期您的 claude.ai 登录，当 Claude Code 管理自己的凭据时。警告会显示 `(disk full)`。[释放存放 Claude Code 配置目录的磁盘上的空间](https://code.claude.com/docs/zh-CN/errors.md#could-not-refresh-your-login-disk-full)。
 * 信用余额耗尽
 * 一个[自动压缩](https://code.claude.com/docs/zh-CN/model-config.md#set-the-auto-compact-window)无法清除的上下文溢出
 * 一个不可用的模型
@@ -143,7 +158,7 @@ claude -p "/goal CHANGELOG.md has an entry for every PR merged this week"
 在任何其他失败之后，目标保持设置。在 Claude Code v2.1.269 或更高版本的交互式会话中，Claude Code 也会打印一行说明原因，并自动重试或等待你：
 
 * **重试**：在倾向于自行清除的失败之后，例如服务器过载或连接断开，一个以 `Goal still active` 开头的通知显示下一次尝试之前的等待时间。在三次自动重试之后，目标会暂停。
-* **暂停**：在重试只会重复的失败之后，例如 API 速率限制、claude.ai [使用限制](https://code.claude.com/docs/zh-CN/errors.md#youve-hit-your-session-limit)或结束回合的 hook，一个以 `Goal paused` 开头的通知说明原因。如果会话[在使用限制重置时等待自动继续](https://code.claude.com/docs/zh-CN/interactive-mode.md#wait-for-a-usage-limit-to-reset)，Claude 会在那时恢复朝着目标的工作。
+* **暂停**：在重试只会重复的失败之后，例如 API 速率限制、claude.ai [用量限制](https://code.claude.com/docs/zh-CN/errors.md#youve-hit-your-session-limit)或结束回合的 hook，一个以 `Goal paused` 开头的通知说明原因。如果会话[在用量限制重置时等待自动继续](https://code.claude.com/docs/zh-CN/interactive-mode.md#wait-for-a-usage-limit-to-reset)，Claude 会在那时恢复朝着目标的工作。
 
 随时发送消息以立即开始下一个回合。要关闭自动重试，请将 [`CLAUDE_CODE_GOAL_CHECKIN_MINUTES`](https://code.claude.com/docs/zh-CN/env-vars) 设置为 `0`，这也会关闭[检查](#background-work-defers-evaluation)。
 
@@ -174,15 +189,15 @@ claude -p "/goal CHANGELOG.md has an entry for every PR merged this week"
 
 > [!NOTE]
 >
-> 评估令牌在为你的提供商配置的小型快速模型上计费，与主回合支出相比通常可以忽略不计。
+> 评估 token 在主轮次支出之外单独计费。
 
 ## 要求
 
-Claude Code 在与 [设置文件中的 hooks 相同的工作区信任规则](https://code.claude.com/docs/zh-CN/permissions.md#what-runs-before-you-trust-a-folder)下提供 `/goal`，因为评估器是 hooks 系统的一部分。当 [`disableAllHooks`](https://code.claude.com/docs/zh-CN/hooks#disable-or-remove-hooks) 为 `true`（在应用设置优先级后）或当在托管设置中设置了 [`allowManagedHooksOnly`](https://code.claude.com/docs/zh-CN/settings-reference#allowmanagedhooksonly) 时，`/goal` 也不可用。在每种情况下，该命令会告诉你原因，而不是默默地什么都不做。
+Claude Code 在与 [设置文件中的 hooks 相同的工作区信任规则](https://code.claude.com/docs/zh-CN/permissions.md#what-runs-before-you-trust-a-folder)下提供 `/goal`，因为评估器是 hooks 系统的一部分。当 [`disableAllHooks`](https://code.claude.com/docs/zh-CN/hooks#disable-or-remove-hooks) 为 `true`（在应用设置优先级后）或当在托管设置中设置了 [`allowManagedHooksOnly`](https://code.claude.com/docs/zh-CN/settings-reference#allowmanagedhooksonly) 时，`/goal` 也不可用。
 
 ## 另请参阅
 
 * [使用 `/loop` 重复运行提示](https://code.claude.com/docs/zh-CN/scheduled-tasks#run-a-prompt-repeatedly-with-%2Floop)：按时间间隔重新运行，而不是直到条件满足
-* [基于提示的 hooks](https://code.claude.com/docs/zh-CN/hooks-guide.md#prompt-based-hooks)：当你需要自定义评估逻辑时编写你自己的 Stop hook
+* [基于提示词的 hook](https://code.claude.com/docs/zh-CN/hooks-guide.md#prompt-based-hooks)：当你需要自定义评估逻辑时编写你自己的 Stop hook
 * [自动模式](https://code.claude.com/docs/zh-CN/auto-mode-config.md)：自动批准工具调用，以便每个目标回合无人值守运行
 * [调度比较](https://code.claude.com/docs/zh-CN/scheduled-tasks.md#compare-scheduling-options)：独立于任何打开的会话按计划运行工作

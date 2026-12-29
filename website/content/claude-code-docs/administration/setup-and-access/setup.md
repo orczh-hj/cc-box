@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -26,12 +34,13 @@ Claude Code 在以下平台和配置上运行：
 ### 其他依赖项
 
 * **ripgrep**：通常包含在 Claude Code 中。如果搜索失败，请参阅[搜索故障排除](https://code.claude.com/docs/zh-CN/troubleshooting.md#search-and-discovery-issues)。
+* **Git**：可选。如果已安装 git，[`claude plugin eval`](https://code.claude.com/docs/zh-CN/plugin-evals#requirements) 需要 2.31 或更高版本。从 macOS、Linux 或 WSL [将本地仓库上传到云端会话](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md#send-local-repositories-without-github)需要 git 2.31 或更高版本。运行 `git --version` 查看您的版本。
 
 ## 安装 Claude Code
 
 > [!TIP]
 >
-> 更喜欢图形界面？[桌面应用](https://code.claude.com/docs/zh-CN/desktop-quickstart.md)让您无需使用终端即可使用 Claude Code。下载适用于 [macOS](https://claude.ai/api/desktop/darwin/universal/dmg/latest/redirect?utm_source=claude_code\&utm_medium=docs)、[Windows](https://claude.com/download?utm_source=claude_code\&utm_medium=docs) 或 [Linux](https://code.claude.com/docs/zh-CN/desktop-linux.md) 的版本。
+> 更喜欢图形界面？[桌面应用](https://code.claude.com/docs/zh-CN/desktop-quickstart.md)让您无需使用终端即可使用 Claude Code。下载适用于 [macOS](https://claude.ai/claude-code/desktop-download?platform=mac\&utm_source=claude_code\&utm_medium=docs)、[Windows](https://claude.ai/claude-code/desktop-download?platform=win\&utm_source=claude_code\&utm_medium=docs) 或 [Linux](https://code.claude.com/docs/zh-CN/desktop-linux.md) 的版本。
 
 要安装 Claude Code，请打开终端并运行适用于您的系统的命令。如果您之前没有使用过终端，[终端指南](https://code.claude.com/docs/zh-CN/terminal-guide)会展示如何打开终端并粘贴命令。
 
@@ -140,30 +149,12 @@ Claude Code 在您的终端中打开一个交互式会话。
 
 ### Alpine Linux 和基于 musl 的发行版
 
-在 Alpine 和其他 musl/uClibc 基础发行版上安装 Claude Code 需要 `bash` 和 `curl` 用于安装命令，以及 `libgcc`、`libstdc++` 和 `ripgrep` 用于运行时。Alpine 默认不包含 `bash` 或 `curl`，因此在您安装它们之前，文档中的安装命令会失败并显示 `not found` 错误。使用您的发行版的包管理器安装这些包，然后设置 `USE_BUILTIN_RIPGREP=0`。
+在 Alpine 和其他基于 musl 的发行版上，[安装命令](#install-claude-code)需要 `bash` 和 `curl`，而 Claude Code 本身需要 `bash` 或 `zsh`。Alpine 默认不包含 `bash` 或 `curl`，因此在您安装它们之前，文档中的安装命令会失败并显示 `not found` 错误。
 
 此示例在 Alpine 上安装所需的包：
 
 ```bash theme={null}
-apk add bash curl libgcc libstdc++ ripgrep
-```
-
-在 Alpine 上，`ripgrep` 位于社区存储库中。如果 `apk` 报告该包缺失，请将社区存储库添加到 `/etc/apk/repositories`，使用您的 Alpine 版本：
-
-```bash theme={null}
-echo "https://dl-cdn.alpinelinux.org/alpine/v3.22/community" >> /etc/apk/repositories
-```
-
-运行 `apk update` 以刷新包索引，然后重试 `apk add` 命令。
-
-然后在您的 [`settings.json`](https://code.claude.com/docs/zh-CN/settings-reference#all-settings) 文件中将 `USE_BUILTIN_RIPGREP` 设置为 `0`：
-
-```json theme={null}
-{
-  "env": {
-    "USE_BUILTIN_RIPGREP": "0"
-  }
-}
+apk add bash curl
 ```
 
 ## 验证您的安装
@@ -202,17 +193,11 @@ Claude Code 在启动时和运行时定期检查更新。更新在后台下载�
 
 在您的 shell 中运行 `claude doctor`，以查看 Claude Code 记录的最近一次更新尝试的结果。在原生安装上，如果它报告尝试失败，请参阅[会话页脚中的 `Auto-update failed`](https://code.claude.com/docs/zh-CN/troubleshoot-install#auto-update-failed)，了解后续操作。
 
-在 macOS 和 Linux 上，原生安装程序将启动器作为 `~/.local/bin/claude` 处的符号链接管理到 `~/.local/share/claude/versions/`。如果您将该启动器替换为您自己的脚本或符号链接，自动更新和 `claude update` 会将其保留在原位：新版本仍然安装在 `versions/` 目录下，您的启动器决定运行哪个版本。
-
-使用自定义启动器，Claude Code 也会在磁盘上保留每个已安装的版本，因为它无法判断启动器需要哪个版本。`claude doctor` 报告原生安装程序未创建的启动器。
-
-要让 Claude Code 再次管理启动器，请删除 `~/.local/bin/claude` 并运行 `claude update`。
-
 如果 npm 全局安装因为 npm 全局目录不可写而无法自动更新，Claude Code 会在启动时显示一次性通知，`claude doctor` 会列出可用的修复。有关详细信息，请参阅[安装期间的权限错误](https://code.claude.com/docs/zh-CN/troubleshoot-install.md#permission-errors-during-installation)。
 
 > [!NOTE]
 >
-> Homebrew、WinGet、apt、dnf 和 apk 安装默认不会自动更新；请参阅下文以选择加入 Homebrew 和 WinGet。要手动升级 Homebrew，请运行 `brew upgrade claude-code` 或 `brew upgrade claude-code@latest`，具体取决于您安装的 cask。对于 WinGet，请运行 `winget upgrade Anthropic.ClaudeCode`。对于 Linux 包管理器，请参阅[使用 Linux 包管理器安装](#install-with-linux-package-managers)中的升级命令。
+> Homebrew、WinGet、apt、dnf 和 apk 安装默认不会自动更新；如需为 Homebrew 和 WinGet 启用自动更新，请参阅下文。要手动升级 Homebrew，请运行 `brew upgrade claude-code` 或 `brew upgrade claude-code@latest`，具体取决于您安装的 cask。对于 WinGet，请运行 `winget upgrade Anthropic.ClaudeCode`。对于 Linux 包管理器，请参阅[使用 Linux 包管理器安装](#install-with-linux-package-managers)中的升级命令。
 >
 > 要让 Claude Code 在 Homebrew 或 WinGet 上为您运行升级命令，请将 [`CLAUDE_CODE_PACKAGE_MANAGER_AUTO_UPDATE`](https://code.claude.com/docs/zh-CN/env-vars) 设置为 `1`。Claude Code 随后会在新版本可用时在后台运行升级，并在成功时显示重启提示。升级仅针对 Claude Code 包，不会影响您已安装的其他软件。
 >
@@ -222,6 +207,32 @@ Claude Code 在启动时和运行时定期检查更新。更新在后台下载�
 >
 > Homebrew 在升级后会在磁盘上保留旧版本。定期运行 `brew cleanup` 以回收磁盘空间。
 
+#### 自定义启动器
+
+在 macOS 和 Linux 上，原生安装程序将 `~/.local/bin/claude` 处的启动器作为指向 `~/.local/share/claude/versions/` 的符号链接进行管理。如果您将其替换为自己的脚本，该脚本在自动更新和 `claude update` 期间会保留在原位。新版本仍会安装在 `versions/` 下，但您会继续运行启动器所启动的那个版本。
+
+使用自定义启动器时，Claude Code 还会在磁盘上保留每个已安装的版本，因为它无法判断启动器需要哪个版本。`claude doctor` 会报告该启动器 `was not created by the native installer`。
+
+#### 恢复托管启动器
+
+要让 Claude Code 再次管理 `~/.local/bin/claude`，请将您的自定义启动器替换为指向某个已安装版本的符号链接：
+
+1. 如果您想保留自己的启动器，请将 `~/.local/bin/claude` 复制到其他文件夹。第 3 步会覆盖它。
+
+2. 在您的 shell 中，列出已安装的版本：
+
+   ```bash theme={null}
+   ls ~/.local/share/claude/versions/
+   ```
+
+3. 创建符号链接。将 `VERSION` 替换为列表中的某个版本号。
+
+   ```bash theme={null}
+   ln -sfn ~/.local/share/claude/versions/VERSION ~/.local/bin/claude
+   ```
+
+4. 运行 `claude doctor`，并确认启动器警告已消失。
+
 ### 配置发布渠道
 
 使用 `autoUpdatesChannel` 设置控制 Claude Code 为自动更新和 `claude update` 遵循的发布渠道：
@@ -229,13 +240,15 @@ Claude Code 在启动时和运行时定期检查更新。更新在后台下载�
 * `"latest"`，默认值：在新功能发布后立即接收
 * `"stable"`：使用通常约一周前的版本，跳过有重大回归的发布
 
-通过 `/config` → **自动更新渠道**配置此项，或将其添加到您的 [settings.json 文件](https://code.claude.com/docs/zh-CN/settings.md)：
+可以通过 `/config` → **Auto-update channel** 进行配置，或将其添加到您的 [settings.json 文件](https://code.claude.com/docs/zh-CN/settings.md)中：
 
 ```json theme={null}
 {
   "autoUpdatesChannel": "stable"
 }
 ```
+
+如果您选择 stable 渠道，原生安装可能会降级到比您当前版本更旧的版本。为避免降级，请同时[固定最低版本](#pin-a-minimum-version)。
 
 新发布的模型可能需要比 stable 渠道所提供版本更新的 Claude Code 版本。要立即运行该模型，请切换到 latest 渠道。
 
@@ -247,22 +260,29 @@ Homebrew 安装通过 cask 名称而不是此设置来选择渠道：`claude-cod
 
 ### 固定最低版本
 
-`minimumVersion` 设置建立了一个下限。后台自动更新和 `claude update` 拒绝安装低于此值的任何版本，因此如果您已经在较新的 `"latest"` 构建上，切换到 `"stable"` 渠道不会降级您。
+要将原生安装切换到 `"stable"` [发布渠道](#configure-release-channel)而不降级，请将 [`minimumVersion`](https://code.claude.com/docs/zh-CN/settings-reference#minimumversion) 设置为您正在运行的版本。后台自动更新和 `claude update` 会拒绝安装低于该最低版本的任何版本。
 
-通过 `/config` 从 `"latest"` 切换到 `"stable"` 会提示您选择保留当前版本或允许降级。选择保留会将 `minimumVersion` 设置为该版本。切换回 `"latest"` 会清除它。
+您可以在 `/config` 中设置最低版本，让 Claude Code 自动填入您的当前版本；也可以在设置文件中自行输入版本号：
 
-将其添加到您的 [settings.json 文件](https://code.claude.com/docs/zh-CN/settings.md)以显式固定下限：
+* **在 `/config` 中**：将 **Auto-update channel** 切换为 stable，然后选择保留当前版本的选项。如果您在 `/config` 中切换回 latest，Claude Code 会清除该最低版本。
+* **在您的[设置文件](https://code.claude.com/docs/zh-CN/settings.md)中**：在您的 shell 中运行 `claude --version`，并将 `minimumVersion` 设置为输出开头的版本号。在同一次编辑中，将 `autoUpdatesChannel` 设置为 `"stable"`。
+
+以下 `~/.claude/settings.json` 会将版本为 2.1.323 的安装切换到 stable：
 
 ```json theme={null}
 {
   "autoUpdatesChannel": "stable",
-  "minimumVersion": "2.1.100"
+  "minimumVersion": "2.1.323"
 }
 ```
 
-在[托管设置](https://code.claude.com/docs/zh-CN/managed-settings.md)中，这会强制执行用户和项目设置无法覆盖的组织范围最低版本。
+该安装会保持在 2.1.323，直到 stable 渠道提供更新的版本。
 
-`minimumVersion` 固定仅约束更新。要使 Claude Code 拒绝在版本范围外启动，请改为使用托管设置 `requiredMinimumVersion` 和 `requiredMaximumVersion`。更新也会遵守 `requiredMaximumVersion` 上限。请参阅 [`requiredMinimumVersion`](https://code.claude.com/docs/zh-CN/settings-reference#requiredminimumversion) 和 [`requiredMaximumVersion`](https://code.claude.com/docs/zh-CN/settings-reference#requiredmaximumversion)。
+#### 为您的组织设置版本限制
+
+在[托管设置](https://code.claude.com/docs/zh-CN/managed-settings.md)中，`minimumVersion` 会强制执行用户和项目设置无法覆盖的组织范围最低版本。
+
+`minimumVersion` 固定仅约束更新。要使 Claude Code 拒绝在版本范围外启动，请改为使用托管设置 `requiredMinimumVersion` 和 `requiredMaximumVersion`。请参阅 [`requiredMinimumVersion`](https://code.claude.com/docs/zh-CN/settings-reference#requiredminimumversion) 和 [`requiredMaximumVersion`](https://code.claude.com/docs/zh-CN/settings-reference#requiredmaximumversion)。
 
 ### 禁用自动更新
 
@@ -288,11 +308,11 @@ Homebrew 安装通过 cask 名称而不是此设置来选择渠道：`claude-cod
 claude update
 ```
 
-当更新安装时，该命令报告 `Successfully updated from <old version> to version <new version>`。如果您已经在最新版本上，它报告 `Claude Code is up to date (<version>)`。由 Homebrew、WinGet 或 apk 管理的安装改为报告 `Claude is up to date!`。
+当更新安装时，该命令会输出一行以 `to version <new version>` 结尾的内容。如果您已经在最新版本上，它报告 `Claude Code is up to date (<version>)`。由 Homebrew、WinGet 或 apk 管理的安装改为报告 `Claude is up to date!`。
 
 ## 高级安装选项
 
-这些选项用于版本固定、Linux 包管理器、npm、网络存储和验证二进制完整性。
+这些选项用于安装特定版本、使用 Linux 包管理器、npm、网络存储以及验证二进制完整性。
 
 ### 安装特定版本
 
@@ -388,7 +408,7 @@ Claude Code 发布已签名的 apt、dnf 和 apk 存储库。每个存储库提�
 > gpg --show-keys /etc/apt/keyrings/claude-code.asc
 > ```
 >
-> gpg 打印的指纹应该是 `31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE`。如果 gpg 报告文件无法打开或不包含有效的 OpenPGP 数据，则下载失败或返回了错误的内容：确认您的网络可以到达 `downloads.claude.ai`，然后重新运行下载命令。
+> gpg 打印的唯一指纹应该是 `31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE`。如果 gpg 报告文件无法打开或不包含有效的 OpenPGP 数据，则下载失败或返回了错误的内容。确认您的网络可以到达 `downloads.claude.ai`，然后重新运行下载命令。
 >
 > 在 `stable` 渠道上注册存储库并安装：
 >
@@ -442,7 +462,7 @@ Claude Code 发布已签名的 apt、dnf 和 apk 存储库。每个存储库提�
 > wget -O /etc/apk/keys/claude-code.rsa.pub \
 >   https://downloads.claude.ai/keys/claude-code.rsa.pub
 > echo "https://downloads.claude.ai/claude-code/apk/stable" >> /etc/apk/repositories
-> apk add claude-code
+> apk add bash claude-code
 > ```
 >
 > 要切换到 `latest` 渠道，删除 `stable` 存储库行并添加 `latest` 存储库：
@@ -462,10 +482,10 @@ Claude Code 发布已签名的 apt、dnf 和 apk 存储库。每个存储库提�
 >
 > 如果在您的 shell 中 `npm --version` 打印的版本以 `12` 开头，请改为按照[修复 npm 12 安装](https://code.claude.com/docs/zh-CN/troubleshoot-install.md#fix-an-npm-12-install)进行操作。不要使用 `sudo` 安装。Claude Code 在自我更新时运行 npm 不使用 `sudo`，因此需要 `sudo` 的安装无法自动更新。
 
-您也可以将 Claude Code 安装为全局 npm 包。npm 包需要 [Node.js 22 或更高版本](https://nodejs.org/en/download)。在较旧的 Node.js 版本上，npm 在安装期间打印 `EBADENGINE` 警告而不是失败；安装完成，`claude` 仍然运行，因为该包下载了在运行时不使用您的 Node.js 的原生二进制文件。
+您也可以将 Claude Code 安装为全局 npm 包。npm 包需要 [Node.js 18 或更高版本](https://nodejs.org/en/download)。在较旧的 Node.js 版本上，npm 默认会打印 `EBADENGINE` 警告并完成安装。
 
 ```bash theme={null}
-npm install -g @anthropic-ai/claude-code
+npm install -g @anthropic-ai/claude-code@latest
 ```
 
 npm 包安装与独立安装程序相同的原生二进制文件。npm 通过每个平台的可选依赖项（如 `@anthropic-ai/claude-code-darwin-arm64`）拉取二进制文件，并通过 postinstall 步骤将其链接到位。已安装的 `claude` 二进制文件本身不调用 Node。
@@ -489,7 +509,9 @@ npm 包安装与独立安装程序相同的原生二进制文件。npm 通过每
 * **仅在没有任何机器可能仍在运行旧版本时才删除它**：一台机器无法看到其他机器上运行的进程，因此在删除之前检查正在运行的进程是不够的。
 * **关闭 Claude Code 自身的更新**：设置 [`DISABLE_UPDATES`](https://code.claude.com/docs/zh-CN/env-vars)，并使用您自己的工具安装新版本。否则，一台机器上 npm 安装的自动更新会执行相同的原地升级，从而删除其他机器上的会话正在运行的二进制文件。仅设置 `DISABLE_AUTOUPDATER` 是不够的，因为用户仍然可以运行 `claude update` 和 `claude install`。请参阅[禁用自动更新](#disable-auto-updates)。
 
-原生安装程序会自行从 `~/.local/share/claude/versions/` 中删除旧版本，当该目录位于共享存储上时，这一点尤为重要。除了启动器指向的版本以及同一台机器上的会话正在运行的任何版本之外，它会保留最新的两个版本并删除其余版本。另一台机器上正在运行已删除版本的会话将失去其二进制文件。使用[自定义启动器](#auto-updates)时，Claude Code 会保留所有已安装的版本，并由您自行负责清理。
+原生安装程序会自行从 `~/.local/share/claude/versions/` 中删除旧版本，当该目录位于共享存储上时，这一点尤为重要。除了启动器指向的版本以及同一台机器上的会话正在运行的任何版本之外，它会保留最新的两个版本，并可能删除其余版本。
+
+另一台机器上正在运行已删除版本的会话将失去其二进制文件。使用[自定义启动器](#custom-launchers)时，Claude Code 会保留所有已安装的版本，并由您自行负责清理。
 
 ### 二进制完整性和代码签名
 
@@ -535,12 +557,12 @@ curl -fsSLO "$REPO/$VERSION/manifest.json.sig"
 针对清单验证分离的签名。
 
 ```bash theme={null}
-gpg --verify manifest.json.sig manifest.json
+gpg --with-fingerprint --verify manifest.json.sig manifest.json
 ```
 
-有效的结果报告 `Good signature from "Anthropic Claude Code Release Signing <security@anthropic.com>"`。
+有效的结果报告 `Good signature from "Anthropic Claude Code Release Signing <security@anthropic.com>"`。在默认设置下，`gpg` 还会为新导入的密钥打印 `WARNING: This key is not certified with a trusted signature!`。这是预期的。`Good signature` 行确认密码学检查通过。
 
-`gpg` 也会为任何新导入的密钥打印 `WARNING: This key is not certified with a trusted signature!`。这是预期的。`Good signature` 行确认密码学检查通过。第 1 步中的指纹比较确认密钥本身是真实的。
+要确认清单由 Anthropic 的密钥签名，请将输出末尾的 `Primary key fingerprint` 行与本页第 1 步中列出的指纹进行比较。如果两者匹配且输出中没有 `BAD signature`，请继续执行第 4 步。否则，请勿使用此清单。
 
 **4. 根据清单检查二进制文件**
 
@@ -575,6 +597,15 @@ gpg --verify manifest.json.sig manifest.json
 * **macOS**：由"Anthropic PBC"签名并由 Apple 公证。使用 `codesign --verify --verbose ./claude` 验证。
 * **Windows**：由"Anthropic, PBC"签名。使用 `Get-AuthenticodeSignature .\claude.exe` 验证。
 * **Linux**：二进制文件不单独进行代码签名。如果您直接从 `claude-code-releases` 存储桶下载或使用原生安装程序，请使用上面的清单签名验证完整性。如果您使用 [apt、dnf 或 apk](#install-with-linux-package-managers) 安装，您的包管理器会使用存储库签名密钥自动验证签名。
+
+#### 在 macOS 端点安全软件中将 Claude Code 加入允许列表
+
+如果 macOS 上的端点安全软件阻止了 Claude Code，请按其 Team ID 和签名标识符将其加入允许列表，这样您的允许列表规则在更新后仍能继续匹配。Claude Code CLI 以及 [VS Code 扩展](https://code.claude.com/docs/zh-CN/vs-code.md)中捆绑的二进制文件都使用以下值签名：
+
+* **Team ID**：`Q6L2SF6YDW`，Claude Desktop 等其他 Anthropic 应用也使用此值
+* **签名标识符**：`com.anthropic.claude-code`
+
+如果您的规则匹配的是文件哈希或确切路径，更新可能会使其失效。每个发布都有新的哈希，并且原生安装程序、Homebrew 和 VS Code 扩展会将每个版本的二进制文件放在新的路径下。
 
 ## 卸载 Claude Code
 
@@ -660,7 +691,7 @@ npm uninstall -g @anthropic-ai/claude-code
 >
 > 删除配置文件将删除您的所有设置、允许的工具、MCP 服务器配置和会话历史记录。
 
-VS Code 扩展、JetBrains 插件和桌面应用也会写入 `~/.claude/`。如果其中任何一个仍然安装，下次运行时目录会被重新创建。要完全删除 Claude Code，请在删除这些文件之前卸载 [VS Code 扩展](https://code.claude.com/docs/zh-CN/vs-code.md#uninstall-the-extension)、JetBrains 插件和桌面应用。
+VS Code 扩展、JetBrains 插件和桌面应用也会写入 `~/.claude/`。如果其中任何一个仍然安装，下次运行时目录会被重新创建。要完全删除 Claude Code，请在删除这些文件之前卸载 [VS Code 扩展](https://code.claude.com/docs/zh-CN/vs-code-settings.md#uninstall-the-extension)、JetBrains 插件和桌面应用。
 
 要删除 Claude Code 设置和缓存数据：
 
@@ -679,11 +710,11 @@ VS Code 扩展、JetBrains 插件和桌面应用也会写入 `~/.claude/`。如�
 > [tab] Windows PowerShell
 >
 > ```powershell theme={null}
-> # 删除用户设置和状态
+> # Remove user settings and state
 > Remove-Item -Path "$env:USERPROFILE\.claude" -Recurse -Force
 > Remove-Item -Path "$env:USERPROFILE\.claude.json" -Force
 >
-> # 删除特定于项目的设置（从您的项目目录运行）
+> # Remove project-specific settings (run from your project directory)
 > Remove-Item -Path ".claude" -Recurse -Force
 > Remove-Item -Path ".mcp.json" -Force
 > ```

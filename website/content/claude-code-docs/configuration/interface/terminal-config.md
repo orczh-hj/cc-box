@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -6,13 +14,13 @@
 
 > 修复 Shift+Enter 以插入新行、在 Claude 完成时获得终端铃声、配置 tmux、匹配颜色主题，以及在 Claude Code CLI 中启用 Vim 模式。
 
-Claude Code 可以在任何终端中工作，无需配置。此页面适用于某些特定功能的行为不符合您预期的情况。在下方找到您的症状。如果一切都已按预期工作，您不需要此页面。
+Claude Code 可以在任何终端中工作，无需配置。此页面适用于某些特定功能的行为不符合您预期的情况。在下方找到您的症状。
 
 * [Shift+Enter 提交而不是插入新行](#enter-multiline-prompts)
 * [macOS 上的 Option 键快捷键无效](#enable-option-key-shortcuts-on-macos)
 * [Claude 完成时没有声音或警报](#get-a-terminal-bell-or-notification)
 * [您在 tmux 内运行 Claude Code](#configure-tmux)
-* [Windows 上的退格键删除整个单词](#fix-backspace-deleting-a-whole-word-on-windows)
+* [Windows 上的 Backspace 键删除整个单词](#fix-backspace-deleting-a-whole-word-on-windows)
 * [显示闪烁或滚动条跳跃](#switch-to-fullscreen-rendering)
 * [您想在提示符中使用 Vim 快捷键](#edit-prompts-with-vim-keybindings)
 
@@ -26,10 +34,10 @@ Claude Code 可以在任何终端中工作，无需配置。此页面适用于�
 
 | 终端 | Shift+Enter 换行 |
 | :- | :- |
-| Ghostty、Kitty、iTerm2、WezTerm、Warp、Apple Terminal、Windows Terminal | 无需设置即可工作 |
+| Ghostty、Kitty、iTerm2、WezTerm、Warp、Windows Terminal 1.25 或更高版本 | 无需设置即可工作 |
 | 支持 kitty 键盘协议的其他终端，例如 foot 和 Alacritty 0.16 或更高版本 | 无需设置即可工作。需要 Claude Code v2.1.269 或更高版本 |
 | VS Code、Cursor、Devin Desktop、Alacritty 0.16 之前版本、Zed | 运行一次 `/terminal-setup` |
-| gnome-terminal、JetBrains IDE（如 PyCharm 和 Android Studio） | 不可用；使用 Ctrl+J 或 `\` 然后 Enter |
+| gnome-terminal、Windows Terminal 1.25 之前版本、JetBrains IDE（如 PyCharm 和 Android Studio） | 不可用；使用 Ctrl+J 或 `\` 然后 Enter |
 
 对于 VS Code、Cursor、Devin Desktop、Alacritty 0.16 之前版本和 Zed，`/terminal-setup` 会将 Shift+Enter 快捷键写入终端的配置文件。在第一次运行时，您会看到确认消息，例如 `Installed VSCode terminal Shift+Enter key binding`。现有绑定保持不变；如果您看到类似 `VSCode terminal Shift+Enter key binding already configured` 的消息，则未进行任何更改。在主机终端中直接运行 `/terminal-setup`，而不是在 tmux 或 screen 内运行，因为它需要写入主机终端的配置。
 
@@ -39,8 +47,9 @@ Claude Code 可以在任何终端中工作，无需配置。此页面适用于�
 
 * 如果 keymap 已有绑定且其中没有 Terminal `shift-enter`，Claude Code 首先会将其备份到同一目录中的副本，例如 `keymap.json.1a2b3c4d.bak`，然后将 Shift+Enter 绑定合并到您的 keymap 中，保留您的其他快捷键和注释
 * 如果 Claude Code 无法读取或解析 keymap、无法备份或无法验证合并结果，它会[保持文件不变并打印快捷键块供您自己添加](https://code.claude.com/docs/zh-CN/errors.md#terminal-setup-left-your-zed-keymap-unchanged)
+* 如果 keymap 是符号链接，请[自行添加快捷键](https://code.claude.com/docs/zh-CN/errors.md#terminal-setup-left-your-zed-keymap-unchanged)
 
-如果您在 tmux 内运行，即使外部终端支持，Shift+Enter 也需要下面的 [tmux 配置](#configure-tmux)。
+如果您在 tmux 内运行，Shift+Enter 还需要下面的 [tmux 配置](#configure-tmux)。
 
 要将换行绑定到不同的键，或交换行为使 Enter 插入换行而 Shift+Enter 提交，请在您的[快捷键文件](https://code.claude.com/docs/zh-CN/keybindings.md)中映射 `chat:newline` 和 `chat:submit` 操作。
 
@@ -52,15 +61,15 @@ Claude Code 可以在任何终端中工作，无需配置。此页面适用于�
 >
 > 打开"设置"→"配置文件"→"键盘"并勾选"Use Option as Meta Key"。
 >
-> 如果您接受了 Claude Code 的首次运行终端设置提示，这已经完成。该提示为您运行 `/terminal-setup`，它启用 Option 作为 Meta 并在您的 Apple Terminal 配置文件中关闭可听见的铃声。
+> `/terminal-setup` 和首次运行终端设置提示仅在 macOS 26 及更早版本上启用此设置。两者还会关闭您的配置文件的可听见的铃声。
 >
 > 在[屏幕阅读器模式](https://code.claude.com/docs/zh-CN/accessibility.md)中，`/terminal-setup` 保持铃声设置不变，以便终端铃声保持可听见。如果较早的运行关闭了铃声，请在"设置"→"描述文件"→"高级"→"可听见的铃声"下将其重新打开。
 
 > [tab] iTerm2
 >
-> 打开"设置"→"描述文件"→"键"→"常规"并将"Left Option key"和"Right Option key"设置为"Esc+"。
+> 打开 Settings → Profiles → Keys → General 并将"Left Option key"和"Right Option key"设置为"Esc+"。
 >
-> 在 iTerm2 中运行 `/terminal-setup` 会在"设置"→"常规"→"选择"下启用"Applications in terminal may access clipboard"，以便 `/copy` 命令可以写入您的系统剪贴板。该命令即使在 tmux 内运行时也能检测到 iTerm2。重启 iTerm2 以使更改生效。
+> 在 iTerm2 中运行 `/terminal-setup` 会在 Settings → General → Selection 下启用"Applications in terminal may access clipboard"，以便 `/copy` 命令可以写入您的系统剪贴板。该命令即使在 tmux 内运行时也能检测到 iTerm2。重启 iTerm2 以使更改生效。
 
 > [tab] VS Code
 >
@@ -74,8 +83,8 @@ Claude Code 可以在任何终端中工作，无需配置。此页面适用于�
 
 默认情况下，Claude Code 在某些终端中发送桌面通知，在其他终端中则发送铃声字符或不发送任何内容：
 
-* **Ghostty、Kitty 和 iTerm2**：发送桌面通知，其中 iTerm2 仅在您启用其警报设置后才会显示。
-* **Apple Terminal**：没有声音；当 Claude Code 发现最前方 Terminal 窗口的描述文件中"Audible bell"已关闭时，发送静音铃声字符，否则不发送任何内容。如果该描述文件的"Visual bell"或 Dock 弹跳选项已启用，该铃声字符会显示为窗口闪烁，或在 Terminal 处于后台时显示为 Dock 图标弹跳。
+* **Ghostty、Kitty 和 iTerm2（当 Claude Code 检测到它们时）**：发送桌面通知，其中 iTerm2 仅在您启用其警报设置后才会显示。
+* **Apple Terminal**：没有声音。当 Claude Code 发现您的 Terminal 描述文件中"Audible bell"已关闭时，发送铃声字符，否则不发送任何内容。如果该描述文件的"Visual bell"或 Dock 弹跳选项已启用，该铃声字符会显示为窗口闪烁，或在 Terminal 处于后台时显示为 Dock 图标弹跳。
 * **其他终端**：不发送任何内容。
 
 若要让 Claude Code 无论使用何种终端或描述文件都发送铃声字符，请将 [`preferredNotifChannel`](https://code.claude.com/docs/zh-CN/settings-reference#preferrednotifchannel) 设置为 `"terminal_bell"`。在 Apple Terminal 中，还需在 **Settings > Profiles > Advanced** 下启用 **Audible bell** 才能听到铃声。以下设置条目用于设置该通道：
@@ -86,15 +95,15 @@ Claude Code 可以在任何终端中工作，无需配置。此页面适用于�
 }
 ```
 
-桌面通知通过 SSH 到达您的本地计算机，因此远程会话仍然可以提醒您。Ghostty 和 Kitty 将其转发到您的操作系统通知中心，无需进一步设置。iTerm2 要求您启用转发：
+若要在 tmux 之外通过 SSH 在 Ghostty、Kitty 或 iTerm2 中接收桌面通知，请将 `preferredNotifChannel` 保持为其默认值 `"auto"`。在 v2.1.326 之前，请在运行 Claude Code 的计算机上将其设置为 `"iterm2"`、`"kitty"` 或 `"ghostty"`。iTerm2 要求您启用转发：
 
 **1. 打开 iTerm2 通知设置**
 
-转到"设置"→"配置文件"→"终端"。
+转到 Settings → Profiles → Terminal。
 
 **2. 启用警报**
 
-勾选"通知中心警报"，然后单击"筛选警报"并启用"发送转义序列生成的警报"。
+勾选"Notification Center Alerts"，然后单击"Filter Alerts"并启用"Send escape sequence-generated alerts"。
 
 如果通知仍未出现，请确认您的终端应用程序在操作系统设置中具有通知权限，如果您在 tmux 内运行，请[启用传递](#configure-tmux)。
 
@@ -124,14 +133,14 @@ Claude Code 可以在任何终端中工作，无需配置。此页面适用于�
 
 * **Claude Code 版本**：状态报告需要 Claude Code v2.1.295 或更高版本。在 shell 中运行 `claude --version` 进行检查。
 * **tmux**：在 tmux 中，Claude Code 会检查 tmux 而非您的终端是否支持该协议，且 [`allow-passthrough`](#configure-tmux) 对此没有影响。请在 tmux 之外启动会话。
-* **后台会话**：[后台会话](https://code.claude.com/docs/zh-CN/agent-view.md)不会向您的终端报告其状态，即使您已连接到该会话也是如此。Agent 视图会改为显示其状态。
+* **后台会话**：[连接到该会话](https://code.claude.com/docs/zh-CN/agent-view.md#attach-to-a-session)以在终端中查看其状态，或在 [Agent 视图](https://code.claude.com/docs/zh-CN/agent-view.md)中查看其所在行。在连接状态下报告状态需要 Claude Code v2.1.326 或更高版本。如果更新后该会话仍在运行较早的版本，请在 shell 中运行 [`claude respawn <id>`](https://code.claude.com/docs/zh-CN/agent-view#manage-sessions-from-the-shell) 以重新启动它。
 * **[`CLAUDE_CODE_DISABLE_TERMINAL_TITLE`](https://code.claude.com/docs/zh-CN/env-vars#variables)**：如果您将此变量设置为 `1`，Claude Code 将不会检查支持情况，也不会报告状态。请取消设置该变量。
 
 在报告支持该协议的终端中，标签页标题不会以状态符号开头。终端会自行显示会话的状态，因此 Claude Code 会省略其在其他终端中置于标题前面的符号。
 
 ## 配置 tmux
 
-当 Claude Code 在 tmux 中运行时，默认情况下 Shift+Enter 提交而不是插入换行符，桌面通知和[进度条](https://code.claude.com/docs/zh-CN/settings-reference.md#terminalprogressbarenabled)永远无法到达外部终端。将这些行添加到 `~/.tmux.conf`，然后运行 `tmux source-file ~/.tmux.conf` 将其应用到运行中的服务器：
+当 Claude Code 在 tmux 中运行时，默认情况下 Shift+Enter 提交而不是插入换行符，桌面通知也无法到达外部终端。将这些行添加到 `~/.tmux.conf`，然后运行 `tmux source-file ~/.tmux.conf` 将其应用到运行中的服务器：
 
 ```bash ~/.tmux.conf theme={null}
 set -g allow-passthrough on
@@ -140,13 +149,13 @@ set -s extended-keys on
 set -as terminal-features 'xterm*:extkeys'
 ```
 
-`allow-passthrough` 行允许通知和进度更新到达外部终端，而不是被 tmux 吞掉。`extended-keys` 行让 tmux 区分 Shift+Enter 和普通 Enter，这样换行快捷键就能工作。
+要使用 Shift+Enter，请保留最后两行，然后从 tmux 分离、重新连接，并重启 Claude Code。要将通知从可见窗格发送到 Ghostty、Kitty 或 iTerm2，请保留 `allow-passthrough` 行并重启 Claude Code。使用此示例时，位于您未查看的窗口中的窗格不会发送任何通知。在 v2.1.326 之前的版本中，或在不支持 `allow-passthrough` 的 3.3 之前版本的 tmux 中，请将 [`preferredNotifChannel`](https://code.claude.com/docs/zh-CN/settings-reference#preferrednotifchannel) 设置为 `"iterm2"`、`"kitty"` 或 `"ghostty"`。
 
-[mod 的 `Image`](https://code.claude.com/docs/zh-CN/plugins/mods/reference#elements) 需要 `allow-passthrough` 和 `focus-events` 行，以及其他[在 tmux 中绘制的要求](https://code.claude.com/docs/zh-CN/plugins/mods/gallery.md#draw-an-image-inside-tmux)。添加这些行后，还需要从 tmux 分离、重新连接，然后重启 Claude Code。
+[mod 的 `Image`](https://code.claude.com/docs/zh-CN/plugins/mods/gallery#image-and-client) 需要 `allow-passthrough` 和 `focus-events` 行，以及其他[在 tmux 中绘制的要求](https://code.claude.com/docs/zh-CN/plugins/mods/gallery.md#draw-an-image-inside-tmux)。添加这些行后，还需要从 tmux 分离、重新连接，然后重启 Claude Code。
 
 ## 修复 Windows 上 Backspace 删除整个单词的问题
 
-在 Windows 上，Claude Code 将到达的 Backspace 读取为 `^H`，将其解释为 Ctrl+Backspace，这会[删除前一个单词](https://code.claude.com/docs/zh-CN/interactive-mode.md#text-editing)，除非 `TERM_PROGRAM` 是 `mintty` 或 `TERM` 是 `cygwin`。在 macOS 和 Linux 上，Claude Code 将其读取为普通 Backspace。
+在 Windows 上，Claude Code 将以 `^H` 形式到达的 Backspace 读取为 Ctrl+Backspace，这会[删除前一个单词](https://code.claude.com/docs/zh-CN/interactive-mode.md#text-editing)，除非 `TERM_PROGRAM` 是 `mintty` 或 `TERM` 是 `cygwin`。在 macOS 和 Linux 上，Claude Code 将其读取为普通 Backspace。
 
 如果每次按 Backspace 都会删除整个单词，说明你的终端为普通 Backspace 发送了 `^H`。设置 [`CLAUDE_CODE_BS_AS_CTRL_BACKSPACE=0`](https://code.claude.com/docs/zh-CN/env-vars)。此时 Backspace 和 Ctrl+H 将各删除一个字符。如果在 macOS 或 Linux 上 Ctrl+Backspace 仅删除一个字符，因为你的终端为它发送了 `^H`，则改为将变量设置为 `1`。
 
@@ -168,7 +177,7 @@ set -as terminal-features 'xterm*:extkeys'
 | `base` | string | 主题所基于的内置预设：`dark`、`light`、`dark-daltonized`、`light-daltonized`、`dark-ansi` 或 `light-ansi`。默认为 `dark` |
 | `overrides` | object | 颜色 token 名称到颜色值的映射。未在此列出的 token 会沿用基础预设 |
 
-颜色值支持 `#rrggbb`、`#rgb`、`rgb(r,g,b)`、`ansi256(n)` 或 `ansi:<name>`，其中 `<name>` 是 16 种标准 ANSI 颜色名称之一，例如 `red` 或 `cyanBright`。未知的 token 和无效的颜色值会被忽略，因此拼写错误不会破坏渲染。
+颜色值支持 `#rrggbb`、`#rgb`、`rgb(r,g,b)`、`ansi256(n)` 或 `ansi:<name>`，其中 `<name>` 是 16 种标准 ANSI 颜色名称之一，例如 `red` 或 `cyanBright`。未知的 token 和无效的颜色值会被忽略。
 
 以下示例定义了一个主题，它保留 dark 预设，但重新设置了提示词强调色、错误文本和成功文本的颜色：
 
@@ -184,7 +193,7 @@ set -as terminal-features 'xterm*:extkeys'
 }
 ```
 
-Claude Code 会监视 `~/.claude/themes/`，并在添加或更改文件时重新加载，因此在编辑器中所做的修改无需重启即可应用于正在运行的会话。如果 Claude Code 启动时 `~/.claude/themes/` 文件夹本身尚不存在，请在创建第一个主题文件后重启一次。此后，更改无需重启即可生效。
+Claude Code 会监视 `~/.claude/themes/`，并在添加或更改文件时重新加载，因此在编辑器中所做的修改无需重启即可应用于正在运行的会话。如果您的第一个主题文件未出现在 `/theme` 中，请重启一次 Claude Code。
 
 以下参考涵盖了可在 `overrides` 中设置的 token。`/theme` 中的交互式编辑器会显示相同的 token 并提供实时预览，此外还有一些单一用途的强调色（例如引导界面颜色），此处未列出。
 
@@ -216,9 +225,9 @@ Claude Code 会监视 `~/.claude/themes/`，并在添加或更改文件时重新
 > | `text` | 默认前景文本 |
 > | `inverseText` | 绘制在彩色背景上的文本，例如状态徽章 |
 > | `inactive` | 次要文本，例如提示、时间戳和禁用项 |
-> | `subtle` | 淡色边框和弱化的次要文本 |
+> | `subtle` | 淡色边框、分隔线和符号 |
 > | `suggestion` | 自动补全建议以及选择器中的选中高亮 |
-> | `permission` | 对话框边框，包括权限提示和选择器 |
+> | `permission` | 权限提示边框 |
 > | `remember` | 记忆和 `CLAUDE.md` 指示器 |
 >
 > #### 状态颜色
@@ -239,12 +248,12 @@ Claude Code 会监视 `~/.claude/themes/`，并在添加或更改文件时重新
 > | Token | 控制内容 |
 > | :- | :- |
 > | `promptBorder` | 输入框边框 |
-> | `planMode` | 计划模式强调色、计划消息和计划模式对话框 |
+> | `planMode` | 计划模式强调色和计划消息 |
 > | `autoAccept` | 接受编辑模式强调色 |
 > | `bashBorder` | 输入 `!` shell 命令时的输入框边框 |
 > | `ide` | IDE 连接指示器 |
 > | `fastMode` | 快速模式指示器 |
-> | `effortUltra` | 启用 [ultracode](https://code.claude.com/docs/zh-CN/model-config.md#adjust-effort-level) 时输入框边框上的 `ultracode` 标签。您对此颜色的覆盖在 Claude Code v2.1.239 或更高版本中生效 |
+> | `effortUltra` | 启用 [ultracode](https://code.claude.com/docs/zh-CN/model-config.md#adjust-effort-level) 时输入框边框上的 `ultracode` 标签 |
 >
 > #### Diff 渲染
 >
@@ -332,11 +341,11 @@ $env:CLAUDE_CODE_NO_FLICKER = "1"; claude
 
 当您粘贴超过 800 个字符或超过三行的内容到提示框时，Claude Code 会将输入折叠为占位符，例如 `[Pasted text #1 +120 lines]`，以保持输入框的可用性，并在您提交时仍会发送完整内容。对于非常大的输入（如整个文件或长日志），将内容写入文件并要求 Claude 读取它，而不是粘贴。对话记录保持可读性，Claude 可以在后续轮次中按路径引用文件。VS Code 集成终端也可能在非常大的粘贴到达 Claude Code 之前丢弃字符，因此在那里使用文件。
 
-如果粘贴包含[不可见的 Unicode 字符](https://code.claude.com/docs/zh-CN/interactive-mode.md#invisible-characters-in-prompts)，Claude Code 会在您按 Enter 时移除它们，并将清理后的提示放回输入框供您再次按 Enter 发送。
+如果粘贴包含[不可见的 Unicode 字符](https://code.claude.com/docs/zh-CN/interactive-mode.md#invisible-characters-in-prompts)，Claude Code 会在您按 Enter 时移除它们。
 
 ### Claude 如何处理粘贴的文本
 
-当您提交时，Claude 会看到每个 `[Pasted text #N]` 占位符后面的内容，标记为您从其他地方粘贴而不是输入的文本。Claude 被告知粘贴可能包含您没有写的指令，并且仅在您输入的消息要求时才遵循其中的指令。在不[获取功能标志](https://code.claude.com/docs/zh-CN/env-vars.md#features-that-need-feature-flag-fetching)的会话中，粘贴不会被标记。
+当您提交时，Claude 会看到每个 `[Pasted text #N]` 占位符后面的内容，标记为您从其他地方粘贴而不是输入的文本。粘贴内容也可能在未被标记的情况下到达 Claude，例如在您[安装后的第一个会话](https://code.claude.com/docs/zh-CN/env-vars.md#first-session-after-an-install-or-upgrade)中。
 
 ### 删除和恢复折叠的粘贴
 
@@ -346,7 +355,7 @@ $env:CLAUDE_CODE_NO_FLICKER = "1"; claude
 
 Claude Code 将每个 `[Pasted text #N]` 占位符后面的内容保存在 `~/.claude/paste-cache/` 下，因此当您从[命令历史](https://code.claude.com/docs/zh-CN/interactive-mode.md#command-history)中调用提示并重新提交时，完整的粘贴内容会再次发送，包括在后续会话中。
 
-早于 [`cleanupPeriodDays`](https://code.claude.com/docs/zh-CN/settings-reference#cleanupperioddays) 的缓存文件会根据[保留扫描规则](https://code.claude.com/docs/zh-CN/claude-directory.md#cleaned-up-automatically)被删除，因此调用的提示可能引用不再存在的粘贴文本。当您提交这样的提示时，Claude Code 永远不会发送字面上的 `[Pasted text #N]` 字符串，而是显示一个通知，命名缺失的粘贴：
+早于 [`cleanupPeriodDays`](https://code.claude.com/docs/zh-CN/settings-reference#cleanupperioddays) 的缓存文件会根据[保留扫描规则](https://code.claude.com/docs/zh-CN/claude-directory.md#cleaned-up-automatically)被删除，因此调出的提示词可能引用不再存在的粘贴文本。当您提交这样的提示词时，Claude Code 不会发送字面上的 `[Pasted text #N]` 字符串，而是显示一个通知，指明缺失的粘贴：
 
 * 在包含剩余文本的纯提示中，Claude Code 移除占位符并发送剩余文本。
 * 在[shell 模式](https://code.claude.com/docs/zh-CN/interactive-mode.md#shell-mode-with-prefix)命令或 `/` 命令中，其中移除会改变运行内容，以及在任何移除会留下空白的提示中，Claude Code 取消提交并在输入中保留原始文本，占位符仍在其中。删除占位符或编辑命令，然后重新提交。
@@ -364,7 +373,7 @@ Vim 动作无法通过快捷键文件重新映射。要将两个按键的 INSERT
 ## 相关资源
 
 * [交互模式](https://code.claude.com/docs/zh-CN/interactive-mode.md)：完整的键盘快捷键参考和 Vim 快捷键表
-* [快捷键](https://code.claude.com/docs/zh-CN/keybindings.md)：重新映射任何 Claude Code 快捷键，包括 Enter 和 Shift+Enter
+* [快捷键](https://code.claude.com/docs/zh-CN/keybindings.md)：重新映射 Claude Code 快捷键，包括 Enter 和 Shift+Enter
 * [全屏渲染](https://code.claude.com/docs/zh-CN/fullscreen.md)：全屏模式下滚动、搜索和复制的详细信息
 * [钩子指南](https://code.claude.com/docs/zh-CN/hooks-guide.md)：Linux 和 Windows 的更多通知钩子示例
 * [故障排除](https://code.claude.com/docs/zh-CN/troubleshooting.md)：修复终端配置之外的问题

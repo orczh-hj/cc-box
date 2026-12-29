@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -11,7 +19,7 @@
 多个产品共享 Claude Code 名称。本页涵盖 `claude-code-action` 工作流集成，您可以使用仓库中的工作流文件进行配置。对于相关产品，请参阅：
 
 * [Code Review](https://code.claude.com/docs/zh-CN/code-review.md)：在每个拉取请求上自动审查，无需编写工作流
-* [Claude Code in the cloud](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md)：在云基础设施上运行的 Claude Code 会话，而不是在您的机器上
+* [云端的 Claude Code](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md)：在云基础设施上运行的 Claude Code 会话，而不是在您的机器上
 * [Claude Agent SDK](https://code.claude.com/docs/zh-CN/agent-sdk/overview.md)：GitHub Actions 之外的自定义自动化。Claude Code GitHub Action 建立在 SDK 之上
 * [GitHub Enterprise Server](https://code.claude.com/docs/zh-CN/github-enterprise-server.md)：带有自托管 GitHub 的 Claude Code
 
@@ -19,7 +27,7 @@
 
 您可以通过以下两种方式之一设置 Claude Code GitHub Action：
 
-* **快速设置**：在 Claude Code 中运行 `/install-github-app`。Claude Code 会为您安装 GitHub App、添加身份验证密钥，并准备好工作流 Pull Request
+* **快速设置**：在 Claude Code 中运行 `/install-github-app`，它会为您设置身份验证密钥和工作流文件
 * **手动设置**：自行安装应用、添加密钥，并将工作流文件复制到仓库中。如果您不在本地运行 Claude Code、该命令执行失败，或者您希望完全掌控工作流文件，请使用此方式
 
 无论采用哪种方式，您都需要拥有该仓库的管理员权限。
@@ -28,27 +36,52 @@
 
 `/install-github-app` 仅适用于 github.com 仓库。如果仓库的 git 远程地址位于 gitlab.com 或 bitbucket.org，该命令会输出提示并退出，而不会开始设置。如需在 GitLab 流水线中运行 Claude Code，请参阅 [Claude Code GitLab CI/CD](https://code.claude.com/docs/zh-CN/gitlab-ci-cd.md)。
 
-开始之前，请安装 [GitHub CLI](https://cli.github.com) 并使用 `gh auth login` 进行身份验证。Claude Code 会检查该工具，如果缺失会发出警告。
+在快速设置过程中，您需要在浏览器中安装 Claude GitHub App，然后创建并合并一个 Pull Request。
 
-在要连接的仓库中打开 `claude`，运行 `/install-github-app`，然后按照提示操作。Claude Code 会安装 Claude GitHub App，然后为工作流设置身份验证密钥：
+**1. 登录 GitHub CLI**
 
-* 如果 Claude Code 已有 API 密钥，则会复用该密钥；如果仓库已设置 `ANTHROPIC_API_KEY` 密钥，还会询问是否保留现有密钥
-* 否则，您可以选择使用 Claude 订阅创建长期令牌，或粘贴 API 密钥
+安装 [GitHub CLI](https://cli.github.com)。如果您尚未登录，请在 shell 中运行 `gh auth login`。
 
-Claude Code 会将凭据保存为仓库密钥：API 密钥命名为 `ANTHROPIC_API_KEY`，订阅令牌命名为 `CLAUDE_CODE_OAUTH_TOKEN`。
+**2. 从 Claude Code 开始设置**
 
-随后，Claude Code 会推送一个包含您所选工作流文件的分支，这些文件已配置为使用该密钥，并在浏览器中打开 GitHub，其中已准备好待创建的 Pull Request。创建并合并该 Pull Request 后，即可在仓库中使用 `@claude`。
+在 shell 中，于要连接的仓库内运行 `claude`。在 Claude Code 提示符下，运行 `/install-github-app`。
 
-如需在设置中途停止，请按 Esc。正在进行的步骤会完成，后续步骤不会再开始。结束消息会列出仓库中已经发生的操作，例如已推送的分支或已保存的密钥。
+如果设置过程报告缺少 GitHub CLI 权限，请运行其输出的命令，然后重新开始。
 
-如果您选择了审查工作流，Claude 会将每次审查直接发布在 Pull Request 上：对发现的每个问题发布行内评论，若未发现问题则发布一条摘要评论。Claude 会跳过某些 Pull Request，例如草稿。[审查工作流示例](#run-a-skill)使用相同的 skill 并列出了这些情况。在 v2.1.229 之前，Claude 仅将审查结果写入工作流运行日志。
+**3. 安装 Claude GitHub App**
 
-如需更新由早期版本生成的审查工作流，请执行以下任一操作：
+当浏览器中打开 [Claude GitHub App](https://github.com/apps/claude) 页面时，安装该应用并授予其访问您仓库的权限。然后返回 Claude Code 并按 Enter。
 
-* 再次运行 `/install-github-app`。当仓库中已有 `claude.yml` 时，选择 **Update workflow file with latest version**。Claude Code 会将最新的工作流文件推送到新分支并打开 Pull Request，与首次安装时相同。
-* 自行将 [审查工作流示例](#run-a-skill)中的 `--comment` 参数和 `claude_args` 行添加到已提交的文件中，这样可以保留您对该文件所做的其他修改。
+**4. 选择工作流**
 
-安装 GitHub App 后，Claude Code 会询问是否继续进行 GitHub Actions 设置。选择 **Skip for now** 将在仅安装 GitHub App 的状态下停止。之后可再次运行 `/install-github-app` 来完成工作流和密钥步骤。
+选择 **Set up GitHub Actions workflows**。如果只想安装应用后就停止，请拒绝工作流设置，之后再次运行 `/install-github-app` 即可。
+
+在工作流列表中，如果您只需要其中之一，可以取消选择 `@claude` 提及工作流或 Pull Request 审查工作流。
+
+如果仓库中已有 `claude.yml` 工作流文件，则会显示更新提示来代替工作流列表。如需保留您的文件，请选择 **Skip workflow update (configure secrets only)**，然后跳过 Pull Request 步骤。
+
+**5. 为工作流选择凭据**
+
+当系统询问时，选择使用 Claude 订阅创建长期令牌，或粘贴 API 密钥。如果 Claude Code 已有 API 密钥，则会跳过此问题并使用该密钥。
+
+默认情况下，Claude Code 会将凭据保存为仓库密钥：API 密钥命名为 `ANTHROPIC_API_KEY`，订阅令牌命名为 `CLAUDE_CODE_OAUTH_TOKEN`。
+
+**6. 确认更改**
+
+当 Claude Code 列出计划对仓库进行的更改时，选择 **Yes, make these changes**。
+
+**7. 创建并合并 Pull Request**
+
+Claude Code 会推送一个包含工作流文件的分支，这些文件已配置为使用您的密钥，并打开 GitHub，其中已准备好待您创建的 Pull Request。创建并合并该 Pull Request 即可启用工作流。如需测试提及功能，请在 issue 评论中标记 `@claude`。
+
+如需在设置中途停止，请在 Claude Code 中按 Esc。Claude Code 会完成正在写入仓库的更改，且不会开始新的更改。结束消息会列出仓库中已经发生的操作，例如已推送的分支或已保存的密钥。
+
+如果您选择了审查工作流，Claude 会将每次审查发布在 Pull Request 上。Claude 会[跳过某些 Pull Request](#run-a-skill)，例如草稿。
+
+如需更新在 v2.1.229 之前创建的审查工作流文件，请添加：
+
+* 在 `prompt` 行中添加 `--comment`，如[审查示例](#run-a-skill)所示
+* 示例中的 `claude_args` 行
 
 > [!NOTE]
 >
@@ -88,13 +121,13 @@ Claude Code 会将凭据保存为仓库密钥：API 密钥命名为 `ANTHROPIC_A
 
 ### 为组织进行设置
 
-无论是快速设置还是手动设置，每次只能配置一个仓库。如需在整个组织中推广 Claude Code GitHub Action：
+无论是快速设置还是手动设置，每次只能配置一个仓库。如需在整个组织中推广 Claude Code GitHub Action，请执行以下操作：
 
 * 在组织级别安装一次 [Claude GitHub App](https://github.com/apps/claude)，选择所有仓库或指定的仓库列表
 * 将身份验证密钥存储为组织级别的 Actions 密钥，这样每个仓库就无需单独保存副本
 * 将工作流文件添加到每个需要运行 Claude Code GitHub Action 的仓库，或将该作业定义为一个[可复用工作流](https://docs.github.com/en/actions/using-workflows/reusing-workflows)，供各仓库调用
 
-对于跨仓库共享的密钥，请使用来自 [Claude Console](https://platform.claude.com) 的 API 密钥进行身份验证，而不是 OAuth 令牌，因为 OAuth 令牌与运行 `claude setup-token` 的用户的订阅绑定。
+对于跨仓库共享的密钥，请使用在其创建者离开后仍可继续使用的 Claude Console API 密钥，例如限定于单个 [Console 工作区](https://platform.claude.com/docs/en/manage-claude/workspaces)的[服务账号密钥](https://platform.claude.com/docs/en/manage-claude/api-keys#key-types)。避免使用 OAuth 令牌，因为它与运行 `claude setup-token` 的用户的订阅绑定。
 
 如需完全避免存储长期密钥，请通过工作负载身份联合进行身份验证：Claude Code GitHub Action 会通过 Claude Console 服务账号，将工作流的 GitHub OpenID Connect (OIDC) 令牌交换为 Claude API 访问权限。请设置以下输入：
 
@@ -129,12 +162,14 @@ Claude Code 会将凭据保存为仓库密钥：API 密钥命名为 `ANTHROPIC_A
 | Administration | 读取 |
 | Checks | 读写 |
 | Contents | 读写 |
+| Dependabot alerts | 读取 |
 | Discussions | 读写 |
 | Issues | 读写 |
 | Members | 读取 |
 | Merge queues | 读取 |
 | Metadata | 读取 |
 | Pull requests | 读写 |
+| Repository creation | 读写 |
 | Repository hooks | 读写 |
 | Statuses | 读取 |
 | Workflows | 读写 |
@@ -150,7 +185,7 @@ Claude Code 会将凭据保存为仓库密钥：API 密钥命名为 `ANTHROPIC_A
 Claude Code GitHub Action 从您的工作流配置中检测如何运行：
 
 * **交互模式**：当工作流不提供 `prompt` 输入时，Claude 等待触发短语 `@claude`（默认），在 issue 或拉取请求评论、拉取请求审查或新打开的 issue 的正文或标题中，然后响应该请求。进度和结果显示为触发 issue 或 PR 上的评论。
-* **自动化模式**：当工作流提供 `prompt` 输入时，Claude 运行而不等待提及，仅受[谁可以触发运行](#who-can-trigger-runs)的检查约束。默认情况下，结果显示在工作流运行日志中而不是评论中。Claude 可以在提示指导它并且它有可以发布的工具时发布到 issue 或拉取请求，如[代码审查示例](#run-a-skill)中所示。
+* **自动化模式**：当工作流提供 `prompt` 输入时，Claude 运行而不等待提及，但受[谁可以触发运行](#who-can-trigger-runs)的检查约束。Claude 可以在提示指导它并且它有可以发布的工具时发布到 issue 或拉取请求，如[代码审查示例](#run-a-skill)中所示。
 
 ### 谁可以触发运行
 
@@ -249,16 +284,16 @@ jobs:
 
 此工作流中的两行控制审查的去向：
 
-* **`--comment`**：Claude 在拉取请求上发布其审查，作为它发现的每个问题的内联评论或在它没有发现任何问题时作为一个摘要评论。没有它，Claude 不发布任何内容，您在工作流运行日志中读取发现。
+* **`--comment`**：保留此标志，以便在拉取请求上获得审查，形式为 Claude 发现的每个问题各一条内联评论，或在它没有发现任何问题时的一条摘要评论。
 * **`claude_args`**：即使 skill 自己的 `allowed-tools` frontmatter 命名相同的工具，也要保留此行，因为 Claude Code GitHub Action 仅在 `claude_args` 中的 `--allowedTools` 命名它时才启动发布内联评论的 MCP 服务器。
 
 Claude 跳过草稿和已关闭的拉取请求、它判断不需要审查的拉取请求（例如自动化或琐碎的拉取请求）以及已经有来自 Claude 的评论的拉取请求。
 
 ### 按计划运行
 
-使用 `prompt` 输入，Claude Code GitHub Action 在任何 GitHub 事件上以自动化模式运行，包括 cron 计划。对于纯文本提示，Claude 没有 shell 或 GitHub API 访问权限，直到您授予提示需要的工具，使用 `claude_args` 中的 `--allowedTools` 或 `settings` 输入中的 [`permissions.allow` 规则](https://code.claude.com/docs/zh-CN/permissions#permission-rule-syntax)。如果您改为调用 skill，Claude 可以使用其 [`allowed-tools` frontmatter](https://code.claude.com/docs/zh-CN/skills#pre-approve-tools-for-a-skill) 授予的工具。GitHub 仅从默认分支运行计划工作流，在公共仓库中，在 60 天没有仓库活动后禁用计划。
+要按 cron 计划运行 Claude Code GitHub Action，请添加 `schedule` 触发器和 `prompt` 输入。GitHub 仅从默认分支运行计划工作流，并且在公共仓库中，在 60 天没有仓库活动后禁用计划。
 
-此工作流在每天 09:00 UTC 在工作流运行日志中生成报告。其 `claude_args` 行[传递 CLI 参数](#pass-cli-arguments)，选择模型并允许两个 GitHub MCP 工具。Claude 通过这些工具使用 GitHub API 读取提交和 issue，因此您可以省略 checkout 步骤：
+此工作流在每天 09:00 UTC 生成报告。如果您信任编写 Claude 所读取的提交和 issue 的所有人，请在 `with:` 下添加 `display_report: "true"`，以便在运行摘要中查看报告。任何能够查看该运行的人都可以阅读该报告。
 
 ```yaml theme={null}
 name: Daily Report
@@ -281,6 +316,8 @@ jobs:
             --model claude-opus-5-5
             --allowedTools "mcp__github__list_commits,mcp__github__list_issues"
 ```
+
+该工作流的 `claude_args` 行[传递 CLI 参数](#pass-cli-arguments)，选择模型并允许两个 GitHub MCP 工具。Claude 通过这些工具使用 GitHub API 读取提交和 issue，因此您可以省略 checkout 步骤。
 
 ## 最佳实践
 
@@ -307,7 +344,7 @@ jobs:
 
 您可以通过给 Claude 更清晰的上下文和限制每次运行可以做多少工作来降低两种成本：
 
-* 编写特定的 `@claude` 请求，以便 Claude 需要更少的轮次来完成
+* 编写具体的 `@claude` 请求，以便 Claude 需要更少的轮次来完成
 * 使用 issue 模板提前提供上下文
 * 保持您的 `CLAUDE.md` 简洁，因为 Claude 在每次运行时都会读取它
 * 在 `claude_args` 中设置 `--max-turns` 以限制迭代
@@ -358,7 +395,7 @@ jobs:
 | - | - | - |
 | `prompt` | Claude 的说明，作为纯文本或 [skill](https://code.claude.com/docs/zh-CN/skills.md) 调用。省略时，Claude 改为响应[触发短语](#interactive-and-automation-modes) | 否 |
 | `claude_args` | 传递给 Claude Code 的 CLI 参数 | 否 |
-| `anthropic_api_key` | Claude API 密钥 | 对于 Claude API，除非您使用 `claude_code_oauth_token` 或[工作负载身份联合](#set-up-for-an-organization)。不用于 Bedrock、Agent Platform 或 Foundry |
+| `anthropic_api_key` | Claude API 密钥 | 用于 Claude API，除非您使用 `claude_code_oauth_token` 或[工作负载身份联合](#set-up-for-an-organization)。Bedrock、Agent Platform 或 Foundry 不需要此项。对于 [LLM 网关](https://code.claude.com/docs/zh-CN/llm-gateway-connect.md#github-actions)，请在该步骤的 `env` 块中设置凭据 |
 | `claude_code_oauth_token` | 用于使用 Claude 订阅进行身份验证的 OAuth 令牌，使用 `claude setup-token` 生成 | 否 |
 | `github_token` | 用于 GitHub 操作的令牌。省略时，Claude Code GitHub Action 作为 Claude GitHub App 进行身份验证 | 否 |
 | `plugin_marketplaces` | 插件市场 Git URL 的换行符分隔列表 | 否 |
@@ -382,10 +419,12 @@ claude_args: "--max-turns 5 --model claude-sonnet-5 --mcp-config /path/to/config
 常见参数：
 
 * `--max-turns`：限制对话轮数
-* `--model`：要使用的模型，例如 `claude-sonnet-5`。没有此参数，Claude Code GitHub Action 使用 Claude Code [默认模型](https://code.claude.com/docs/zh-CN/model-config.md)
+* `--model`：要使用的模型，例如 `claude-sonnet-5`。没有此参数时，Claude Code 使用适用于您的账户类型以及该 action 所安装版本的[默认模型](https://code.claude.com/docs/zh-CN/model-config.md#default-model-setting)。该版本可能比最新发布版本更旧
 * `--mcp-config`：[MCP 配置](https://code.claude.com/docs/zh-CN/mcp.md)的路径
-* `--allowedTools`：允许的工具的逗号分隔列表。`--allowed-tools` 别名也可以使用
+* `--allowedTools`：要预先批准的工具的逗号分隔列表。`--allowed-tools` 别名也可以使用
 * `--debug`：启用调试输出
+
+要通过设置预先批准内置工具，请在 `settings` 输入中添加 [`permissions.allow` 规则](https://code.claude.com/docs/zh-CN/permissions#permission-rule-syntax)。
 
 ## 从 beta 升级
 

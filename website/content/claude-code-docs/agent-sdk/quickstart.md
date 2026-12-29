@@ -1,8 +1,16 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
 
-# 快速开始
+# 快速入门
 
 > 使用 Python 或 TypeScript Agent SDK 开始构建能够自主工作的 AI 代理
 
@@ -156,11 +164,11 @@ from claude_agent_sdk import query, ClaudeAgentOptions, AssistantMessage, Result
 
 
 async def main():
-    # Agentic loop: streams messages as Claude works
+    # 智能体循环：在 Claude 工作时流式传输消息
     async for message in query(
         prompt="Review utils.py for bugs that would cause crashes. Fix any issues you find.",
         options=ClaudeAgentOptions(
-            allowed_tools=["Read", "Edit", "Glob"],  # 自动批准这些工具
+            allowed_tools=["Read", "Glob"],  # 自动批准这些工具
             permission_mode="acceptEdits",  # 自动批准文件编辑
         ),
     ):
@@ -181,11 +189,11 @@ asyncio.run(main())
 ```typescript TypeScript theme={null}
 import { query } from "@anthropic-ai/claude-agent-sdk";
 
-// Agentic loop: streams messages as Claude works
+// 智能体循环：在 Claude 工作时流式传输消息
 for await (const message of query({
   prompt: "Review utils.py for bugs that would cause crashes. Fix any issues you find.",
   options: {
-    allowedTools: ["Read", "Edit", "Glob"], // 自动批准这些工具
+    allowedTools: ["Read", "Glob"], // 自动批准这些工具
     permissionMode: "acceptEdits" // 自动批准文件编辑
   }
 })) {
@@ -210,7 +218,7 @@ for await (const message of query({
 
 2. **`prompt`**：你想让 Claude 做什么。Claude 根据任务确定要使用哪些工具。
 
-3. **`options`**：代理的配置。此示例使用 `allowedTools` 预先批准 `Read`、`Edit` 和 `Glob`，以及 `permissionMode: "acceptEdits"` 来自动批准文件更改。其他选项包括 `systemPrompt`、`mcpServers` 等。查看 [Python](https://code.claude.com/docs/zh-CN/agent-sdk/python.md#claudeagentoptions) 或 [TypeScript](https://code.claude.com/docs/zh-CN/agent-sdk/typescript.md#options) 的所有选项。
+3. **`options`**：Agent 的配置。此示例使用 `allowedTools` 预先批准 `Read` 和 `Glob`，并使用 `permissionMode: "acceptEdits"` 来自动批准文件更改。其他选项包括 `systemPrompt`、`mcpServers` 等。查看 [Python](https://code.claude.com/docs/zh-CN/agent-sdk/python.md#claudeagentoptions) 或 [TypeScript](https://code.claude.com/docs/zh-CN/agent-sdk/typescript.md#options) 的所有选项。
 
 `async for` 循环在 Claude 思考、调用工具、观察结果并决定下一步做什么时继续运行。每次迭代都会产生一条消息：Claude 的推理、工具调用、工具结果或最终结果。SDK 处理编排、工具执行、上下文管理和重试，所以你只需使用流。当 Claude 完成任务或遇到错误时，循环结束。
 
@@ -218,7 +226,7 @@ for await (const message of query({
 
 > [!NOTE]
 >
-> 此示例使用流式传输来实时显示进度。如果你不需要实时输出（例如，对于后台作业或 CI 管道），你可以一次性收集所有消息。有关详细信息，请参阅[流式传输与单轮模式](https://code.claude.com/docs/zh-CN/agent-sdk/streaming-vs-single-mode.md)。
+> 此示例会在循环接收到 Claude 的文本和工具调用时将其打印出来。如果您不需要实时输出，可以在循环中收集消息，并在循环结束后读取它们。要在单次 `query()` 和流式输入之间进行选择，请参阅[选择单次输入或流式输入](https://code.claude.com/docs/zh-CN/agent-sdk/streaming-vs-single-mode.md#choose-single-shot-or-streaming-input)。
 
 ### 运行你的代理
 
@@ -276,14 +284,14 @@ for await (const message of query({
 
 ```python Python theme={null}
 options = ClaudeAgentOptions(
-    allowed_tools=["Read", "Edit", "Glob", "WebSearch"], permission_mode="acceptEdits"
+    allowed_tools=["Read", "Glob", "WebSearch"], permission_mode="acceptEdits"
 )
 ```
 
 ```typescript TypeScript hidelines={1,-1} theme={null}
 const _ = {
   options: {
-    allowedTools: ["Read", "Edit", "Glob", "WebSearch"],
+    allowedTools: ["Read", "Glob", "WebSearch"],
     permissionMode: "acceptEdits"
   }
 };
@@ -293,7 +301,7 @@ const _ = {
 
 ```python Python theme={null}
 options = ClaudeAgentOptions(
-    allowed_tools=["Read", "Edit", "Glob"],
+    allowed_tools=["Read", "Glob"],
     permission_mode="acceptEdits",
     system_prompt="You are a senior Python developer. Always follow PEP 8 style guidelines.",
 )
@@ -302,7 +310,7 @@ options = ClaudeAgentOptions(
 ```typescript TypeScript hidelines={1,-1} theme={null}
 const _ = {
   options: {
-    allowedTools: ["Read", "Edit", "Glob"],
+    allowedTools: ["Read", "Glob"],
     permissionMode: "acceptEdits",
     systemPrompt: "You are a senior Python developer. Always follow PEP 8 style guidelines."
   }
@@ -313,14 +321,14 @@ const _ = {
 
 ```python Python theme={null}
 options = ClaudeAgentOptions(
-    allowed_tools=["Read", "Edit", "Glob", "Bash"], permission_mode="acceptEdits"
+    allowed_tools=["Read", "Glob", "Bash"], permission_mode="acceptEdits"
 )
 ```
 
 ```typescript TypeScript hidelines={1,-1} theme={null}
 const _ = {
   options: {
-    allowedTools: ["Read", "Edit", "Glob", "Bash"],
+    allowedTools: ["Read", "Glob", "Bash"],
     permissionMode: "acceptEdits"
   }
 };
@@ -340,6 +348,8 @@ const _ = {
 | `Read`、`Edit`、`Glob` | 分析和修改代码 |
 | `Read`、`Edit`、`Bash`、`Glob`、`Grep` | 完全自动化 |
 
+要将 Agent 的内置工具限制为其中一组，请将该组作为 `tools` 传入。如果您改为在 `allowedTools` 中列出一组工具，则是[预先批准这些工具](https://code.claude.com/docs/zh-CN/agent-sdk/custom-tools.md#configure-allowed-tools)，Agent 仍可调用其他工具，但须遵循您的权限模式。
+
 **权限模式**控制你想要多少人工监督。SDK 按照固定的顺序评估活跃模式以及你的允许和拒绝规则，详见[权限如何被评估](https://code.claude.com/docs/zh-CN/agent-sdk/permissions.md#how-permissions-are-evaluated)。有关完整的模式列表、它们的行为以及何时使用每种模式，请参阅[代理循环工作原理中的权限模式](https://code.claude.com/docs/zh-CN/agent-sdk/agent-loop.md#permission-mode)。
 
 ## 后续步骤
@@ -353,4 +363,4 @@ const _ = {
 * **[MCP 服务器](https://code.claude.com/docs/zh-CN/agent-sdk/mcp.md)**：连接到数据库、浏览器、API 和其他外部系统
 * **[托管](https://code.claude.com/docs/zh-CN/agent-sdk/hosting.md)**：将代理部署到 Docker、云和 CI/CD
 * **[示例代理](https://github.com/anthropics/claude-agent-sdk-demos)**：查看完整示例：电子邮件助手、研究代理等
-* **[故障排除](https://code.claude.com/docs/zh-CN/agent-sdk/troubleshooting.md)**：修复 CLI 无法启动或退出时的错误，或结果到达时没有结构化输出
+* **[故障排除](https://code.claude.com/docs/zh-CN/agent-sdk/troubleshooting.md)**：修复 CLI 启动失败或退出时的错误，或结果到达时没有结构化输出

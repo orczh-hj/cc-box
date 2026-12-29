@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -8,11 +16,11 @@
 
 mods API 是 mod 调用以执行操作的方法集：添加命令和工具、调用模型、在事件之间运行工作，以及访问文件系统、进程和网络。每个 hook 都将其作为第一个参数 `$` 接收，方法按命名空间分组，例如 `$.ui` 和 `$.fs`。[事件](https://code.claude.com/docs/zh-CN/plugins/mods/events.md)决定何时运行 hook，mods API 是 hook 运行后调用的内容。
 
-在开始之前，请构建您的[第一个 mod](https://code.claude.com/docs/zh-CN/plugins/mods/create.md)。对于每个方法，请参阅 [mods API 方法](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md#mods-api-methods)或阅读[您的构建的类型](https://code.claude.com/docs/zh-CN/plugins/mods/create.md#get-the-types-for-your-build)。
+在开始之前，请构建您的[第一个 mod](https://code.claude.com/docs/zh-CN/plugins/mods/create.md)。有关每个方法，请参阅[类型声明](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md#look-up)。
 
 ## 添加命令或工具
 
-mod 可以添加供用户运行的命令和供 Claude 调用的工具。在 [`session.start`](https://code.claude.com/docs/zh-CN/plugins/mods/reference#session) hook 中注册两者。Claude Code 在第一个提示之前等待该 hook，因此您注册的内容从第一轮开始就可用。
+mod 可以添加供用户运行的命令和供 Claude 调用的工具。在 `session.start` hook 中注册两者。Claude Code 在第一个提示词之前等待该 hook，因此您注册的内容从第一轮开始就可用。
 
 ### 添加命令
 
@@ -32,11 +40,19 @@ on('command.run', { command: 'standup' }, async ($, e) => {
 })
 ```
 
-会话启动后，`/standup` 及其描述会出现在您键入 `/` 时看到的列表中。`argumentHint` 在您键入命令和空格后显示在提示中，如 `/standup [days]`。当您运行 `/standup 3` 时，第二个 hook 返回 `Summary for the last 3 day(s): ...`，并且成绩单在插件名称后显示该文本。hook 永远不会调用 `next`，因为该命令除了您的行为外没有其他行为。
+会话启动后，`/standup` 及其描述会出现在您键入 `/` 时看到的列表中。`argumentHint` 在您键入命令和空格后显示在提示中，如 `/standup [days]`。当您运行 `/standup 3` 时，第二个 hook 返回 `Summary for the last 3 day(s): ...`，并且会话记录在插件名称后显示该文本。hook 永远不会调用 `next`，因为该命令除了您的行为外没有其他行为。
 
-您返回的 `text` 会打印在成绩单中，Claude 会读取它。要不打印任何内容，如仅打开[窗格](https://code.claude.com/docs/zh-CN/plugins/mods/interface.md#pick-where-to-draw)的命令，请返回 `{}`。要让命令在 Claude 工作时运行，请在注册中添加 `immediate: true`。
+您返回的 `text` 会打印在会话记录中，Claude 会读取它，除非您[对 Claude 隐藏它](#hide-command-text-from-claude)。要不打印任何内容，如仅打开[窗格](https://code.claude.com/docs/zh-CN/plugins/mods/interface.md#pick-where-to-draw)的命令，请返回 `{}`。要让命令在 Claude 工作时运行，请在注册中添加 `immediate: true`。
 
 选择一个没有内置命令使用的名称。在会话中键入 `/` 以查看它们。`$.command.register` 对于已占用的名称会抛出异常，并显示诸如 `"/focus" refused: it is the built-in /focus` 的消息。抛出异常的 hook 会被跳过，因此您的 `session.start` hook 的其余部分也不会运行。在该 hook 中最后注册命令，或将调用包装在 `try` 和 `catch` 中。
+
+#### 对 Claude 隐藏命令文本
+
+要打印命令的文本而不让 Claude 读取，请从不调用 [`next`](https://code.claude.com/docs/zh-CN/plugins/mods/reference#the-hook-function) 的 hook 中返回 `{ text, isTextDisplayOnly: true }`，并且不要在注册中设置 `immediate`。否则，或在 v2.1.326 之前，Claude 可以读取该文本。
+
+#### 设置非交互式运行的退出码
+
+要在 shell 中运行 `claude -p "/standup"` 时设置退出码，请从 `command.run` hook 返回一个 `exitCode` 字段，其值为 0 到 255 之间的整数。让该命令构成整个提示词，并在不调用 [`next`](https://code.claude.com/docs/zh-CN/plugins/mods/reference#the-hook-function) 的情况下从 hook 返回。如果您传入 [`--output-format stream-json`](https://code.claude.com/docs/zh-CN/cli-reference#cli-flags)，Claude Code 会忽略该字段。
 
 ### 添加工具
 
@@ -73,7 +89,7 @@ on('tool.call', { tool: 'mcp__my-mod__ticket' }, async ($, e) => {
 
 mod 可以向模型发送自己的请求，用于分类或总结文本等小任务。`$.model.complete` 单独发送您的提示词，而 `$.model.fork({ prompt })` 发送当前对话，并将您的提示词附加在末尾。
 
-下表比较了每种请求包含的内容：
+下表比较了在向 `$.model.complete` 传入文本 `prompt` 且不带 [`tools` 或 `from` 选项](https://code.claude.com/docs/zh-CN/plugins/mods/create#get-the-types-for-your-build)时，每种请求包含的内容：
 
 | 请求中的内容 | `$.model.complete` | `$.model.fork` |
 | :- | :- | :- |
@@ -85,7 +101,7 @@ mod 可以向模型发送自己的请求，用于分类或总结文本等小任�
 
 fork 会重复对话的最后一个请求，因此在对话仍处于缓存中时，Claude API 会从[提示缓存](https://code.claude.com/docs/zh-CN/prompt-caching.md)中提供其大部分内容。
 
-这两种调用都使用会话的凭据，因此费用计入用户的套餐、API 密钥或云提供商。[您的构建的类型](https://code.claude.com/docs/zh-CN/plugins/mods/create.md#get-the-types-for-your-build)记录了每个 `$.model` 方法。
+这两种调用都使用会话的凭据，因此费用计入用户的套餐、API 密钥或云提供商。[适用于您所用版本的类型](https://code.claude.com/docs/zh-CN/plugins/mods/create.md#get-the-types-for-your-build)记录了每个 `$.model` 方法。
 
 ### 发送单个提示词
 
@@ -114,7 +130,7 @@ on('command.run', { command: 'triage' }, async ($, e) => {
 
 Claude API 失败不会拒绝调用，因此请检查 `r.isAnswered`，并在其为 `false` 时读取 `r.reason`。对于 Claude Code 不会发送的请求，例如您的组织阻止的模型，调用会被拒绝。
 
-[您的构建的类型](https://code.claude.com/docs/zh-CN/plugins/mods/create.md#get-the-types-for-your-build)列出了其他选项，例如 `effort`，[限制](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md#limits)给出了 `maxTokens` 的默认值。
+[适用于您所用版本的类型](https://code.claude.com/docs/zh-CN/plugins/mods/create.md#get-the-types-for-your-build)列出了其他选项，例如 `effort`，[限制](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md#limits)给出了 `maxTokens` 的默认值。
 
 ### 使用提示缓存
 
@@ -160,7 +176,7 @@ TTL 和断点数量有以下限制：
 
 #### 检查缓存命中
 
-`$.model.complete` 的结果包含一个 `usage` 对象，其中带有 API 的[缓存字段](https://platform.claude.com/docs/en/build-with-claude/prompt-caching#tracking-cache-performance)。`usage.cache_creation_input_tokens` 统计调用写入缓存的 token 数，`usage.cache_read_input_tokens` 统计调用从缓存读取的 token 数。预期第一次调用会产生写入，而在 TTL 内的后续调用会产生读取。
+`$.model.complete` 的结果包含一个 `usage` 对象，其中带有 API 的[缓存字段](https://platform.claude.com/docs/en/build-with-claude/prompt-caching#tracking-cache-performance)。`usage.cache_creation_input_tokens` 统计调用写入缓存的 token 数，`usage.cache_read_input_tokens` 统计调用从缓存读取的 token 数。当缓存正常工作时，第一次调用会写入 token，而在 TTL 内的后续调用会读取这些 token。
 
 如果每次调用都在写入而没有任何读取，则说明各调用之间的前缀不同，或者调用间隔超过了 TTL。关于前缀不同的情况，请参阅[在 `prompt` 和 `system` 之间选择](#choose-between-prompt-and-system)。
 
@@ -173,17 +189,19 @@ TTL 和断点数量有以下限制：
 
 ### `model.complete` hook 接收的内容
 
-如果您通过 hook 监听 [`model.complete`](https://code.claude.com/docs/zh-CN/plugins/mods/reference#mods-api-calls) 事件来检查或更改其他 mod 的请求，请从以下字段读取文本：
+要检查或更改其他 mod 的请求，请通过 hook 监听 [`model.complete`](https://code.claude.com/docs/zh-CN/plugins/mods/reference#mods-api-calls) 事件。对于带有文本 `prompt` 且不带 [`tools` 或 `from` 选项](https://code.claude.com/docs/zh-CN/plugins/mods/create#get-the-types-for-your-build)的请求，请从以下字段读取文本：
 
 * **`e.prompt`**：始终是字符串。当调用方传入数组时，它是各块文本按顺序拼接的结果。
 * **`e.system`**：以相同方式构建的字符串，当调用方未传入 `system` 时则不存在
 * **`e.promptBlocks` 和 `e.systemBlocks`**：调用方的数组，当调用方为相应字段传入数组时才存在
 
-Claude Code 会发送您的 hook 传给 `next` 的字符串，并使用您随之传入的数组来放置[缓存断点](#use-prompt-caching)。它会保留仍与字符串开头匹配的前导块及其断点，并以不带断点的方式发送字符串的其余部分。例如，`next({ ...e, prompt: e.prompt + NOTE })` 会保留调用方的断点，而更改 `prompt` 开头的 hook 会移除这些断点。
+要更改文本，请使用带有新 `prompt` 或 `system` 的事件副本调用 `next`。要保留调用方的[缓存断点](#use-prompt-caching)，请将您的文本添加到末尾，例如 `next({ ...e, prompt: e.prompt + NOTE })`。
 
 ## 在后台运行工作
 
-超越一个事件的工作，例如每分钟检查一次，在您从 `session.start` 启动的计时器上运行。hook 本身为一个事件运行，其自身运行时间有[时间限制](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md#limits)。在 `next` 或 mods API 调用上花费的时间不计算，除了 `$.clock.sleep`。`$.clock.every` 和 `$.clock.after` 代替 `setInterval` 和 `setTimeout`，延迟以毫秒为单位：`$.clock.after(5000, fn)` 在五秒后调用 `fn` 一次。每个都返回一个带有 `cancel()` 方法的计时器，`await $.clock.now()` 给出以毫秒为单位的时间。
+持续时间超过单个事件的工作（例如每分钟检查一次某项内容）运行在您从 `session.start` 启动的计时器上。hook 本身为一个事件运行，其自身运行时间有[时间限制](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md#limits)。
+
+`$.clock.every` 和 `$.clock.after` 代替 `setInterval` 和 `setTimeout`，延迟以毫秒为单位并作为第一个参数：`$.clock.after(5000, fn)` 在五秒后调用 `fn` 一次。每个都返回一个带有 `cancel()` 方法的计时器，`await $.clock.now()` 给出以毫秒为单位的时间。
 
 此 hook 每分钟查找一次拉取请求的检查，并在提示下显示结果。`summarize` 是您自己的函数，将命令的 JSON 输出转换为几个单词：
 
@@ -210,7 +228,7 @@ on('session.start', async ($, e, next) => {
 | :- | :- |
 | `$.ui.status(text)` | 提示下的一行，保持不变直到您更改它。它以 `⚠` 和 mod 的名称开头，如 `⚠ my-mod: checks: 3 passing`。 |
 | `$.ui.toast(text)` | 一条带有 mod 名称的 toast 通知，几秒后消失。在[全屏渲染](https://code.claude.com/docs/zh-CN/fullscreen.md)中，它是右上角的一个框；在经典渲染器中，它是提示下右侧的一行。 |
-| `$.ui.log(text)` | 成绩单中的一条暗线，Claude 不读取。它以 `●` 和 mod 的名称开头，如 `● my-mod: build finished`。 |
+| `$.ui.log(text)` | 会话记录中一条带有 mod 名称的暗色行，如 `my-mod: build finished`。Claude 不会读取它。 |
 | `$.ui.notify(text)` | 来自用户终端的通知，位于 Claude Code 之外，按照用户的 [`preferredNotifChannel`](https://code.claude.com/docs/zh-CN/settings-reference#preferrednotifchannel) 设置所指定的方式发送。其标题为 mod 的名称，除非您传入非空的 `{ title }`，此时标题按您提供的内容显示。 |
 
 `$.ui.notify` 是其中唯一会返回应答的调用。当用户的频道将通知写入其终端时，它解析为 `{ isSent: true, channel }`。`channel` 是发送该通知的设置值，例如 `kitty` 或 `terminal_bell`。`terminal_bell` 频道只会响铃，既不显示您的文本，也不显示标题。
@@ -256,7 +274,7 @@ on('turn.complete', ($, e, next) => {
 
 ### 停止后台工作
 
-当模块重新加载时，计时器停止。对于 hook 内的长时间运行工作，[`next.signal`](https://code.claude.com/docs/zh-CN/plugins/mods/reference#the-hook-function) 是一个 `AbortSignal`，当您的 hook 处理的事件被放弃时中止，例如当用户中断时，因此将其传递给任何长时间运行的内容。
+模块重新加载后，计时器会停止。对于 hook 内的长时间运行工作，`next.signal` 是一个 `AbortSignal`，当您的 hook 处理的事件被放弃时（例如用户中断时）会中止。请将其传递给任何长时间运行的内容。
 
 ### 用户中断轮次后的调用和后台工作
 
@@ -276,7 +294,7 @@ on('turn.complete', ($, e, next) => {
 在此示例中，从您的后台工作中调用 `submitPrompt` 来代替 [`$.prompt.submit`](#start-a-turn-from-a-background-job)。将 `pendingText` 变量和 `submitPrompt` 函数放在 [`register`](https://code.claude.com/docs/zh-CN/plugins/mods/reference#files) 之上，并将 `turn.complete` hook 放在其内部，因为[验证](https://code.claude.com/docs/zh-CN/plugins/mods/create.md#check-what-claude-code-reads-from-your-mod)会拒绝传递给在 `register` 内部声明的函数的 `$`。当结果或错误带有上述字符串之一时，`submitPrompt` 会将文本保存在 `pendingText` 中，供 `turn.complete` hook 再次提交：
 
 ```javascript theme={null}
-// The text of the last refused or dropped prompt, or null
+// 最后一个被拒绝或被丢弃的提示词的文本，或 null
 let pendingText = null
 
 async function submitPrompt($, text) {
@@ -291,16 +309,16 @@ async function submitPrompt($, text) {
       reason.includes('was removed from the queue before it ran')) {
     pendingText = text
   }
-  // Any other result or error isn't retried
+  // 任何其他结果或错误都不会重试
 }
 
 on('turn.complete', async ($, e, next) => {
   if (pendingText !== null) {
     const text = pendingText
-    // Empty pendingText before retrying, so that a second run of this hook
-    // doesn't submit the same text.
+    // 在重试之前清空 pendingText，以便此 hook 的第二次运行
+    // 不会提交相同的文本。
     pendingText = null
-    // Not awaited: the hook would stay open until the new turn starts
+    // 不 await：否则 hook 会一直保持打开，直到新轮次启动
     submitPrompt($, text)
   }
   return next(e)
@@ -324,7 +342,7 @@ on('turn.complete', async ($, e, next) => {
 | 向 [agent team](https://code.claude.com/docs/zh-CN/agent-teams.md) 队友调用 `$.session.send` | 解析为 `{ isDelivered: false, reason: 'Teammate "<name>" was not messaged: <reason>.' }`，其中 `<name>` 是队友的名称 |
 | 对带有 `run_in_background: true` 的 Bash、Monitor 或 CronCreate 调用 [`$.tool.call`](https://code.claude.com/docs/zh-CN/plugins/mods/reference#mods-api-methods) | 解析为 `{ deny: '<tool> was not run: it starts background work, a schedule or a goal, and <reason>' }`，其中 `<tool>` 是工具的名称 |
 
-当这些 `$.session.send` 或 `$.tool.call` 调用之一在交互式会话中因中断而被拒绝时，用户可能会看到 [`Stopped:` toast](https://code.claude.com/docs/zh-CN/plugins/mods/troubleshoot#stopped-type-a-message-to-continue)。
+当这些 `$.session.send` 或 `$.tool.call` 调用之一在交互式会话中因中断而被拒绝时，用户可能会看到 [`type a message to continue` toast](https://code.claude.com/docs/zh-CN/plugins/mods/troubleshoot#stopped-type-a-message-to-continue)。
 
 #### 您的 mod 在中断前启动的工作
 
@@ -336,11 +354,9 @@ on('turn.complete', async ($, e, next) => {
 | 来自 `$.command.run` 且仍在队列中的命令 | 被丢弃。调用以一个消息包含 `the command was removed from the queue before it ran` 的错误 reject。 | 按照[重试被拒绝或被丢弃的调用](#retry-a-refused-or-dropped-call)所示再次运行 |
 | 使用 CronCreate 等工具安排、在用户下一次输入之前到期的一次性作业 | 此时不启动轮次，并在该输入之后运行 | 无需处理 |
 | 使用 CronCreate 等工具安排、在用户下一次输入之前到期的周期性作业 | 此时不启动轮次。该作业会错过这次运行，并保留其计划。 | 无需处理 |
-| 来自您的 mod 启动的监视器的事件 | 监视器继续运行。监视器在用户下一次输入之前触发的事件会被丢弃，但监视器结束的通知除外，该通知会在该输入之后到达。 | 无法处理 |
+| 来自您的 mod 启动的监视器的事件 | 监视器继续运行，Claude Code 会丢弃监视器在运行期间触发的事件。 | 无法处理 |
 | 您的 mod 生成并随后通过 `$.session.send` 恢复、在用户下一次输入之前完成的子代理 | 其完成通知会等待，并在该输入之后到达对话 | 无需处理 |
 | 来自 `$.tool.call`、在用户停止轮次时已在运行、并在用户下一次输入之前达到超时的前台 Bash 或 PowerShell 命令 | 在超时时被停止，而不是[移至后台](https://code.claude.com/docs/zh-CN/tools-reference.md#foreground-commands-that-move-to-the-background)。调用解析时会设置 `isError`，输出中包含以下行：`Ended instead of moving to the background: plugins' input is held, by a Stop or by the host's limits.` | 在用户下一次输入之后，按照[重试被拒绝或被丢弃的调用](#retry-a-refused-or-dropped-call)所示再次运行 |
-
-当计划作业到期或监视器在用户下一次输入之前触发事件时，用户可能会看到 [`Stopped:` toast](https://code.claude.com/docs/zh-CN/plugins/mods/troubleshoot#stopped-type-a-message-to-continue)。
 
 ### 在 `claude -p` 运行和 Agent SDK 会话中被拒绝的调用
 
@@ -387,7 +403,7 @@ on('command.run', { command: 'ping' }, async ($, e) => {
   const sent = await $.session.send({ to: { sessionId: e.args }, text: 'Status? One line.' })
   // 调用无论如何都解析，因此检查 isDelivered 以了解发生了什么
   if (!sent.isDelivered) $.ui.toast('Not delivered: ' + sent.reason)
-  // 空结果在此会话的成绩单中不打印任何内容
+  // 空结果在此会话的会话记录中不打印任何内容
   return {}
 })
 ```
@@ -412,22 +428,23 @@ mod 通过 mods API 访问文件系统、进程和网络，具有与运行 Claud
 | 命名空间 | 它做什么 |
 | :- | :- |
 | `$.fs` | `read(path)`、`write(path, text)`、`exists(path)`、`stat(path)` 和 `list(path)` 作用于文件和目录 |
-| `$.process` | `run(['git', 'status'])` 启动命令并在其退出时解析。`spawn` 流式传输长时间运行命令的输出。 |
+| `$.process` | `run(['git', 'status'])` 启动命令并在其退出时解析。`spawn` 流式传输长时间运行命令的输出。`open({ argv: ['cat'] })` 启动一个您可以向其写入和从中读取的进程。它解析为一个包含 `token` 字段的结果，您将该字段传给 `send`、`read`、`signal`、`end` 和 `close`，例如 `read({ token })`。`open` 需要 Claude Code v2.1.336 或更高版本。 |
 | `$.http` | `fetch(url, init)` 通过 `http` 或 `https`。它在读取体后解析为 `{ status, ok, headers, text }`。 |
-| `$.store` | 您的插件自己的 JSON 键值存储，在会话之间保留 |
-| `$.env` | `get` 和 `set` 环境变量。将名称写为文字字符串。 |
+| `$.store` | 您的插件自己的 JSON 键值存储，在同一台机器上的本地会话之间保留。有关值在本地以及在 Anthropic 托管的云端会话中能保留多长时间，请参阅[保留状态](https://code.claude.com/docs/zh-CN/plugins/mods/interface.md#keep-state)。 |
+| `$.env` | `get` 和 `set` 环境变量。将名称写为字面字符串。 |
 | `$.settings` | `read()` 解析为合并成一个对象的全部设置。传入 `{ source }` 或 `{ key }` 时，它改为解析为[单个来源的设置或单个键的值](#read-one-source-or-one-key)。 |
 | `$.session` | `messages()` 将会话记录作为 `{ role, text, toolUses }` 列表返回。还有工作目录、模型等。[`usage()`](https://code.claude.com/docs/zh-CN/plugins/mods/reference#mods-api-methods) 返回上下文窗口使用和计划限制。 |
 | `$.mcp` | `call` 连接的 MCP 服务器上的工具 |
+| `$.wasm` | `compile('./engine.wasm')` 将最大 64 MiB 的文件转换为可传给 `WebAssembly.instantiate` 的模块。将路径写为字面字符串，相对于调用文件。需要 Claude Code v2.1.326 或更高版本。 |
 
 文件、进程和请求有一些自己的规则：
 
-* **路径**：相对路径相对于会话的工作目录进行解析，或相对于 hook 正在处理其事件的子代理的工作目录进行解析
-* **`$.fs.list`**：将一个目录的条目作为 `{ name, kind, size, isLink }` 返回，不进行递归
+* **路径**：在 `$.fs` 和 `$.process` 中，相对路径相对于会话的工作目录进行解析，或相对于 hook 正在处理其事件的子代理的工作目录进行解析
+* **`$.fs.list`**：将一个目录的条目作为 `{ name, kind, size, isLink, mtimeMs }` 返回，不进行递归。`mtimeMs` 字段是文件的修改时间，以自纪元以来的毫秒数表示；对于其他任何类型的条目则为 `0`。
 * **`$.process.run`**：接受参数列表，不使用 shell。它解析为 `{ exitCode, stdout, stderr }`，无论退出码如何。如果程序无法启动或在超时时仍在运行，它会拒绝，默认为 30 秒，因此将其包装在 `try` 和 `catch` 中。
 * **`$.http.fetch`**：最多跟随五次重定向。当重定向到不同的源时，它只保留您设置的 `accept`、`accept-language`、`content-type` 和 `user-agent` 请求头，并丢弃其余请求头，因此依赖其他请求头（如 `Authorization`）的请求在该重定向之后可能会失败。[限制](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md#limits)中列出了它的超时时间和体大小。
 
-这些调用中的每一个本身都是一个事件，以其命名空间和方法命名，不带 `$.`，例如 `fs.read` 用于 `$.fs.read`。[链中较早的](https://code.claude.com/docs/zh-CN/plugins/mods/events.md#the-order-mods-run-in) mod 可以观察、重写或拒绝您的调用，这是组织限制 mod 到达的方式。
+文件、进程、网络以及大多数其他 mods API 调用也都是[事件](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md#mods-api-calls)，例如 `fs.read` 对应 `$.fs.read`。[链中较早的](https://code.claude.com/docs/zh-CN/plugins/mods/events.md#the-order-mods-run-in) mod 可以观察、重写或拒绝这些调用。
 
 mod 可以在命令已产生输出或已退出之后拒绝您的 `$.process.spawn` 调用，且该命令已执行的任何操作都不会被撤销。此时该调用会拒绝，并返回一条以下列字符串之一加上拒绝方 mod 的原因结尾的消息：
 
@@ -457,7 +474,7 @@ mod 可以在命令已产生输出或已退出之后拒绝您的 `$.process.spaw
 
 ## 后续步骤
 
-* [对事件做出反应](https://code.claude.com/docs/zh-CN/plugins/mods/events.md)：hook 工具调用、提示和轮次
+* [对事件做出反应](https://code.claude.com/docs/zh-CN/plugins/mods/events.md)：hook 工具调用、提示词和轮次
 * [在界面中绘制](https://code.claude.com/docs/zh-CN/plugins/mods/interface.md)：在窗格或提示上方显示您的 mod 收集的内容
 * [测试 mod](https://code.claude.com/docs/zh-CN/plugins/mods/test.md)：在测试中存根这些调用中的任何一个
-* [Mods 参考](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md)：事件、mods API 方法和限制
+* [Mods 参考](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md)：在哪里查找方法，以及各项限制

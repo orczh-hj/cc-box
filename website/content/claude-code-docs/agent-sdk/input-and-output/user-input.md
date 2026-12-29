@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -8,17 +16,11 @@
 
 在处理任务时，Claude 有时需要与用户进行沟通。它可能需要在删除文件前获得许可，或需要询问为新项目使用哪个数据库。您的应用程序需要向用户显示这些请求，以便 Claude 可以继续使用他们的输入。
 
-Claude 在两种情况下请求用户输入：当它需要**使用工具的权限**（如删除文件或运行命令）时，以及当它有**澄清问题**（通过 `AskUserQuestion` 工具）时。两者都会触发您的 `canUseTool` 回调，该回调会暂停执行，直到您返回响应。这与普通对话轮次不同，在普通对话轮次中 Claude 完成后等待您的下一条消息。
-
-对于澄清问题，Claude 生成问题和选项。您的角色是向用户呈现这些问题，并返回他们的选择。您不能向此流程添加自己的问题；如果您需要自己询问用户某些内容，请在应用程序逻辑中单独进行。
-
-回调可以无限期地保持待处理状态。执行保持暂停状态，直到您的回调返回。如果用户可能需要比您的进程能够合理保持运行的时间更长的时间来响应，请注册一个 [`PreToolUse` hook](https://code.claude.com/docs/zh-CN/agent-sdk/hooks)，它返回 [`defer` 决定](https://code.claude.com/docs/zh-CN/hooks#defer-a-tool-call-for-later)，而不是在回调中等待，以便进程可以退出并稍后从持久化会话恢复。
-
-本指南向您展示如何检测每种类型的请求并做出适当的响应。
-
 ## 检测 Claude 何时需要输入
 
-在您的查询选项中传递 `canUseTool` 回调。每当 Claude 需要用户输入时，回调就会触发，接收工具名称和输入作为参数：
+若要接收 Claude 的批准请求和问题，请在您的查询选项中传递 `canUseTool` 回调。
+
+此示例注册了一个回调，其参数包括工具名称和输入：
 
 ```python Python theme={null}
 from claude_agent_sdk import ClaudeAgentOptions
@@ -44,18 +46,21 @@ const handleToolRequest: CanUseTool = async (toolName, input, options) => {
 const options = { canUseTool: handleToolRequest };
 ```
 
-回调在两种情况下触发：
+若要区分不同的请求，请检查回调接收到的工具名称，例如：
 
-1. **工具需要批准**：Claude 想要使用不被[权限规则](https://code.claude.com/docs/zh-CN/agent-sdk/permissions.md)或权限模式自动批准的工具。检查 `tool_name` 以获取工具（例如 `"Bash"`、`"Write"`）。
-2. **Claude 提出问题**：Claude 调用 `AskUserQuestion` 工具。检查 `tool_name == "AskUserQuestion"` 以不同方式处理它。如果您指定 `tools` 数组，请包含 `AskUserQuestion` 以使其工作。有关详细信息，请参阅[处理澄清问题](#handle-clarifying-questions)。
+* **`"Bash"` 或 `"Write"` 等工具**：Claude 发起了一个尚未被[权限流程](https://code.claude.com/docs/zh-CN/agent-sdk/permissions.md#how-permissions-are-evaluated)批准或拒绝的调用。请参阅[处理工具批准请求](#handle-tool-approval-requests)。
+* **`"AskUserQuestion"`**：Claude 正在向用户提问。请参阅[处理澄清问题](#handle-clarifying-questions)。
+* **`"SandboxNetworkAccess"`**：某个[沙箱中的命令](https://code.claude.com/docs/zh-CN/sandboxing.md)需要网络访问。若要查看它需要访问哪个主机，请从输入参数中读取 `host` 字段。
 
 > [!WARNING]
 >
-> **回调永远不会对自动批准的工具触发。** [权限评估流程](https://code.claude.com/docs/zh-CN/agent-sdk/permissions.md#how-permissions-are-evaluated)中任何较早的批准、允许规则或 `acceptEdits` 或 `bypassPermissions` 等模式会在咨询 `canUseTool` 之前解决调用。如果您在 `allowed_tools` 中列出一个工具，仅当[评估流程](https://code.claude.com/docs/zh-CN/agent-sdk/permissions.md#how-permissions-are-evaluated)将调用路由回提示（例如询问规则或 `plan` 模式）时，该工具的 `canUseTool` 检查才会运行。对于必须应用于每个工具调用的逻辑，请使用 [`PreToolUse` hook](https://code.claude.com/docs/zh-CN/agent-sdk/hooks)，它在流程的其余部分之前执行，可以允许、拒绝或修改请求。
+> **较早的步骤可能会在 `canUseTool` 运行之前允许或拒绝调用。** [权限评估流程](https://code.claude.com/docs/zh-CN/agent-sdk/permissions.md#how-permissions-are-evaluated)会在您的回调之前检查拒绝规则、权限模式和允许规则。
 >
-> 允许规则不会预先批准[任何模式都不会自动批准的操作](https://code.claude.com/docs/zh-CN/permission-modes.md#actions-no-mode-auto-approves)；有关其中哪些到达回调以及在 `dontAsk` 和 `auto` 模式下发生的情况，请参阅[权限如何评估](https://code.claude.com/docs/zh-CN/agent-sdk/permissions.md#how-permissions-are-evaluated)。
+> 若要检查不经过您的回调就运行的调用（例如在您的[工作目录](https://code.claude.com/docs/zh-CN/permissions.md#working-directories)中读取文件），请使用 [`PreToolUse` hook](https://code.claude.com/docs/zh-CN/agent-sdk/hooks)，它可以允许、拒绝或修改这些调用。
 
-您还可以使用 [`PermissionRequest` hook](https://code.claude.com/docs/zh-CN/agent-sdk/hooks#available-hooks) 在 Claude 等待批准时发送外部通知（Slack、电子邮件、推送）。
+需要批准或回答的工具调用会一直等待，直到您的回调返回。如果用户的响应时间可能超过您的进程合理保持运行的时长，请改为注册一个返回 [`defer` 决策](https://code.claude.com/docs/zh-CN/hooks#defer-a-tool-call-for-later)的 [`PreToolUse` hook](https://code.claude.com/docs/zh-CN/agent-sdk/hooks)。当轮次以 `tool_deferred` 停止原因结束后，进程可以退出，并在稍后从持久化的会话中恢复。
+
+若要在工具调用等待批准时发送外部通知，请使用 [`PermissionRequest` hook](https://code.claude.com/docs/zh-CN/agent-sdk/hooks#available-hooks)。
 
 ## 处理工具批准请求
 
@@ -78,7 +83,7 @@ const options = { canUseTool: handleToolRequest };
 | `Edit` | `file_path`、`old_string`、`new_string` |
 | `Read` | `file_path`、`offset`、`limit` |
 
-有关完整的输入架构，请参阅 SDK 参考：[Python](https://code.claude.com/docs/zh-CN/agent-sdk/python.md#tool-input%2Foutput-types) | [TypeScript](https://code.claude.com/docs/zh-CN/agent-sdk/typescript.md#tool-input-types)。
+有关输入 schema，请参阅 SDK 参考：[Python](https://code.claude.com/docs/zh-CN/agent-sdk/python.md#tool-input%2Foutput-types) | [TypeScript](https://code.claude.com/docs/zh-CN/agent-sdk/typescript.md#tool-input-types)。
 
 您可以向用户显示此信息，以便他们可以决定是否允许或拒绝该操作，然后返回适当的响应。
 
@@ -89,7 +94,6 @@ import asyncio
 
 from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, query
 from claude_agent_sdk.types import (
-    HookMatcher,
     PermissionResultAllow,
     PermissionResultDeny,
     ToolPermissionContext,
@@ -120,11 +124,6 @@ async def can_use_tool(
         return PermissionResultDeny(message="User denied this action")
 
 
-# 必需的解决方法：虚拟 hook 保持流打开以供 can_use_tool 使用
-async def dummy_hook(input_data, tool_use_id, context):
-    return {"continue_": True}
-
-
 async def prompt_stream():
     yield {
         "type": "user",
@@ -139,8 +138,9 @@ async def main():
     async for message in query(
         prompt=prompt_stream(),
         options=ClaudeAgentOptions(
+            # 在 SDK 0.2.140 之前，还需注册一个返回
+            # {"continue_": True} 的 PreToolUse hook，以便为 can_use_tool 保持输入流打开
             can_use_tool=can_use_tool,
-            hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[dummy_hook])]},
         ),
     ):
         if isinstance(message, ResultMessage) and message.subtype == "success":
@@ -199,7 +199,7 @@ for await (const message of query({
 }
 ```
 
-此示例使用 y/n 流，其中除 `y` 之外的任何输入都被视为拒绝。在实践中，您可能会构建一个更丰富的 UI，让用户修改请求、提供反馈或完全重定向 Claude。有关所有响应方式，请参阅[响应工具请求](#respond-to-tool-requests)。
+此示例使用 `y/n` 流程，其中除 `y` 之外的任何输入都被视为拒绝。在实践中，您可能会构建一个更丰富的 UI，让用户修改请求、提供反馈或完全重定向 Claude。有关所有响应方式，请参阅[响应工具请求](#respond-to-tool-requests)。
 
 ### 响应工具请求
 
@@ -253,12 +253,15 @@ for await (const message of query({
 
 > [tab] 批准并进行更改
 >
-> 用户批准但想先修改请求。您可以在工具执行前更改输入。Claude 会看到结果，但不会被告知您更改了任何内容。对于清理参数、添加约束或限制访问范围很有用。
+> 用户批准但想先修改请求。您可以在工具执行前更改输入。对于清理参数、添加约束或限制访问范围很有用。
 >
 > ```python Python theme={null}
 > async def can_use_tool(tool_name, input_data, context):
+>     if not await ask_user(f"Allow {tool_name}?"):
+>         return PermissionResultDeny(message="User declined")
+>
 >     if tool_name == "Bash":
->         # 用户批准，但将所有命令限制在沙箱中
+>         # 用户已批准，但将 /tmp 路径改为 /tmp/sandbox
 >         sandboxed_input = {**input_data}
 >         sandboxed_input["command"] = input_data["command"].replace(
 >             "/tmp", "/tmp/sandbox"
@@ -269,11 +272,15 @@ for await (const message of query({
 >
 > ```typescript TypeScript theme={null}
 > canUseTool: async (toolName, input) => {
+>   if (!(await askUser(`Allow ${toolName}?`))) {
+>     return { behavior: "deny", message: "User declined" };
+>   }
+>
 >   if (toolName === "Bash") {
->     // 用户批准，但将所有命令限制在沙箱中
+>     // 用户已批准，但将命令中的 /tmp 改为 /tmp/sandbox
 >     const sandboxedInput = {
 >       ...input,
->       command: input.command.replace("/tmp", "/tmp/sandbox")
+>       command: (input.command as string).replace(/\/tmp/g, "/tmp/sandbox")
 >     };
 >     return { behavior: "allow", updatedInput: sandboxedInput };
 >   }
@@ -359,23 +366,28 @@ for await (const message of query({
 >
 > ```python Python theme={null}
 > async def can_use_tool(tool_name, input_data, context):
->     if tool_name == "Bash" and "rm" in input_data.get("command", ""):
+>     if tool_name == "Bash" and input_data.get("command", "").startswith("rm "):
 >         # 用户不想删除，建议改为存档
 >         return PermissionResultDeny(
 >             message="User doesn't want to delete files. They asked if you could compress them into an archive instead."
 >         )
+>     if not await ask_user(f"Allow {tool_name}?"):
+>         return PermissionResultDeny(message="User declined")
 >     return PermissionResultAllow(updated_input=input_data)
 > ```
 >
 > ```typescript TypeScript theme={null}
 > canUseTool: async (toolName, input) => {
->   if (toolName === "Bash" && input.command.includes("rm")) {
+>   if (toolName === "Bash" && (input.command as string).startsWith("rm ")) {
 >     // 用户不想删除，建议改为存档
 >     return {
 >       behavior: "deny",
 >       message:
 >         "User doesn't want to delete files. They asked if you could compress them into an archive instead."
 >     };
+>   }
+>   if (!(await askUser(`Allow ${toolName}?`))) {
+>     return { behavior: "deny", message: "User declined" };
 >   }
 >   return { behavior: "allow", updatedInput: input };
 > };
@@ -388,10 +400,6 @@ for await (const message of query({
 ## 处理澄清问题
 
 当 Claude 需要在具有多个有效方法的任务上获得更多指导时，它会调用 `AskUserQuestion` 工具。这会触发您的 `canUseTool` 回调，其中 `toolName` 设置为 `AskUserQuestion`。输入包含 Claude 的问题作为多选选项，您向用户显示这些问题并返回他们的选择。
-
-> [!TIP]
->
-> 澄清问题在 [`plan` 模式](https://code.claude.com/docs/zh-CN/agent-sdk/permissions#plan-mode-plan)中特别常见，其中 Claude 探索代码库并在提出计划前提出问题。这使 plan 模式非常适合交互式工作流，您希望 Claude 在进行更改前收集需求。
 
 以下步骤显示如何处理澄清问题：
 
@@ -484,7 +492,7 @@ canUseTool: async (toolName, input) => {
 
 **4. 从用户收集答案**
 
-向用户呈现问题并收集他们的选择。您如何执行此操作取决于您的应用程序：终端提示、Web 表单、移动对话框等。
+向用户呈现问题并收集他们的选择。
 
 **5. 将答案返回给 Claude**
 
@@ -602,7 +610,7 @@ for await (const message of query({
 | `answers` | 对象，其中键是问题文本，值是所选标签 |
 | `response` | 可选的自由格式回复，用户输入的而不是回答结构化问题 |
 
-对于多选问题，传递标签数组或用 `", "` 连接它们。对于按问题的自由文本，例如"其他"选项，将用户的文本放在 `answers[question]` 中，如[支持自由文本输入](#support-free-text-input)中所示。仅当您的 UI 让用户关闭问题卡并输入不是任何特定问题答案的一般回复时，才设置 `response`。当设置 `response` 时，Claude 会收到"用户回复：…"而不是按问题答案列表。
+对于多选问题，传递标签数组或用 `", "` 连接它们。对于按问题的自由文本，例如"其他"选项，将用户的文本放在 `answers[question]` 中，如[支持自由文本输入](#support-free-text-input)中所示。仅当您的 UI 让用户关闭问题卡并输入不是任何特定问题答案的一般回复时，才设置 `response`。当设置 `response` 时，Claude 会收到"The user responded: …"而不是按问题答案列表。
 
 ```jsonc theme={null}
 {
@@ -618,18 +626,13 @@ for await (const message of query({
 
 #### 支持自由文本输入
 
-Claude 的预定义选项并不总是涵盖用户想要的内容。要让用户输入自己的答案：
-
-* 在 Claude 的选项后显示额外的"其他"选择，接受文本输入
-* 使用用户的自定义文本作为答案值（不是单词"其他"）
+Claude 的预定义选项并不总是涵盖用户想要的内容。要让用户输入自己的答案，请在 Claude 的选项后显示一个额外的"其他"选择，用于接受文本输入。使用用户的自定义文本作为答案值（而不是单词"其他"）。
 
 有关完整实现，请参阅下面的[完整示例](#complete-example)。
 
 ### 完整示例
 
-当 Claude 需要用户输入来继续时，它会提出澄清问题。例如，当被要求帮助为移动应用程序决定技术栈时，Claude 可能会询问跨平台与原生、后端偏好或目标平台。这些问题帮助 Claude 做出与用户偏好相匹配的决定，而不是猜测。
-
-此示例在终端应用程序中处理这些问题。以下是每个步骤发生的情况：
+此示例通过以下步骤在终端应用程序中处理 Claude 的澄清问题：
 
 1. **路由请求**：`canUseTool` 回调检查工具名称是否为 `"AskUserQuestion"` 并路由到专用处理程序
 2. **显示问题**：处理程序循环遍历 `questions` 数组并打印每个问题及编号选项
@@ -643,11 +646,11 @@ Claude 的预定义选项并不总是涵盖用户想要的内容。要让用户�
 import asyncio
 
 from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, query
-from claude_agent_sdk.types import HookMatcher, PermissionResultAllow
+from claude_agent_sdk.types import PermissionResultAllow
 
 
 def parse_response(response: str, options: list) -> str:
-    """将用户输入解析为选项编号或自由文本。"""
+    """Parse user input as option number(s) or free text."""
     try:
         indices = [int(s.strip()) - 1 for s in response.split(",")]
         labels = [options[i]["label"] for i in indices if 0 <= i < len(options)]
@@ -657,7 +660,7 @@ def parse_response(response: str, options: list) -> str:
 
 
 async def handle_ask_user_question(input_data: dict) -> PermissionResultAllow:
-    """显示 Claude 的问题并收集用户答案。"""
+    """Display Claude's questions and collect user answers."""
     answers = {}
 
     for q in input_data.get("questions", []):
@@ -702,17 +705,13 @@ async def prompt_stream():
     }
 
 
-# 必需的解决方法：虚拟 hook 保持流打开以供 can_use_tool 使用
-async def dummy_hook(input_data, tool_use_id, context):
-    return {"continue_": True}
-
-
 async def main():
     async for message in query(
         prompt=prompt_stream(),
         options=ClaudeAgentOptions(
+            # 在 SDK 0.2.140 之前，还需注册一个返回
+            # {"continue_": True} 的 PreToolUse hook，以便为 can_use_tool 保持输入流打开
             can_use_tool=can_use_tool,
-            hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[dummy_hook])]},
         ),
     ):
         if isinstance(message, ResultMessage) and message.subtype == "success":
@@ -797,6 +796,7 @@ main();
 
 * **子代理**：`AskUserQuestion` 目前在通过 Agent 工具生成的子代理中不可用
 * **问题限制**：每个 `AskUserQuestion` 调用支持 1-4 个问题，每个 2-4 个选项
+* **您自己的问题**：问题和选项由 Claude 生成。如需自行向用户提问，请在应用程序逻辑中发起提问
 
 ## 获取用户输入的其他方式
 
@@ -810,8 +810,6 @@ main();
 * **提供额外上下文**：添加 Claude 需要的信息而无需等待它提出问题
 * **构建聊天界面**：让用户在长时间运行的操作期间发送后续消息
 
-流输入非常适合对话式 UI，用户在整个执行过程中与代理交互，而不仅仅在批准检查点。
-
 ### 自定义工具
 
 当您需要以下情况时，使用[自定义工具](https://code.claude.com/docs/zh-CN/agent-sdk/custom-tools.md)：
@@ -819,8 +817,6 @@ main();
 * **收集结构化输入**：构建超越 `AskUserQuestion` 多选格式的表单、向导或多步工作流
 * **集成外部批准系统**：连接到现有的票务、工作流或批准平台
 * **实现特定领域的交互**：创建针对您的应用程序需求定制的工具，如代码审查界面或部署清单
-
-自定义工具让您完全控制交互，但需要比使用内置 `canUseTool` 回调更多的实现工作。
 
 ## 相关资源
 

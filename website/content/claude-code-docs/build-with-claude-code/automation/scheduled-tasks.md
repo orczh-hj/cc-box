@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -12,10 +20,10 @@
 >
 > 以下情况在其他页面中介绍：
 >
-> * **对事件进行实时反应而不是轮询**：请参阅 [Channels](https://code.claude.com/docs/zh-CN/channels.md)。您的 CI 可以直接将失败推送到会话中。
+> * **对事件进行实时反应而不是轮询**：请参阅[频道](https://code.claude.com/docs/zh-CN/channels.md)。您的 CI 可以直接将失败推送到会话中。
 > * **让会话逐轮次持续工作直到满足某个条件，而不是按间隔运行**：请参阅 [`/goal`](https://code.claude.com/docs/zh-CN/goal)。
 
-任务是会话范围的。当您使用 `--resume` 或 `--continue` 恢复时，Claude Code 会恢复尚未[过期](#seven-day-expiry)的任务，除了[限制](#limitations)下列出的任务。对于独立于任何会话而存在的调度，请创建[云端定时任务](https://code.claude.com/docs/zh-CN/routines.md)、设置 [Desktop 定时任务](https://code.claude.com/docs/zh-CN/desktop-scheduled-tasks.md)，或使用 [GitHub Actions](https://code.claude.com/docs/zh-CN/github-actions.md)。
+任务是会话范围的。当您使用 `--resume` 或 `--continue` 恢复时，Claude Code 会恢复尚未[过期](#recurring-task-expiry)的任务，除了[限制](#limitations)下列出的任务。对于独立于任何会话而存在的调度，请创建[云端定时任务](https://code.claude.com/docs/zh-CN/routines.md)、设置 [Desktop 定时任务](https://code.claude.com/docs/zh-CN/desktop-scheduled-tasks.md)，或使用 [GitHub Actions](https://code.claude.com/docs/zh-CN/github-actions.md)。
 
 ## 比较调度选项
 
@@ -78,7 +86,7 @@ Claude Code 提供三种方式来安排定期或一次性工作：
 
 在 [Monitor 工具可用](https://code.claude.com/docs/zh-CN/tools-reference.md#monitor-tool)的会话中，当您请求动态 `/loop` 计划时，Claude 可能会直接使用该工具。Monitor 会运行后台脚本并将每一行输出流式传回，从而完全避免轮询，并且通常比按间隔重新运行提示词更节省 token、响应更及时。
 
-动态安排的循环会像其他任务一样出现在您的[定时任务列表](#manage-scheduled-tasks)中，因此您可以用相同的方式列出或取消它。列表将其待处理的唤醒显示为一次性任务，因此安排在 `:00` 或 `:30` 的唤醒可能会[稍早运行](#when-a-one-shot-task-runs-early)。[七天过期](#seven-day-expiry)规则同样适用于该循环。
+动态安排的循环会出现在您的[定时任务列表](#manage-scheduled-tasks)中，因此您可以让 Claude 列出或取消它。该循环会[在启动 30 天后过期](#recurring-task-expiry)。
 
 > [!NOTE]
 >
@@ -92,13 +100,15 @@ Claude Code 提供三种方式来安排定期或一次性工作：
 * 处理当前分支的 Pull Request：评审意见、失败的 CI 运行、合并冲突
 * 在没有其他待处理事项时，执行清理工作，例如查找 bug 或简化代码
 
-Claude 不会在该范围之外发起新的工作，并且推送或删除等不可逆操作只有在延续会话记录中已授权的内容时才会执行。
+每次运行在推送或删除任何内容之前，都会经过会话的[权限检查](https://code.claude.com/docs/zh-CN/permissions.md)。
+
+单独的 `/loop` 会以[动态选择的间隔](#let-claude-choose-the-interval)运行此提示词：
 
 ```text theme={null}
 /loop
 ```
 
-单独的 `/loop` 会以[动态选择的间隔](#let-claude-choose-the-interval)运行此提示词。添加间隔（例如 `/loop 15m`）即可改为按固定计划运行。要用您自己的默认提示词替换内置提示词，请参阅[使用 loop.md 自定义默认提示词](#customize-the-default-prompt-with-loop-md)。
+添加间隔（例如 `/loop 15m`）即可改为按固定计划运行。要用您自己的默认提示词替换内置提示词，请参阅[使用 loop.md 自定义默认提示词](#customize-the-default-prompt-with-loop-md)。
 
 ### 使用 loop.md 自定义默认提示词
 
@@ -111,7 +121,7 @@ Claude 会在两个位置查找该文件，并使用找到的第一个文件。
 | `.claude/loop.md` | 项目级。两个文件都存在时优先使用。 |
 | `~/.claude/loop.md` | 用户级。适用于任何未定义自己的文件的项目。 |
 
-该文件是纯 Markdown，没有必需的结构。像直接输入 `/loop` 提示词一样编写即可。以下示例用于保持发布分支的健康状态：
+使用纯 Markdown 编写 `loop.md` 文件，如以下用于保持发布分支健康状态的示例所示：
 
 ```markdown title=".claude/loop.md" theme={null}
 Check the `release/next` PR. If CI is red, pull the failing job log,
@@ -124,10 +134,12 @@ quiet, say so in one line.
 
 ### 停止循环
 
-* **[自定节奏的循环](#let-claude-choose-the-interval)**：在循环等待下一次迭代时，按 `Esc` 即可停止它。在 Claude 空闲时，您也可以按 `Ctrl+C` 停止它，但在[您已附加到的后台会话](#detach-without-stopping-a-loop)中除外。`Pending wakeup cancelled` 通知会确认该循环不会再次触发。
-* **[固定间隔的循环](#run-on-a-fixed-interval)**：要停止 `/loop 5m` 之类的循环，请让 Claude 取消它，例如 `cancel the deploy check loop`。`Esc` 和 `Ctrl+C` 无法停止它，也无法停止任何您[通过直接询问 Claude 安排的任务](#manage-scheduled-tasks)。未取消的循环会在[七天后](#seven-day-expiry)结束。
+* **[自定节奏的循环](#let-claude-choose-the-interval)**：在循环等待下一次迭代时，在空输入框中按 `Esc` 即可停止它。在 Claude 空闲时，您也可以按 `Ctrl+C` 停止它，但在[您已附加到的后台会话](#detach-without-stopping-a-loop)中除外。停止后，您会看到 `Pending wakeup cancelled` 通知。
+* **[固定间隔的循环](#run-on-a-fixed-interval)**：要停止 `/loop 5m` 之类的循环，请让 Claude 取消它，例如 `cancel the deploy check loop`。`Esc` 和 `Ctrl+C` 无法停止它，也无法停止任何您[通过直接询问 Claude 安排的任务](#manage-scheduled-tasks)。未取消的循环会在[启动 30 天后](#recurring-task-expiry)结束。
 
-在[自定节奏模式](#let-claude-choose-the-interval)下，Claude 也可以在任务完成后自行结束循环。Claude 会使用 `stop: true` 调用 [`ScheduleWakeup` 工具](https://code.claude.com/docs/zh-CN/tools-reference)，从而立即取消待处理的唤醒。如果某次迭代结束时既没有重新安排也没有停止，Claude Code 会在大约 20 分钟后安排一次备用唤醒，如果该次迭代也没有重新安排，则结束循环。
+在[自定节奏模式](#let-claude-choose-the-interval)下，Claude 也可以在任务完成后自行结束循环。Claude 会使用 `stop: true` 调用 [`ScheduleWakeup` 工具](https://code.claude.com/docs/zh-CN/tools-reference)，从而立即取消待处理的唤醒。
+
+当某次迭代结束而 Claude 没有安排下一次迭代时，自定节奏的循环也可能会停止。如需在大约 20 分钟后额外运行一次迭代，请参阅 [`CLAUDE_CODE_LOOP_KEEPALIVE`](https://code.claude.com/docs/zh-CN/env-vars#variables)。
 
 #### 分离而不停止循环
 
@@ -173,11 +185,11 @@ cancel the deploy check job
 
 调度程序每秒检查一次到期的任务，并以低优先级将其加入队列。计划的提示词在您的回合之间触发，而不是在 Claude 正在响应时。如果 Claude 在任务到期时忙碌，提示词会等到当前回合结束。
 
-所有时间都在您的本地时区中解释。像 `0 9 * * *` 这样的 cron 表达式意味着 9am 在您运行 Claude Code 的任何地方，而不是 UTC。
+任务在运行 Claude Code 的机器或容器所在的时区中运行，因此 cron 表达式 `0 9 * * *` 表示该时区的上午 9 点。
 
 ### 抖动
 
-定时任务的实际运行时间可能与其计划时间不同。如果每个会话的任务都严格按计划运行，许多任务会在同一时刻调用 API，因此 Claude Code 会调整每个任务的运行时间。重复任务会延后运行，但每五分钟运行一次的任务（写作 `*/5 * * * *`）除外。安排在整点或半点的一次性任务会稍微提前运行。
+定时任务的实际运行时间可能与其计划时间不同。为避免许多会话在同一时刻调用 API，Claude Code 可能会[延后启动重复任务](#how-late-a-recurring-task-runs)或[提前启动一次性任务](#when-a-one-shot-task-runs-early)。
 
 要查看任务下次到期的时间，请查看终端中 Claude 的 `CronCreate` 调用下方的行。该行会在计划之后显示该时间，例如 `next run 10:21 AM`。之后如需再次查看，请[让 Claude 列出您的任务](#manage-scheduled-tasks)，并在 `CronList` 调用下方的行中查找 `next run`。这些行中的下次运行时间需要 Claude Code v2.1.299 或更高版本。
 
@@ -189,7 +201,7 @@ cancel the deploy check job
 * **运行间隔不均匀**：间隔不等的任务（例如安排在每小时 `:00` 和 `:15` 运行的任务）每次运行延后的分钟数可能不同。
 * **每五分钟**：写作 `*/5 * * * *` 的任务不会被延迟。恰好在上一次运行五分钟后开始的运行，会在五分钟的[提示缓存](https://code.claude.com/docs/zh-CN/prompt-caching.md#which-ttl-each-request-gets)过期后才开始，因此每次运行都会提前 15 秒开始。
 
-在此表的第一列中找到您的计划，即可查看其每次运行的开始时间。
+下表显示了常见计划的每次运行开始时间。
 
 | 计划 | 每次运行的开始时间 |
 | :- | :- |
@@ -198,15 +210,17 @@ cancel the deploy check job
 | 每 30 分钟 | 延后 0 到 15 分钟 |
 | 每小时，或频率更低（例如每天） | 延后 0 到 30 分钟 |
 
-例如，`7,37 * * * *` 将任务安排在 `:07` 和 `:37` 运行，两者相隔 30 分钟，因此其延迟介于 0 到 15 分钟之间。如果该任务的延迟为 14 分钟，它会在每小时的 `:21` 和 `:51` 运行。将计划更改为其他分钟会改变运行时间，但仍会在其基础上添加延迟。
+例如，`7,37 * * * *` 将任务安排在每小时的第 7 分钟和第 37 分钟运行，两者相隔 30 分钟，因此其延迟介于 0 到 15 分钟之间。如果该任务的延迟为 6 分钟，它会在每小时的第 13 分钟和第 43 分钟运行。将计划更改为其他分钟会改变运行时间，但仍会在其基础上添加延迟。
 
 #### 一次性任务何时提前运行
 
-安排在 `:00` 或 `:30` 的一次性任务最多会提前 90 秒运行。Claude Code 不会调整安排在其他任何分钟的一次性任务，因此当时间很重要时，请避开整点和半点进行安排：使用 `3 9 * * *` 而不是 `0 9 * * *`。
+安排在 `:00` 或 `:30` 的一次性任务最多可能提前 90 秒运行。当时间很重要时，请将其安排在其他任意分钟，例如 `3 9 * * *`。
 
-### 七天过期
+### 重复任务何时过期
 
-重复任务在创建后 7 天自动过期。任务最后触发一次，然后删除自己。这限制了被遗忘的循环可以运行多长时间。如果您需要重复任务持续更长时间，请在过期前取消并重新创建它，或使用[云端定时任务](https://code.claude.com/docs/zh-CN/routines.md)或 [Desktop 定时任务](https://code.claude.com/docs/zh-CN/desktop-scheduled-tasks.md)进行持久调度。
+重复任务在创建后 30 天过期。如果您的会话仍在运行，该任务会最后运行一次，然后删除自己。要让任务继续运行，请在过期前[取消](#manage-scheduled-tasks)并重新创建它，或改用[云端定时任务](https://code.claude.com/docs/zh-CN/routines.md)或 [Desktop 定时任务](https://code.claude.com/docs/zh-CN/desktop-scheduled-tasks.md)。
+
+在 v2.1.330 之前，重复任务在 7 天后过期。在这些版本上创建的固定间隔循环和其他重复任务仍保留该限制。
 
 ## Cron 表达式参考
 
@@ -227,7 +241,7 @@ cancel the deploy check job
 
 ## 禁用会话范围的定时任务
 
-在您的环境中设置 `CLAUDE_CODE_DISABLE_CRON=1` 以完全禁用调度程序。cron 工具和 `/loop` 变得不可用，任何已计划的任务都停止触发。有关禁用标志的完整列表，请参阅[环境变量](https://code.claude.com/docs/zh-CN/env-vars.md)。
+在您的环境中设置 `CLAUDE_CODE_DISABLE_CRON=1` 以完全禁用调度程序。`CronCreate` 和 `/loop` 变得不可用，任何已计划的任务都停止触发。当项目的 `.claude/scheduled_tasks.json` 文件中存有任务时，`CronList` 和 `CronDelete` 仍然可用，因此您仍可以让 Claude 列出或取消这些任务。有关禁用标志的完整列表，请参阅[环境变量](https://code.claude.com/docs/zh-CN/env-vars.md)。
 
 ## 限制
 
@@ -236,13 +250,13 @@ cancel the deploy check job
 * 任务仅在 Claude Code 运行且空闲时触发。关闭终端或让会话退出会停止它们触发。[将会话放在后台](https://code.claude.com/docs/zh-CN/agent-view.md#from-inside-a-session)会将 `/loop` 任务转移到后台会话，该会话继续运行而无需终端。
 * 没有错过触发的追赶。如果任务的计划时间在 Claude 忙于长时间运行的请求时经过，它会在 Claude 变为空闲时触发一次，而不是每个错过的间隔触发一次。
 * 在[后台会话](https://code.claude.com/docs/zh-CN/agent-view.md#from-inside-a-session)中，如果[自定步调的循环](#let-claude-choose-the-interval)的下一次唤醒到期时会话进程未在运行（例如发生崩溃之后），该循环会停止。当进程再次启动时，会话记录会显示一条[说明该唤醒不会触发的通知](https://code.claude.com/docs/zh-CN/errors.md#restarted-after-its-next-loop-wakeup-was-due)。要继续该循环，请[回复该会话](https://code.claude.com/docs/zh-CN/agent-view.md#peek-and-reply)并要求 Claude 保持其运行。
-* 当您使用 `claude --resume` 或 `claude --continue` 恢复会话时，Claude Code 会恢复使用 `CronCreate` 调度的任务，除了已[过期](#seven-day-expiry)的重复任务和计划时间已经过去的一次性任务。[自定步调的 `/loop`](#let-claude-choose-the-interval)不会被恢复，因此请再次运行 `/loop` 以重新启动它。
+* 当您使用 `claude --resume` 或 `claude --continue` 恢复会话时，Claude Code 会恢复使用 `CronCreate` 调度的任务，除了已[过期](#seven-day-expiry)的重复任务和计划时间已经过去的一次性任务。如果您在轮次之间通过选择 `Exit and stop tasks` 退出，也会丢失会话范围的任务。恢复会话后，请重新运行您之前的 `/loop` 命令，以重新启动[自定步调的循环](#let-claude-choose-the-interval)或其他丢失的循环。
 * 恢复的重复任务不会为会话未运行期间错过的运行而触发。其下一次运行是您恢复后第一个到期的运行，并且[抖动](#jitter)适用于该次运行。
 * 当您使用 `claude --resume` 或 `claude --continue` 恢复时，Claude Code 不会重新启动会话结束时正在运行的后台 Bash 命令和监视器。如果您仍然需要其中某一个，请让 Claude 重新启动它。
-* 当[功能标志获取关闭](https://code.claude.com/docs/zh-CN/env-vars.md#features-that-need-feature-flag-fetching)时，Claude Code 会将您要求在会话间保留的任务存储在项目的 `.claude/scheduled_tasks.json` 文件中。当 `.claude` 目录或该文件是符号链接时，Claude Code 会返回错误而不是调度任务。保存的任务仅在您创建它的项目文件夹中运行。如果您将文件复制到另一个文件夹（例如新的 worktree），那里的会话会列出复制的任务但不会运行它们，因此请在该文件夹中再次创建任务。
+* 当[功能标志获取关闭](https://code.claude.com/docs/zh-CN/env-vars.md#features-that-need-feature-flag-fetching)时，Claude Code 会将您要求在会话间保留的任务存储在项目的 `.claude/scheduled_tasks.json` 文件中。当 `.claude` 目录或该文件是符号链接时，Claude Code 会返回错误。要在另一个文件夹（例如新的 worktree）中运行已保存的任务，请在该文件夹中再次创建该任务。
 
 对于需要无人值守运行的 cron 驱动自动化：
 
 * [云端定时任务](https://code.claude.com/docs/zh-CN/routines.md)：在云上按计划运行、通过 API 调用或在 GitHub 事件上运行
-* [GitHub Actions](https://code.claude.com/docs/zh-CN/github-actions.md)：在 CI 中使用 `schedule` 触发器
+* [GitHub Actions](https://code.claude.com/docs/zh-CN/github-actions.md#run-on-a-schedule)：在 CI 中使用 `schedule` 触发器
 * [Desktop 计划任务](https://code.claude.com/docs/zh-CN/desktop-scheduled-tasks.md)：在您的机器上本地运行

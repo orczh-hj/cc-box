@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -23,7 +31,7 @@ Contact sales
 
 了解更多关于 [Team 计划](https://support.claude.com/en/articles/9266767-what-is-the-team-plan) 和 [Enterprise 计划](https://support.claude.com/en/articles/9797531-what-is-the-enterprise-plan)。
 
-下面比较的部署选项涵盖模型推理运行的位置。要在您的组织运营的计算上运行 [Claude Code 网页版](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md) 会话，请参阅 [自托管环境](https://code.claude.com/docs/zh-CN/self-hosted-environments)。
+下面比较的部署选项涵盖模型推理运行的位置。要在您的组织运营的计算上运行 Claude Code [云端会话](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md)，请参阅 [自托管环境](https://code.claude.com/docs/zh-CN/self-hosted-environments)。
 
 如果您的组织有特定的基础设施要求，请比较以下选项：
 
@@ -73,7 +81,7 @@ Contact sales
     </tr>
 
     <tr>
-      <td>Prompt caching</td>
+      <td>提示缓存</td>
       <td>默认启用</td>
       <td>默认启用</td>
       <td>默认启用</td>
@@ -130,9 +138,10 @@ Contact sales
 
 * [Claude for Teams 或 Enterprise](https://code.claude.com/docs/zh-CN/authentication.md#claude-for-teams-or-enterprise)
 * [Anthropic Console](https://code.claude.com/docs/zh-CN/authentication.md#claude-console-authentication)
-* [Claude 应用网关](https://code.claude.com/docs/zh-CN/claude-apps-gateway)，一个自托管网关，在 Amazon Bedrock、Claude Platform on AWS、Google Cloud's Agent Platform、Microsoft Foundry 或 Anthropic API 前面添加 IdP 登录
+* [Claude 应用网关](https://code.claude.com/docs/zh-CN/claude-apps-gateway)，一个自托管网关，在您的云提供商或 Anthropic API 前面添加 IdP 登录
 * [Amazon Bedrock](https://code.claude.com/docs/zh-CN/amazon-bedrock.md)
 * [Claude Platform on AWS](https://code.claude.com/docs/zh-CN/claude-platform-on-aws.md)
+* [Google Cloud 上的 Claude 模型（由 Anthropic 管理）](https://code.claude.com/docs/zh-CN/claude-models-on-google-cloud-anthropic-managed.md)
 * [Google Cloud's Agent Platform](https://code.claude.com/docs/zh-CN/google-vertex-ai.md)
 * [Microsoft Foundry](https://code.claude.com/docs/zh-CN/microsoft-foundry.md)
 
@@ -140,7 +149,7 @@ Contact sales
 
 ## 配置代理和网关
 
-大多数组织可以直接使用云提供商，无需额外配置。但是，如果您的组织有特定的网络或管理要求，您可能需要配置企业代理或 LLM 网关。这些是可以一起使用的不同配置：
+如果您的组织有特定的网络或管理要求，您可能需要配置企业代理或 LLM 网关。这些是可以一起使用的不同配置：
 
 * **企业代理**：通过 HTTP/HTTPS 代理路由流量。如果您的组织要求所有出站流量通过代理服务器以进行安全监控、合规性或网络策略执行，请使用此选项。使用 `HTTPS_PROXY` 或 `HTTP_PROXY` 环境变量进行配置。在[企业网络配置](https://code.claude.com/docs/zh-CN/network-config.md)中了解更多。
 * **LLM 网关**：位于 Claude Code 和云提供商之间的服务，用于处理身份验证和路由。如果您需要跨团队的集中使用情况跟踪、自定义速率限制或预算或集中身份验证管理，请使用此选项。使用 `ANTHROPIC_BASE_URL`、`ANTHROPIC_BEDROCK_BASE_URL`、`ANTHROPIC_AWS_BASE_URL`、`ANTHROPIC_VERTEX_BASE_URL` 或 `ANTHROPIC_FOUNDRY_BASE_URL` 环境变量进行配置。在[LLM 网关](https://code.claude.com/docs/zh-CN/llm-gateway)中了解更多。
@@ -151,7 +160,7 @@ Contact sales
 
 ## 组织的最佳实践
 
-### 投资文档和内存
+### 投资于文档和记忆
 
 投资文档，以便 Claude Code 理解您的代码库。组织可以在多个级别部署 CLAUDE.md 文件。请参阅[CLAUDE.md 文件可以存放的位置](https://code.claude.com/docs/zh-CN/memory.md#choose-where-to-put-claude-md-files)和[如何部署组织范围的 CLAUDE.md](https://code.claude.com/docs/zh-CN/memory.md#deploy-organization-wide-claude-md)。
 
@@ -169,9 +178,13 @@ Contact sales
 
 ### 配置安全策略
 
-安全团队可以配置托管权限，定义 Claude Code 允许和不允许做什么，这不能被本地配置覆盖。[了解更多](https://code.claude.com/docs/zh-CN/security.md)。
+安全团队可以配置托管权限，定义 Claude Code 允许和不允许做什么。[了解更多](https://code.claude.com/docs/zh-CN/security.md)。
 
 要限制托管机器可以使用的这些部署选项，请在托管设置中设置 [`allowedProviders`](https://code.claude.com/docs/zh-CN/settings-reference#allowedproviders)。例如，`["bedrock"]` 仅允许 Amazon Bedrock；同时启用 Mantle 端点的 Bedrock 队列也列出 `"mantle"`。该条目说明哪些端点变量还需要托管 `env` 固定。需要 Claude Code v2.1.285 或更高版本。
+
+> [!NOTE]
+>
+> 当 Desktop 已登录 claude.ai 时，[直接在用户机器上运行](https://code.claude.com/docs/zh-CN/managed-settings.md#where-and-when-a-policy-applies)的 Cowork 会话计为 [`"anthropic"`](https://code.claude.com/docs/zh-CN/settings-reference#allowedproviders)。如果您在 MDM 策略或托管设置文件的 `allowedProviders` 中省略 `"anthropic"`，该会话将被拒绝。如果包含它，该列表也会允许直接发送到 Anthropic 的会话。
 
 ### 利用 MCP 进行集成
 

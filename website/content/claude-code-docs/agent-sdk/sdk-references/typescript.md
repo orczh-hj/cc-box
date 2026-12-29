@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -24,7 +32,7 @@ npm install @anthropic-ai/claude-agent-sdk
 
 要解决此问题，请将平台二进制文件作为文件资产嵌入，在启动时使用 `extractFromBunfs()` 将其提取到真实路径，然后将该路径传递给 [`pathToClaudeCodeExecutable`](#options)。
 
-`extractFromBunfs()` 辅助函数需要 `@anthropic-ai/claude-agent-sdk` v0.3.144 或更高版本。下面的示例为 Apple Silicon 上的 macOS 构建：
+下面的示例为 Apple Silicon 上的 macOS 构建：
 
 ```typescript theme={null}
 import binPath from "@anthropic-ai/claude-agent-sdk-darwin-arm64/claude" with { type: "file" };
@@ -52,7 +60,16 @@ for await (const message of query({
 
 如果您的应用程序将 Agent SDK 与其自己的依赖项一起捆绑，请从 `@anthropic-ai/claude-agent-sdk/core` 而不是包根目录导入。`/core` 入口需要 TypeScript Agent SDK v0.3.282 或更高版本，其类型需要 TypeScript 5.0 或更高版本。
 
-`/core` 入口导出与根入口相同的 `query()`、`startup()`、`tool()`、`createSdkMcpServer()` 和 `resolveSettings()`，以及重命名、标记和删除会话的函数、`AbortError`、运行时常量和每种类型。它不添加自己的名称。为了保持应用程序加载的代码较小，`/core` 省略了一些根导出，包括 `prewarm()`、`InMemorySessionStore` 类以及列出、读取、分叉、导入和总结会话的辅助函数。如果您需要其中之一，请改用根入口。
+您可以从 `/core` 导入以下导出：
+
+* 与根入口相同的 `query()`、`startup()`、`tool()`、`createSdkMcpServer()`、`resolveSettings()` 和 `matchDeniedModels()` 函数
+* alpha 版 [`prewarm()`](#prewarm) 函数，需要 Agent SDK v0.3.314 或更高版本
+* [`getSessionInfo()`](#getsessioninfo) 函数，需要 Agent SDK v0.3.326 或更高版本
+* [用于会话分叉、Remote Control 和使用统计的 alpha 版函数](#alpha-fork-remote-control-and-usage-functions)，需要 Agent SDK v0.3.354 或更高版本
+* 重命名、标记、归档和删除会话的函数
+* `AbortError` 类、运行时常量和每种类型
+
+如果您需要 `/core` 排除的导出，例如 `getSessionMessages()` 函数或 `InMemorySessionStore` 类，请改用根入口。
 
 根入口内联了自己的 `zod` 和 `@modelcontextprotocol/sdk` 副本。`/core` 入口从您的 `node_modules` 按照 Agent SDK 的 `peerDependencies` 声明的范围导入它们，因此已经包含它们的捆绑包不会携带第二个副本。在给定的进程中从根或 `/core` 导入，而不是两者：它们是单独的捆绑包，加载两者会给您两个 Agent SDK 类和状态的副本。
 
@@ -101,9 +118,16 @@ function startup(params?: {
 | `options` | [`Options`](#options) | 可选的配置对象。与 `query()` 的 `options` 参数相同 |
 | `initializeTimeoutMs` | `number` | 等待子进程初始化的最长时间（毫秒）。默认为 `60000`。如果初始化未能在此时间内完成，promise 将以超时错误被拒绝 |
 
+仅当未设置 `initializeTimeoutMs` 时，运行缓慢的 [SessionStart](https://code.claude.com/docs/zh-CN/hooks.md#sessionstart) 和 [Setup](https://code.claude.com/docs/zh-CN/hooks.md#setup) [命令 hook](https://code.claude.com/docs/zh-CN/hooks.md#command-hook-fields) 才会获得额外时间：
+
+* **如果您不设置该值：** 这些 hook 运行所花费的时间不计入 60 秒的默认值，总计最多 10 分钟，因此初始化最多可能需要 11 分钟。
+* **如果您设置了某个值（包括 `60000`）：** 该值即为上限，即使 hook 正在运行也是如此。
+
+额外时间需要 TypeScript Agent SDK v0.3.304 或更高版本。
+
 #### 返回值
 
-返回一个 `Promise<`[`WarmQuery`](#warmquery)`>`，在子进程启动并完成初始化握手后解析。
+返回一个 `Promise<`[`WarmQuery`](#warmquery)`>`，在子进程启动并完成初始化握手后解析。如果该 promise 被拒绝，请检查错误中是否有一个无类型的 `startupFailureReason` 属性，其中保存一个 [`startup_failure_reason`](#startup_failure_reason) 值。`startupFailureReason` 需要 Agent SDK v0.3.312 或更高版本。
 
 对于 `SessionStart` 或 `Setup` hook 在握手完成之前发出的 [`hook_progress`](#sdkhookprogressmessage) 消息，您只会收到最新的一条，其中包含该 hook 截至当时的全部输出。`startup()` 会暂存该消息、该 hook 的 [`hook_started`](#sdkhookstartedmessage) 消息，以及子进程在握手完成之前发出的所有其他内容。当您对 `WarmQuery` 调用 `.query()` 并迭代结果时，这些暂存的消息才会传递给您。
 
@@ -114,10 +138,10 @@ function startup(params?: {
 ```typescript theme={null}
 import { startup } from "@anthropic-ai/claude-agent-sdk";
 
-// Pay startup cost upfront
+// 预先承担启动开销
 const warm = await startup({ options: { maxTurns: 3 } });
 
-// Later, when a prompt is ready, this is immediate
+// 稍后，当提示词就绪时，此调用会立即执行
 for await (const message of warm.query("What files are here?")) {
   console.log(message);
 }
@@ -125,9 +149,9 @@ for await (const message of warm.query("What files are here?")) {
 
 ### `prewarm()`
 
-*Alpha。* 在您知道某个 Claude Code 进程将服务于哪个会话之前，先将其作为备用进程启动，以便稍后通过 [`claim()`](#spareprocess) 将其绑定到会话。适用于在用户选择文件夹之前就已启动的应用程序。需要 TypeScript Agent SDK v0.3.282 或更高版本。
+*Alpha。* 在您知道某个 Claude Code 进程将服务于哪个会话之前，先将其作为备用进程启动，以便稍后通过 [`claim()`](#spareprocess) 将其绑定到会话。需要 TypeScript Agent SDK v0.3.282 或更高版本。
 
-`prewarm()` 完成与 [`startup()`](#startup) 相同的初始化握手；如果您设置了 `options.cwd`，进程将在该目录中等待，否则将在您的 Claude Code 配置目录下的一个私有临时目录中等待。会话的工作目录、其 `SessionStart` hook、其 stdio MCP 服务器以及其 CLAUDE.md 和 git 上下文都要等到认领时才会确定。备用进程在等待期间大约占用 230 到 260 MB 内存。如果您的 [`spawnClaudeCodeProcess`](#options) 在另一台机器或容器中运行 Claude Code，请将 `options.cwd` 设置为该环境中存在的目录，供备用进程在其中等待。
+当您的应用程序在用户选择文件夹之前就已启动时，请使用 `prewarm()`。如果用户可能选择您不信任的文件夹，请参阅[您不信任的工作目录](https://code.claude.com/docs/zh-CN/agent-sdk/secure-deployment.md#working-directories-you-dont-trust)。
 
 ```typescript theme={null}
 function prewarm(params?: {
@@ -136,7 +160,31 @@ function prewarm(params?: {
 }): Promise<SpareProcess>;
 ```
 
-`options` 和 `initializeTimeoutMs` 的含义与 `startup()` 中相同，只是 `options.cwd` 仅设置备用进程等待所在的目录。进程完成初始化握手后，promise 将解析为一个 [`SpareProcess`](#spareprocess)。如果 `options` 设置了 `resume`、`continue` 或 `forkSession`，`prewarm()` 会抛出错误，因为备用进程尚无会话。认领时无法设置的所有内容，例如 `mcpServers`、`hooks`、`canUseTool`、`settingSources`、`systemPrompt` 和 `plugins`，在备用进程的整个生命周期内都是固定的，因此请为每组不同的此类选项保留一个备用进程，并在这些选项发生变化时重新预热。
+#### 参数
+
+| 参数 | 类型 | 描述 |
+| :- | :- | :- |
+| `options` | [`Options`](#options) | 可选的配置对象，与 `startup()` 接受的类型相同 |
+| `initializeTimeoutMs` | `number` | 等待备用进程初始化的最长时间（毫秒）。默认为 `60000`。如果初始化未能在此时间内完成，promise 将以超时错误被拒绝 |
+
+#### 返回值
+
+返回一个 `Promise<`[`SpareProcess`](#spareprocess)`>`，在备用进程可供认领时解析。
+
+如果您在 `options` 中请求 `resume`、`continue` 或 `forkSession`，该 promise 将被拒绝，因为备用进程尚无会话。
+
+#### 备用进程的工作方式
+
+* **备用进程在何处等待：** 在您的 Claude Code 配置目录下的一个私有临时目录中；如果您在 `prewarm()` 中设置了 `options.cwd`，则在该目录中等待。
+* **如果您的 [`spawnClaudeCodeProcess`](#options) 在另一台机器或容器中运行 Claude Code：** 请向 `prewarm()` 传入在该环境中存在的 `options.cwd`，因为默认的临时目录是在您的机器上创建的。
+* **内存：** 每个备用进程在等待期间大约占用 230 到 260 MB 内存。
+* **在您调用 `claim()` 之前不会发生的操作：**
+  * 切换到您传给 `claim()` 的工作目录
+  * 运行 SessionStart hook
+  * 启动 stdio MCP 服务器
+  * 加载 CLAUDE.md 和 git 上下文
+* **认领时无法更改的内容：** `mcpServers`、`hooks`、`canUseTool`、`settingSources` 和 `plugins` 等选项会保留其在 `prewarm()` 中的值。[`SpareProcess`](#spareprocess) 列出了认领时可以设置的内容。
+* **如果不同会话需要为这些选项使用不同的值：** 请为每组值分别保留一个备用进程。
 
 #### 示例
 
@@ -145,18 +193,18 @@ function prewarm(params?: {
 ```typescript theme={null}
 import { prewarm } from "@anthropic-ai/claude-agent-sdk";
 
-// On application boot, before the session's folder is known
+// 在应用程序启动时，尚不知道会话的文件夹之前
 const spare = await prewarm({ options: { maxTurns: 3 } });
 
-// Later, when the user starts a session in a folder
+// 稍后，当用户在某个文件夹中开始会话时
 const claimedQuery = spare.claim({
   prompt: "What files are here?",
   options: { cwd: "/path/to/project" },
 });
 
 spare.claimed.catch((error: Error) => {
-  // Unless the message starts with "option_not_applied", the prompt didn't run:
-  // start this session with query() instead
+  // 除非消息以 "option_not_applied" 开头，否则提示词并未运行：
+  // 请改用 query() 启动此会话
   console.error("Claim failed:", error.message);
 });
 
@@ -165,7 +213,7 @@ try {
     console.log(message);
   }
 } catch (error) {
-  // After a refused claim, the claimed query throws once it has yielded the error result
+  // 认领被拒绝后，已认领的查询会在产出错误结果后抛出异常
   console.error(`Session ended with an error: ${error}`);
 }
 ```
@@ -458,9 +506,10 @@ function resolveSettings(
 | 参数 | 类型 | 默认值 | 描述 |
 | :- | :- | :- | :- |
 | `options.cwd` | `string` | `process.cwd()` | 解析项目设置和本地设置时所相对的目录 |
-| `options.settingSources` | [`SettingSource`](#settingsource)`[]` | 所有来源 | 要加载哪些文件系统来源。传入 `[]` 可跳过用户设置、项目设置和本地设置。[端点托管策略](https://code.claude.com/docs/zh-CN/managed-settings.md#delivery-mechanisms) 在所有情况下都会加载。仅当您传入 `options.serverManagedSettings` 时，`resolveSettings()` 才会包含服务器托管设置 |
+| `options.settingSources` | [`SettingSource`](#settingsource)`[]` | 所有来源 | 要加载哪些文件系统来源。传入 `[]` 可跳过用户设置、项目设置和本地设置。[端点托管策略](https://code.claude.com/docs/zh-CN/managed-settings.md#delivery-mechanisms) 的加载不受此选项影响 |
 | `options.managedSettings` | `Settings` | `undefined` | 由嵌入宿主提供的策略层级设置。遵循与 [`Options` 中的 `managedSettings`](#options) 相同的规则，不同之处在于 `resolveSettings()` 不会执行已配置的 [`policyHelper`](https://code.claude.com/docs/zh-CN/settings-reference#policyhelper)，因此快照中可能包含实时会话会丢弃的设置 |
 | `options.serverManagedSettings` | `Settings` | `undefined` | 来自 `/api/claude_code/settings` 的服务器托管设置负载。非限制性键将不经过滤直接传递 |
+| `options.readRegistryPolicy` | `() => { hklm: string \| null; hkcu: string \| null } \| undefined` | `undefined` | 在原生 Windows 上使用的一个同步函数，返回每个配置单元中名为 `Settings` 的 [策略注册表值](https://code.claude.com/docs/zh-CN/managed-settings.md#delivery-mechanisms) 中的字符串，这样 SDK 就不会启动 `reg.exe`。对于没有该值的配置单元，请返回 `null`。如果该函数返回 `undefined` 或抛出错误，SDK 会启动 `reg.exe`。需要 Agent SDK v0.3.345 或更高版本 |
 
 #### 返回类型：`ResolvedSettings`
 
@@ -488,6 +537,28 @@ console.log(`Cleanup period: ${effective.cleanupPeriodDays} days`);
 console.log(`Set by: ${provenance.cleanupPeriodDays?.source}`);
 ```
 
+### `matchDeniedModels()`
+
+报告 `models` 中哪些模型会被 [`deniedModels`](https://code.claude.com/docs/zh-CN/settings-reference#deniedmodels) 列表阻止。`denied` 为每个模型保存一个布尔值，当某个条目阻止该模型时为 `true`。`warnings` 会标记被忽略的输入，以及实际阻止范围比表面看起来更多或更少的条目。`false` 并不意味着该模型被允许，因为 Claude Code 还会检查别名和模型覆盖。此函数处于 alpha 阶段，需要 Agent SDK v0.3.323 或更高版本。
+
+```typescript theme={null}
+function matchDeniedModels(
+  models: readonly string[],
+  deniedModels: readonly string[] | undefined
+): Promise<{ denied: boolean[]; warnings: string[] }>;
+```
+
+### 用于会话分叉、Remote Control 和使用统计的 alpha 函数
+
+以下 alpha 函数需要 Agent SDK v0.3.354 或更高版本：
+
+| 函数 | 描述 |
+| :- | :- |
+| `copyTranscriptForFork()` | 将会话的会话记录复制到应用程序传入的可写流中，用于[分叉](https://code.claude.com/docs/zh-CN/agent-sdk/sessions.md#fork-to-explore-alternatives)。使用它代替 [`forkSession()`](#forksession) 可保留每条消息的 UUID |
+| `copySubagentsForFork()` | 将子代理会话记录从会话复制到其分叉 |
+| `loadRemoteControlHost()` | 返回用于从应用程序通过 [Remote Control](https://code.claude.com/docs/zh-CN/remote-control.md) 提供本地文件夹的函数 |
+| `readUsageStats()` | 按照 [`/stats`](https://code.claude.com/docs/zh-CN/commands#all-commands) 命令的方式，从本地会话记录中统计会话、消息和 token 数量 |
+
 ## 类型
 
 ### `Options`
@@ -501,8 +572,9 @@ console.log(`Set by: ${provenance.cleanupPeriodDays?.source}`);
 | `agent` | `string` | `undefined` | 主线程的 Agent 名称。该 Agent 必须在 `agents` 选项或设置中定义 |
 | `agents` | `Record<string, [`AgentDefinition`](#agentdefinition)>` | `undefined` | 以编程方式定义子代理 |
 | `agentProgressSummaries` | `boolean` | `false` | 为 `true` 时，为子代理生成单行进度摘要，并通过 `summary` 字段在 [`task_progress`](#sdktaskprogressmessage) 事件中转发。适用于前台和后台子代理 |
-| `allowDangerouslySkipPermissions` | `boolean` | `false` | 启用绕过权限。使用 `permissionMode: 'bypassPermissions'` 时必需，无论是在启动时还是之后通过 `setPermissionMode()` 设置。有关它与 `permissionMode: 'plan'` 的交互方式，请参阅[计划模式](https://code.claude.com/docs/zh-CN/agent-sdk/permissions.md#plan-mode-plan) |
+| `allowDangerouslySkipPermissions` | `boolean` | `false` | 通过 `setPermissionMode()` 将以其他权限模式启动的会话切换到 `bypassPermissions` 模式时必需。有关它与 `permissionMode: 'plan'` 的交互方式，请参阅[计划模式](https://code.claude.com/docs/zh-CN/agent-sdk/permissions.md#plan-mode-plan) |
 | `allowedTools` | `string[]` | `[]` | 无需提示即可自动批准的工具，从[网络路径](https://code.claude.com/docs/zh-CN/permissions.md#network-paths)读取的操作除外。这并不会将 Claude 限制为仅使用这些工具。如果您在此处指定了某个[任务跟踪工具](https://code.claude.com/docs/zh-CN/agent-sdk/todo-tracking.md#model-availability)，Claude Code 也会为该会话启用它。其他未列出的工具将交由 `permissionMode` 和 `canUseTool` 处理。使用 `disallowedTools` 来阻止工具。请参阅[权限](https://code.claude.com/docs/zh-CN/agent-sdk/permissions.md#allow-and-deny-rules) |
+| `askWhenAutoModeCannotCheck` | `boolean` | `false` | 设置为 `true` 后，当[自动模式](https://code.claude.com/docs/zh-CN/permission-modes.md#eliminate-prompts-with-auto-mode)的安全检查不可用时，工具调用会发送到您的 `canUseTool` 回调，而不是被拒绝。Claude Code 仍会自行拒绝其中一部分调用（例如检查超时时）；如果会话加载了任何自定义[自动模式阻止规则](https://code.claude.com/docs/zh-CN/auto-mode-config.md#override-the-block-and-allow-rules)，则会拒绝所有此类调用。仅当有人负责应答该回调时才设置此选项，因为被允许的调用将不经检查地运行。需要 Agent SDK v0.3.339 或更高版本 |
 | `betas` | [`SdkBeta`](#sdkbeta)`[]` | `[]` | 启用 beta 功能 |
 | `canUseTool` | [`CanUseTool`](#canusetool) | `undefined` | 自定义权限函数，仅在[权限流程](https://code.claude.com/docs/zh-CN/agent-sdk/permissions.md#how-permissions-are-evaluated)落到提示环节时调用。对于由 `allowedTools`、允许规则或 `permissionMode` 自动批准的调用，不会调用此函数。允许规则不会预先批准[任何模式都不会自动批准的操作](https://code.claude.com/docs/zh-CN/permission-modes.md#actions-no-mode-auto-approves)。详情请参阅 [`CanUseTool`](#canusetool) |
 | `continue` | `boolean` | `false` | 继续最近的对话 |
@@ -512,7 +584,7 @@ console.log(`Set by: ${provenance.cleanupPeriodDays?.source}`);
 | `disallowedTools` | `string[]` | `[]` | 要拒绝的工具。像 `"Bash"` 这样的裸名称会将该工具从 Claude 的上下文中移除。像 `"Bash(rm *)"` 这样的限定规则会保留该工具可用，但在所有权限模式（包括 `bypassPermissions`）下拒绝匹配的调用，匹配基于[命令的书写形式](https://code.claude.com/docs/zh-CN/permissions.md#bash-rule-limits)。请参阅[权限](https://code.claude.com/docs/zh-CN/agent-sdk/permissions.md#allow-and-deny-rules) |
 | `effort` | `'low' \| 'medium' \| 'high' \| 'xhigh' \| 'max'` | `undefined` | 控制 Claude 在回复中投入的 effort。与自适应思考配合使用以引导思考深度。请参阅[调整 effort 级别](https://code.claude.com/docs/zh-CN/model-config.md#adjust-effort-level) |
 | `enableFileCheckpointing` | `boolean` | `false` | 启用文件更改跟踪以便回退。请参阅[文件检查点功能](https://code.claude.com/docs/zh-CN/agent-sdk/file-checkpointing.md) |
-| `env` | `Record<string, string \| undefined>` | `process.env` | 环境变量。设置后，它会替换子进程环境，而不是与 `process.env` 合并，因此请传递 `{ ...process.env, YOUR_VAR: 'value' }` 以保留 `PATH` 等继承的变量。有关此模式的示例，请参阅[处理缓慢或停滞的 API 响应](#handle-slow-or-stalled-api-responses)；有关底层 CLI 读取的变量，请参阅[环境变量](https://code.claude.com/docs/zh-CN/env-vars.md)。设置 `CLAUDE_AGENT_SDK_CLIENT_APP` 可在 User-Agent 标头中标识您的应用 |
+| `env` | `Record<string, string \| undefined>` | `process.env` | 环境变量。设置后，它会替换子进程环境，而不是与 `process.env` 合并，因此请传入 `{ ...process.env, YOUR_VAR: 'value' }` 以保留 `PATH` 等继承的变量。有关此模式的示例，请参阅[处理缓慢或停滞的 API 响应](#handle-slow-or-stalled-api-responses)；有关底层 CLI 读取的变量，请参阅[环境变量](https://code.claude.com/docs/zh-CN/env-vars.md)。设置文件的 [`env` 块](https://code.claude.com/docs/zh-CN/settings-reference#env)可以覆盖您的值；请参阅 [`settingSources`](#settingsource)。设置 `CLAUDE_AGENT_SDK_CLIENT_APP` 以在 User-Agent 标头中标识您的应用 |
 | `executable` | `'bun' \| 'deno' \| 'node'` | 自动检测 | 要使用的 JavaScript 运行时 |
 | `executableArgs` | `string[]` | `[]` | 传递给可执行文件的参数 |
 | `extraArgs` | `Record<string, string \| null>` | `{}` | 附加参数 |
@@ -523,7 +595,7 @@ console.log(`Set by: ${provenance.cleanupPeriodDays?.source}`);
 | `includeHookEvents` | `boolean` | `false` | 在消息流中以 [`SDKHookStartedMessage`](#sdkhookstartedmessage)、[`SDKHookProgressMessage`](#sdkhookprogressmessage) 和 [`SDKHookResponseMessage`](#sdkhookresponsemessage) 的形式包含 hook 生命周期事件。`SessionStart` 和 `Setup` hook 的生命周期事件始终会包含，无需此选项。某些 hook 事件（例如 `Notification`、`SessionEnd`、`PreCompact` 和 `PostCompact`）即使启用此选项也永远不会产生 `SDKHookStartedMessage`。对于这些事件，当运行超过一秒的命令 hook 产生输出时，Claude Code 仍会发出 `SDKHookProgressMessage`，并且仅在[在后台运行的](https://code.claude.com/docs/zh-CN/hooks.md#run-hooks-in-the-background) hook 完成时才发出 `SDKHookResponseMessage` |
 | `includePartialMessages` | `boolean` | `false` | 包含部分消息事件 |
 | `loadTimeoutMs` | `number` | `60000` | *Alpha。* 在恢复物化期间，每次 `sessionStore.load()` 和 `sessionStore.listSubkeys()` 调用的超时时间（毫秒）。如果适配器在此时间窗口内未完成，查询将失败而不是挂起。未设置 `sessionStore` 时忽略 |
-| `managedSettings` | `Settings` | `undefined` | 由您的宿主进程提供给所生成会话的策略层级设置。在部署了管理员托管设置的机器上，除非管理员优先级最高的托管源设置了 `parentSettingsBehavior: 'merge'`，否则 Claude Code 会忽略这些设置；并且当 [`policyHelper`](https://code.claude.com/docs/zh-CN/settings-reference#policyhelper) 提供托管设置时，永远不会合并它们。合并的值会经过一个仅限收紧的过滤器；[限制父级设置](https://code.claude.com/docs/zh-CN/claude-apps-gateway#restrict-parent-settings)介绍了过滤器允许的内容以及 `allowManaged*Only` 锁定。设置了 [`CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST`](https://code.claude.com/docs/zh-CN/env-vars) 的宿主会改为直接从此负载中读取三个键：在 Claude Code v2.1.222 或更高版本中读取其[模型配置](https://code.claude.com/docs/zh-CN/model-config.md#restrict-model-selection)；在 v2.1.246 或更高版本中，当没有托管源设置 [`modelPricing`](https://code.claude.com/docs/zh-CN/settings-reference#modelpricing) 时读取该键；在 v2.1.247 或更高版本中读取其 `ENABLE_TOOL_SEARCH` env 条目 |
+| `managedSettings` | `Settings` | `undefined` | 由您的宿主进程提供给所生成会话的策略层级设置。在部署了管理员托管设置的机器上，除非管理员优先级最高的托管源设置了 `parentSettingsBehavior: 'merge'`，否则 Claude Code 会忽略这些设置；并且当 [`policyHelper`](https://code.claude.com/docs/zh-CN/settings-reference#policyhelper) 提供托管设置时，永远不会合并它们。合并的值会经过一个仅限收紧的过滤器；[限制父级设置](https://code.claude.com/docs/zh-CN/claude-apps-gateway#restrict-parent-settings)介绍了过滤器允许的内容以及 `allowManaged*Only` 锁定。对于设置了 [`CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST`](https://code.claude.com/docs/zh-CN/env-vars) 的宿主，Claude Code 会改为直接从此负载中读取三个键：在 Claude Code v2.1.222 或更高版本中读取其[模型配置](https://code.claude.com/docs/zh-CN/model-config.md#restrict-model-selection)；在 v2.1.246 或更高版本中，当没有托管源设置 [`modelPricing`](https://code.claude.com/docs/zh-CN/settings-reference#modelpricing) 时读取该键；在 v2.1.247 或更高版本中读取其 `ENABLE_TOOL_SEARCH` env 条目 |
 | `maxBudgetUsd` | `number` | `undefined` | 当客户端成本估算达到此美元值时停止查询。估算值可能超过此值，因此请[留出余量](https://code.claude.com/docs/zh-CN/agent-sdk/agent-loop.md#budget-headroom)。仅计算本次调用自身的花费；从恢复的会话中还原的总计不计入。有关准确性注意事项和重置行为，请参阅[跟踪成本和用量](https://code.claude.com/docs/zh-CN/agent-sdk/cost-tracking.md) |
 | `maxThinkingTokens` | `number` | `undefined` | *已弃用：* 请改用 `thinking`。思考过程的最大 token 数 |
 | `maxTurns` | `number` | `undefined` | 最大 Agent [轮次](https://code.claude.com/docs/zh-CN/agent-sdk/agent-loop.md#turns-and-messages) |
@@ -536,8 +608,8 @@ console.log(`Set by: ${provenance.cleanupPeriodDays?.source}`);
 | `permissionMode` | [`PermissionMode`](#permissionmode) | `undefined` | 会话的权限模式。如果省略它且没有其他内容设置权限模式（例如 [`permissions.defaultMode`](https://code.claude.com/docs/zh-CN/settings-reference#permissions-defaultmode) 设置），会话将以 `default` 启动。请参阅[权限模式](https://code.claude.com/docs/zh-CN/agent-sdk/permissions.md#permission-modes) |
 | `permissionPromptToolName` | `string` | `undefined` | 用于权限提示的 MCP 工具名称 |
 | `permissionPrompts` | `'host' \| 'none'` | `'host'` | 由谁回答权限提示：`'host'` 将其路由到您的 [`canUseTool`](#canusetool) 回调或 `permissionPromptToolName` 工具，`'none'` 则[拒绝本应触发提示的调用](https://code.claude.com/docs/zh-CN/agent-sdk/permissions.md#how-permissions-are-evaluated)。需要 Claude Code v2.1.259 或更高版本 |
-| `persistSession` | `boolean` | `true` | 为 `false` 时，禁用会话持久化到磁盘。会话之后将无法恢复 |
-| `planModeInstructions` | `string` | `undefined` | 计划模式的自定义工作流指令。当 `permissionMode` 为 `'plan'` 时，此字符串会替换默认的计划模式工作流正文。CLI 仍会用只读强制前言和 ExitPlanMode 协议尾注将其包裹 |
+| `persistSession` | `boolean` | `true` | 为 `false` 时，Claude Code 会跳过将会话记录写入磁盘，因此您之后无法恢复该会话。某些会话文件[仍会保存到磁盘](https://code.claude.com/docs/zh-CN/claude-directory.md#plaintext-storage) |
+| `planModeInstructions` | `string` | `undefined` | 计划模式的自定义工作流指令。当 `permissionMode` 为 `'plan'` 时，此字符串会替换默认的计划模式工作流正文。CLI 会添加其计划模式前言，以及一段告诉 Claude 如何移交计划的尾注 |
 | `plugins` | [`SdkPluginConfig`](#sdkpluginconfig)`[]` | `[]` | 从本地路径加载自定义插件。详情请参阅[插件](https://code.claude.com/docs/zh-CN/agent-sdk/plugins.md) |
 | `projectConfigRoot` | `string` | `undefined` | `cwd` 作为其 worktree 的受信任检出目录的绝对路径。Claude Code 会从此目录而不是 `cwd` 读取项目设置、`.mcp.json` 以及项目 `.claude/` 中的命令、Agent、skill、工作流、Routine 和输出样式，并将 `CLAUDE_PROJECT_DIR` 设置为此目录。hook、`apiKeyHelper` 等辅助脚本以及 stdio MCP 服务器会以此目录作为工作目录启动。`CLAUDE.md` 文件和 `.claude/rules/` 仍从 `cwd` 加载。需要 Claude Code v2.1.275 或更高版本 |
 | `promptSuggestions` | `boolean` | `false` | 启用提示词建议。每轮结束后，Claude Code 会发出一条 `prompt_suggestion` 消息，其中包含预测的下一条用户提示词。对于某些轮次，Claude Code 不会生成建议，例如当您的账户接近或已达到用量限制时。请参阅[Claude Code 何时跳过建议](https://code.claude.com/docs/zh-CN/interactive-mode.md#when-claude-code-skips-suggestions) |
@@ -549,11 +621,12 @@ console.log(`Set by: ${provenance.cleanupPeriodDays?.source}`);
 | `sessionStore` | [`SessionStore`](https://code.claude.com/docs/zh-CN/agent-sdk/session-storage#the-sessionstore-interface) | `undefined` | 将会话记录镜像到外部后端，以便其他主机可以恢复它们。请参阅[将会话持久化到外部存储](https://code.claude.com/docs/zh-CN/agent-sdk/session-storage.md) |
 | `sessionStoreFlush` | `'batched' \| 'eager'` | `'batched'` | *Alpha。* `sessionStore` 的刷新模式。未设置 `sessionStore` 时忽略 |
 | `settings` | `string \| Settings` | `undefined` | 内联[设置](https://code.claude.com/docs/zh-CN/settings.md)对象、设置文件路径或内联 JSON 字符串。填充[优先级顺序](https://code.claude.com/docs/zh-CN/settings.md#settings-precedence)中的标志设置层。可在运行时通过 [`applyFlagSettings()`](#applyflagsettings) 更改 |
+| `settingsDelivery` | `'argv' \| 'initialize'` | `'argv'` | 内联 `settings` 和 `sandbox` 选项传递到 Claude Code 的方式。`'argv'` 值将它们作为命令行参数传递，`'initialize'` 则通过 stdin 发送。需要 Agent SDK v0.3.345 或更高版本。`'initialize'` 值还需要 Claude Code v2.1.327 或更高版本 |
 | `settingSources` | [`SettingSource`](#settingsource)`[]` | CLI 默认值（所有来源） | 控制要加载哪些文件系统设置。传递 `[]` 可禁用用户、项目和本地设置。[端点托管策略](https://code.claude.com/docs/zh-CN/managed-settings.md#delivery-mechanisms)无论如何都会加载；当会话在[符合条件的配置](https://code.claude.com/docs/zh-CN/server-managed-settings.md#platform-availability)上使用组织凭据进行身份验证时，会获取服务器托管设置。请参阅[使用 Claude Code 功能](https://code.claude.com/docs/zh-CN/agent-sdk/claude-code-features.md#what-settingsources-does-not-control) |
-| `skills` | `string[] \| 'all'` | `undefined` | 会话可用的 skill。传递 `'all'` 以启用所有发现的 skill，或传递 skill 名称列表。仅传递精确名称。在 Agent SDK v0.3.221 或更高版本中，SDK 会在启动 Claude Code 进程之前以错误拒绝格式错误和通配符形式的名称。设置后，SDK 会自动将 Skill 工具添加到 `allowedTools`。如果您同时传递了 `tools`，请在该列表中包含 `'Skill'`。请参阅 [Skills](https://code.claude.com/docs/zh-CN/agent-sdk/skills.md) |
+| `skills` | `string[] \| 'all'` | `undefined` | 限制主 Agent 的 skill。传递 `'all'` 可启用所有已发现的 skill，或传递 skill 名称列表。仅传递确切名称。在 Agent SDK v0.3.221 或更高版本中，SDK 会在启动 Claude Code 进程之前以错误拒绝格式错误和通配符形式的名称。如果您同时传递了 `tools`，请在该列表中包含 `'Skill'`。请参阅 [Skills](https://code.claude.com/docs/zh-CN/agent-sdk/skills.md) |
 | `spawnClaudeCodeProcess` | `(options: SpawnOptions) => SpawnedProcess` | `undefined` | 用于生成 Claude Code 进程的自定义函数。用于在虚拟机、容器或远程环境中运行 Claude Code |
 | `stderr` | `(data: string) => void` | `undefined` | stderr 输出的回调 |
-| `strictMcpConfig` | `boolean` | `false` | 仅使用通过 `mcpServers` 传递的服务器，忽略项目 `.mcp.json`、用户设置、插件提供的 MCP 服务器以及 [claude.ai 连接器](https://code.claude.com/docs/zh-CN/mcp.md#use-mcp-servers-from-claude-ai) |
+| `strictMcpConfig` | `boolean` | `false` | 使用 `mcpServers` 中传递的服务器，并忽略项目 `.mcp.json`、用户设置、插件提供的 MCP 服务器以及 [claude.ai 连接器](https://code.claude.com/docs/zh-CN/mcp.md#use-mcp-servers-from-claude-ai) |
 | `systemPrompt` | `string \| string[] \| { type: 'custom'; prompt: string \| string[]; snapshot?: boolean } \| { type: 'preset'; preset: 'claude_code'; append?: string; excludeDynamicSections?: boolean; snapshot?: boolean }` | `undefined`（最简提示词） | 系统提示词配置。传递字符串以使用自定义提示词，或传递 `{ type: 'preset', preset: 'claude_code' }` 以使用 Claude Code 的系统提示词。传递字符串数组，并在静态部分与每请求部分之间放置导出的 `SYSTEM_PROMPT_DYNAMIC_BOUNDARY` 常量，即可[缓存自定义提示词的静态部分](https://code.claude.com/docs/zh-CN/agent-sdk/modifying-system-prompts.md#cache-the-static-part-of-a-custom-prompt)。使用预设对象形式时，添加 `append` 以附加额外指令进行扩展，并设置 `excludeDynamicSections: true` 将每会话上下文移到第一条用户消息中，以[在不同机器间更好地复用提示缓存](https://code.claude.com/docs/zh-CN/agent-sdk/modifying-system-prompts.md#improve-prompt-caching-across-users-and-machines)。设置 `snapshot: false` 可在每次请求时重新构建提示词，而不是[复用会话在首次请求时记录的提示词](https://code.claude.com/docs/zh-CN/agent-sdk/modifying-system-prompts.md#change-the-prompt-of-an-existing-session)。要在自定义提示词上设置 `snapshot`，请使用 `{ type: 'custom', prompt }` 形式。`{ type: 'custom' }` 形式和 `snapshot` 字段需要 TypeScript Agent SDK v0.3.257 或更高版本 |
 | `taskBudget` | `{ total: number }` | `undefined` | *Alpha。* API 端的任务预算（以 token 计）。设置后，模型会被告知其剩余的 token 预算，以便控制工具使用节奏并在达到限制前收尾 |
 | `thinking` | [`ThinkingConfig`](#thinkingconfig) | 对支持的模型为 `{ type: 'adaptive' }` | 控制 Claude 的思考/推理行为。有关选项，请参阅 [`ThinkingConfig`](#thinkingconfig) |
@@ -586,7 +659,7 @@ const result = query({
 * [`API_TIMEOUT_MS`](https://code.claude.com/docs/zh-CN/env-vars)：每次请求尝试等待响应标头的时长（毫秒）。它不限制标头到达后流式响应持续的时间。默认值为 `600000`。适用于主循环和所有子代理。
 * `CLAUDE_CODE_MAX_RETRIES`：最大 API 重试次数。默认值为 `10`，上限为 `15`。每次重试都有各自的 `API_TIMEOUT_MS` 时间窗口。
 
-  对于需要挺过较长中断的无人值守运行，请设置 [`CLAUDE_CODE_RETRY_WATCHDOG=1`](https://code.claude.com/docs/zh-CN/errors#tune-retry-behavior)：它会无限期重试临时性容量错误，并且在 Claude Code v2.1.199 或更高版本上，会将其他临时性错误的默认重试次数提高到 `300`，并取消此变量的上限。
+  对于需要在较长中断期间持续等待的无人值守运行，请设置 [`CLAUDE_CODE_RETRY_WATCHDOG=1`](https://code.claude.com/docs/zh-CN/errors#tune-retry-behavior)，以便持续重试暂时性的容量错误。在 v2.1.199 或更高版本上设置 `CLAUDE_CODE_RETRY_WATCHDOG` 时，该上限不适用，并且其他暂时性错误的默认值为 `300`。
 * `CLAUDE_ASYNC_AGENT_STALL_TIMEOUT_MS`：子代理的停滞看门狗。当流看门狗开启时，默认值为 `CLAUDE_STREAM_IDLE_TIMEOUT_MS` 加 5 分钟，除非您调高该变量，否则合计为 `600000`。当流看门狗关闭时，默认值为 `600000`。在 v2.1.257 之前，默认值始终为 `600000`。
 
   每个流事件都会重置计时器。发生停滞时，Claude Code 会中止该子代理并向父级报告停滞。对于后台子代理，它还会将该任务标记为失败并附上任何部分结果。
@@ -661,7 +734,7 @@ interface Query extends AsyncGenerator<SDKMessage, void> {
 | `rewindFiles(userMessageId, options?)` | 将文件恢复到指定用户消息时的状态。传递 `{ dryRun: true }` 可预览更改。需要 `enableFileCheckpointing: true`。请参阅[文件检查点功能](https://code.claude.com/docs/zh-CN/agent-sdk/file-checkpointing.md) |
 | `setPermissionMode()` | 更改权限模式（仅在流式输入模式下可用） |
 | `setModel()` | 更改模型（仅在流式输入模式下可用）。传递 `undefined` 或字符串 `"default"` 会重置为 [Claude Code 的默认模型](https://code.claude.com/docs/zh-CN/model-config.md)。如果新模型不支持自动模式，处于 `auto` 模式的会话会[切换到 `default` 模式](https://code.claude.com/docs/zh-CN/agent-sdk/permissions#auto-mode-auto) |
-| `setMaxThinkingTokens()` | *已弃用：* 请改用 `thinking` 选项。更改最大思考 token 数。传递 `null` 会将思考重置为会话默认值：会话中途的覆盖会被清除，对于禁用了思考的会话，思考保持关闭 |
+| `setMaxThinkingTokens()` | *已弃用：* 请改用 `thinking` 选项。更改最大思考 token 数。传递 `null` 可撤销之前的调用，并恢复会话启动时使用的 `thinking` 或 `maxThinkingTokens` 选项 |
 | `applyFlagSettings(settings)` | 在运行时将设置合并到会话的标志设置层（仅在流式输入模式下可用）。请参阅 [`applyFlagSettings()`](#applyflagsettings) |
 | `updateSettings(source, settings)` | 将一个允许列表中的键写入项目的本地设置文件或您的用户设置文件，使该值在之后的会话中保持有效。请参阅 [`updateSettings()`](#updatesettings)。需要 TypeScript SDK v0.3.257 或更高版本，其捆绑了 Claude Code v2.1.257 |
 | `initializationResult()` | 返回完整的初始化结果，包括支持的命令、模型、账户信息和输出样式配置 |
@@ -682,7 +755,7 @@ interface Query extends AsyncGenerator<SDKMessage, void> {
 | `setMcpServers(servers)` | 替换此方法管理的 MCP 服务器：通过此方法添加的服务器以及[进程内 SDK 服务器](#createsdkmcpserver)。以 [`McpSetServersResult`](#mcpsetserversresult) 完成，其中指明添加和移除了哪些服务器以及任何错误；该部分说明了哪些其他服务器会保持连接 |
 | `setMcpPermissionModeOverride(serverName, mode)` | 用比会话更严格的模式覆盖某个 MCP 服务器工具的权限模式，或使用 `null` 清除覆盖。仅在流式输入模式下可用。请参阅 [`setMcpPermissionModeOverride()`](#setmcppermissionmodeoverride)。需要 TypeScript SDK v0.3.187 或更高版本 |
 | `readMcpResource(serverName, uri)` | *Alpha。* 从已连接的 MCP 服务器读取一个 MCP Apps `ui://` 资源，以便您的应用渲染工具的小组件。以 [`SDKControlMcpReadResourceResponse`](#sdkcontrolmcpreadresourceresponse) 完成。需要 TypeScript Agent SDK v0.3.280 或更高版本 |
-| `streamInput(stream)` | 向查询流式传输输入消息，用于多轮对话 |
+| `streamInput(stream)` | 将用户消息流式传输到会话。流结束时，SDK 会关闭会话的输入 |
 | `stopTask(taskId)` | 按 ID 停止正在运行的后台任务 |
 | `backgroundTasks(toolUseId?)` | 将当前轮次正在等待的运行中 Bash 命令和子代理移到后台，效果与在交互式终端中按 Ctrl+B 相同。请参阅 [`backgroundTasks()`](#backgroundtasks)。需要 TypeScript SDK v0.2.139 或更高版本 |
 | `close()` | 关闭查询并终止底层进程。强制结束查询并清理所有资源 |
@@ -726,11 +799,14 @@ interface Query extends AsyncGenerator<SDKMessage, void> {
 
 #### `applyFlagSettings()`
 
-在不重启查询的情况下更改正在运行的会话的[设置](https://code.claude.com/docs/zh-CN/settings.md)。当某个没有专用设置方法的设置需要在会话中途更改时使用它，例如在 Agent 读取不受信任的输入后收紧 `permissions`。`setModel()` 和 `setPermissionMode()` 是针对这两个键的专用设置方法；`applyFlagSettings()` 是通用形式，接受设置键的任意子集，在此处传递 `model` 的行为与 `setModel()` 相同。
+在不重启查询的情况下更改正在运行的会话的[设置](https://code.claude.com/docs/zh-CN/settings.md)。当某个没有专用 setter 的设置需要在会话中途更改时使用它，例如在 Agent 读取不受信任的输入后收紧 `permissions`。`setModel()` 和 `setPermissionMode()` 是这两个键的专用 setter；`applyFlagSettings()` 是接受任意设置键子集的通用形式。
+
+要在会话中途更改权限模式，请调用 `setPermissionMode()` 方法。如果您将 `permissions.defaultMode` 键传递给 `applyFlagSettings()`，正在运行的会话会保持其权限模式不变。
 
 只有部分键会在会话中途生效：
 
-* **在下一轮生效**：`ultracode`、`permissions`、`hooks`、`skillOverrides`、`fastMode`、`agent`。切换 `agent` 还会在下一轮应用该 Agent 的模型覆盖和 hook。其系统提示词在下一轮生效。在[复用已记录系统提示词](https://code.claude.com/docs/zh-CN/agent-sdk/modifying-system-prompts.md#change-the-prompt-of-an-existing-session)的会话中，它会在会话被压缩后生效。
+* **在下一轮生效**：`ultracode`、`permissions` 规则、`permissions.additionalDirectories`、`hooks`、`skillOverrides`、`agent`。切换 `agent` 还会在下一轮应用该 Agent 的模型覆盖和 hook。其系统提示词在下一轮生效。在[复用已记录系统提示词](https://code.claude.com/docs/zh-CN/agent-sdk/modifying-system-prompts.md#change-the-prompt-of-an-existing-session)的会话中，它会在会话被压缩后生效。
+* **最迟在下一轮生效，关闭时可能更早生效**：`fastMode`
 * **在当前轮次生效**：`model`。如果您在 Claude 处理某一轮时切换 `model`，Claude 正在生成的回复会使用旧模型完成，而该轮的其余部分（从 Claude Code 对模型发起的下一次调用开始）会使用新模型。子代理保留各自的模型。在 v2.1.212 之前，轮次中途的切换会等到下一轮才生效。
 * **最迟在下一轮生效**：`effortLevel`。该级别从 Claude Code 对模型的下一次调用开始生效。如果[更改 effort 会保留提示缓存](https://code.claude.com/docs/zh-CN/prompt-caching.md#changing-effort-level)（例如在使用 API 密钥或 Claude 订阅的 Claude Opus 5.5 上），则预计会在下一轮生效。
 * **会话中途无效**：系统提示词选项。这些选项在启动时解析一次，因此即使调用成功，正在运行的会话也会保留原始值。要更改它们，请启动新会话。
@@ -758,10 +834,10 @@ import { query } from "@anthropic-ai/claude-agent-sdk";
 
 const q = query({ prompt: messageStream });
 
-// Override the model for the rest of the session
+// 在会话的剩余部分覆盖模型
 await q.applyFlagSettings({ model: "claude-opus-4-6" });
 
-// Later: clear the override; the model resets to Claude Code's default
+// 之后：清除覆盖；模型重置为 Claude Code 的默认模型
 await q.applyFlagSettings({ model: null });
 ```
 
@@ -784,6 +860,8 @@ await q.applyFlagSettings({ model: null });
 
 * 您在会话中途通过 `setMcpServers()` 添加的 stdio、SSE 或 HTTP 服务器：移除其工具需要 Claude Code v2.1.285 或更高版本。
 * 您通过 [`createSdkMcpServer()`](#createsdkmcpserver) 创建的进程内服务器，无论是通过 `mcpServers` 还是 `setMcpServers()` 传递：断开其连接并移除其工具需要 Claude Code v2.1.286 或更高版本。禁用此类服务器还会使其仍在运行的工具调用失败，因此 Claude 会立即收到每个调用的错误结果，而无需等待您的处理程序返回。
+
+对于 stdio、SSE 或 HTTP 服务器，Claude Code 还会[为该项目保存您的选择](https://code.claude.com/docs/zh-CN/mcp.md#disable-a-server-without-removing-it)。
 
 ### `WarmQuery`
 
@@ -1052,7 +1130,7 @@ type SDKControlGetContextUsageResponse = {
 
 `totalTokens` 是会话当前的上下文用量，`maxTokens` 是衡量该用量所依据的窗口。该窗口是模型的上下文窗口，或者在适用时为更低的自动压缩窗口。`rawMaxTokens` 与 `maxTokens` 的值相同，`percentage` 是 `totalTokens` 占该窗口的百分比（四舍五入）。`apiUsage` 保存最近一次 API 响应的用量，而不是会话的累计总量。
 
-Claude Code 不会设置可选的 `deferredBuiltinTools`、`systemTools` 和 `systemPromptSections` 诊断字段，因此即使类型中声明了它们，也应预期它们不存在。
+可选的 `deferredBuiltinTools`、`systemTools` 和 `systemPromptSections` 字段不会出现在响应中。
 
 #### 按 ID 查找行、服务器的指令 token 或条目的插件和文件
 
@@ -1068,9 +1146,9 @@ MCP 服务器指令是已连接服务器提供、由 Claude Code 添加到上下
 作为按 `id` 匹配的示例，以下代码查找 `mcp_instructions` 行：
 
 ```typescript theme={null}
-// q is the Query object that query() returned
+// q 是 query() 返回的 Query 对象
 const usage = await q.getContextUsage();
-// undefined if no connected server supplies instructions
+// 如果没有已连接的服务器提供指令，则为 undefined
 const row = usage.categories.find((c) => c.id === "mcp_instructions");
 ```
 
@@ -1084,10 +1162,13 @@ type SDKControlReadFileResponse = {
   absPath: string;
   truncated?: boolean;
   encoding?: 'base64';
+  lossy?: boolean;
 };
 ```
 
 `contents` 保存文件文本；当您请求 `encoding: 'base64'` 时则保存 base64 数据，此时响应的 `encoding` 字段会被设置为 `'base64'`。`absPath` 是解析后的绝对路径。当文件长度超过 `maxBytes` 上限且内容在该限制处被截断时，会设置 `truncated`。
+
+当 `lossy` 为 `true` 时，表示读取的字节并非全部是有效的 UTF-8，因此请使用 `encoding: 'base64'` 重新读取该文件。`lossy` 需要 Claude Code v2.1.317 或更高版本。
 
 #### `readFile()` 可以读取的内容
 
@@ -1214,7 +1295,7 @@ type SDKControlMcpReadResourceResponse = {
 
 向 `readMcpResource()` 传递 `mcpServerStatus()` 所报告的服务器名称以及一个 `ui://` URI，例如工具在其 [`_meta`](#mcpserverstatus) 中声明的 `ui.resourceUri`。对于任何其他 URI 方案、您的应用自行托管的 [SDK MCP 服务器](#createsdkmcpserver)以及未连接的服务器，调用都会被拒绝。当 init 消息的 [`capabilities`](#sdksystemmessage) 包含 `mcp_read_resource_v1` 时可用。
 
-每个 `contents` 条目都是服务器发送的一个内容项，但会去掉 `com.anthropic/` 前缀下的任何 `_meta` 键，该前缀保留给 Claude Code 使用。`blob` 保存二进制项的 base64 数据，`_meta` 是该项自身的 `_meta`，MCP Apps 服务器会在其中放置资源的 `ui.csp` 和 `ui.permissions`。
+每个 `contents` 条目都是服务器发送的一个内容项，但会去掉 `com.anthropic/` 前缀下的任何 `_meta` 键，该前缀保留给 Claude Code 使用。`blob` 字段包含二进制项的 base64 数据。MCP Apps 服务器会将资源的 `ui.csp` 和 `ui.permissions` 放在该条目的 `_meta` 字段中。
 
 这些内容是不受信任的第三方 HTML，因此请在沙箱中渲染它们。
 
@@ -1246,15 +1327,15 @@ type AgentDefinition = {
 | 字段 | 必需 | 描述 |
 | :- | :- | :- |
 | `description` | 是 | 用自然语言描述何时使用此 Agent |
-| `tools` | 否 | 允许的工具名称数组。如果省略，则继承所有[子代理可用的工具](https://code.claude.com/docs/zh-CN/sub-agents.md#available-tools)。要将 Skills 预加载到 Agent 的上下文中，请使用 `skills` 字段，而不是在此处列出 `'Skill'` |
+| `tools` | 否 | 此 Agent 可用的工具名称数组。如果省略，则继承所有[子代理可用的工具](https://code.claude.com/docs/zh-CN/sub-agents.md#available-tools)。要将 Skills 预加载到 Agent 的上下文中，请使用 `skills` 字段 |
 | `disallowedTools` | 否 | 要为此 Agent 明确禁止的工具名称数组。也接受 MCP 服务器级别的模式：`mcp__server` 或 `mcp__server__*` 会移除该服务器的所有工具，`mcp__*` 会移除任何服务器的所有 MCP 工具 |
 | `prompt` | 是 | Agent 的系统提示词 |
-| `model` | 否 | 此 Agent 的模型覆盖。接受 `'fable'`、`'opus'`、`'sonnet'`、`'haiku'`、`'inherit'` 等别名，或完整的模型 ID。`'inherit'` 使用主模型。省略时，Claude Code 会按照[子代理模型顺序](https://code.claude.com/docs/zh-CN/sub-agents.md#choose-a-model)选择模型 |
-| `mcpServers` | 否 | 此 Agent 的 MCP 服务器规范 |
+| `model` | 否 | 此 Agent 的模型覆盖。接受别名（例如 `'fable'`、`'opus'`、`'sonnet'`、`'haiku'`、`'inherit'`）或完整的模型 ID。`'inherit'` 使用生成此 Agent 的 Agent 所用的模型。当您省略 `model` 时，Claude Code 会按照[子代理模型顺序](https://code.claude.com/docs/zh-CN/sub-agents.md#choose-a-model)选择模型 |
+| `mcpServers` | 否 | 此 Agent 的 MCP 服务器规范。请将 [`createSdkMcpServer()`](#createsdkmcpserver) 服务器放在 [`Options`](#options) 的 `mcpServers` 字段中。如果您改为在此字段中传递服务器对象，TypeScript Agent SDK v0.3.327 或更高版本会忽略它并发出 `CLAUDE_SDK_AGENT_IN_PROCESS_SERVER` 警告 |
 | `skills` | 否 | 要预加载到 Agent 上下文中的 skill 名称数组 |
 | `initialPrompt` | 否 | 当此 Agent 作为主线程 Agent 运行时，作为第一轮用户输入自动提交 |
 | `maxTurns` | 否 | 停止前的最大 agentic 轮次数（API 往返次数） |
-| `autoCompactWindow` | 否 | 当此 Agent 作为子代理运行时，将其[自动压缩窗口](https://code.claude.com/docs/zh-CN/sub-agents.md#subagent-auto-compact-window)降低到 `100000` 至 `1000000` 之间的 token 数。需要 TypeScript Agent SDK v0.3.296 或更高版本 |
+| `autoCompactWindow` | 否 | 当此 Agent 作为子代理运行时，将其[自动压缩窗口](https://code.claude.com/docs/zh-CN/sub-agents.md#subagent-auto-compact-window)降低到 `100000` 或更多的 token 数。需要 TypeScript Agent SDK v0.3.296 或更高版本 |
 | `background` | 否 | 被调用时将此 Agent 作为非阻塞的后台任务运行 |
 | `omitClaudeMd` | 否 | 不将用户、项目和本地 CLAUDE.md 文件纳入此 Agent 的初始上下文；托管策略文件仍会加载。适用于从 Agent 工具提示词中获取所需全部信息的 Agent。当此 Agent 作为主线程 Agent 运行时忽略。需要 TypeScript Agent SDK v0.3.271 或更高版本 |
 | `memory` | 否 | 此 Agent 的记忆来源：`'user'`、`'project'` 或 `'local'` |
@@ -1264,7 +1345,7 @@ type AgentDefinition = {
 
 ### `AgentMcpServerSpec`
 
-指定子代理可用的 MCP 服务器。可以是服务器名称（引用父级 `mcpServers` 配置中某个服务器的字符串），也可以是将服务器名称映射到配置的内联服务器配置记录。
+为子代理指定一个 MCP 服务器。传入在[本地、项目或用户作用域](https://code.claude.com/docs/zh-CN/mcp.md#mcp-installation-scopes)中配置的服务器名称，或者一个将某个服务器名称映射到其配置的记录。
 
 ```typescript theme={null}
 type AgentMcpServerSpec = string | Record<string, McpServerConfigForProcessTransport>;
@@ -1297,7 +1378,7 @@ type SettingSource = "user" | "project" | "local";
 ```typescript theme={null}
 import { query } from "@anthropic-ai/claude-agent-sdk";
 
-// Do not load user, project, or local settings from disk
+// 不从磁盘加载用户、项目或本地设置
 const result = query({
   prompt: "Analyze this code",
   options: { settingSources: [] }
@@ -1309,11 +1390,11 @@ const result = query({
 ```typescript theme={null}
 import { query } from "@anthropic-ai/claude-agent-sdk";
 
-// Load only project settings, ignore user and local
+// 仅加载项目设置，忽略用户和本地设置
 const result = query({
   prompt: "Run CI checks",
   options: {
-    settingSources: ["project"] // Only .claude/settings.json
+    settingSources: ["project"] // 仅 .claude/settings.json
   }
 });
 ```
@@ -1328,25 +1409,32 @@ const result = query({
 2. 项目设置（`.claude/settings.json`）
 3. 用户设置（`~/.claude/settings.json`）
 
-`agents`、`allowedTools` 和 `settings` 等编程选项会覆盖用户、项目和本地文件系统设置。如果托管策略设置和编程选项设置了相同的键，则以托管值为准，但存在例外，例如传给 [`applyFlagSettings()`](#applyflagsettings) 的 `effortLevel`。
+您在 `allowedTools` 或 `settings` 中传入的权限规则会[添加到](https://code.claude.com/docs/zh-CN/settings.md#lists-merge-instead-of-overriding)这些文件的规则中。对于大多数单值设置，Claude Code 会优先采用 `settings` 中的值而非这些文件中的值。如果托管策略设置和编程选项设置了同一个键，则以托管值为准，但也有例外，例如传给 [`applyFlagSettings()`](#applyflagsettings) 的 `effortLevel`。
 
 ### `PermissionMode`
 
+用于控制工具执行的权限模式。关于在 `bypassPermissions` 模式下仍然适用的控制措施，请参阅[绕过权限模式](https://code.claude.com/docs/zh-CN/agent-sdk/permissions.md#bypass-permissions-mode-bypasspermissions)。
+
 ```typescript theme={null}
 type PermissionMode =
-  | "default" // Standard permission behavior
-  | "acceptEdits" // Auto-accept file edits
-  | "bypassPermissions" // Bypass permission checks; explicit ask rules still prompt
-  | "plan" // Planning mode - explore without editing
-  | "dontAsk" // Don't prompt for permissions, deny if not pre-approved
-  | "auto"; // A model classifier reviews actions such as shell commands and network requests
+  | "default" // 标准权限行为
+  | "acceptEdits" // 自动接受文件编辑
+  | "bypassPermissions" // 绕过大多数权限检查
+  | "plan" // 规划模式 - Claude 进行探索和规划
+  | "dontAsk" // 拒绝原本会提示的调用
+  | "auto"; // 由模型分类器审查 shell 命令和网络请求等操作
 ```
 
 ### `CanUseTool`
 
 用于控制工具使用的自定义权限函数类型。
 
-该函数是 SDK 中交互式权限提示的替代方案：仅当[权限评估流程](https://code.claude.com/docs/zh-CN/agent-sdk/permissions.md#how-permissions-are-evaluated)的结果为提示时才会调用它。已被 `allowedTools` 条目、设置中的允许规则或权限模式（例如 `acceptEdits` 或 `bypassPermissions`）批准的工具调用永远不会调用它。要对每个工具调用进行把关，请改用 [`PreToolUse` hook](https://code.claude.com/docs/zh-CN/agent-sdk/hooks)。
+该函数取代交互式权限提示。当[权限评估流程](https://code.claude.com/docs/zh-CN/agent-sdk/permissions.md#how-permissions-are-evaluated)最终需要提示时，SDK 会调用 `canUseTool`。通过以下任一方式批准的调用会直接运行，而不会调用 `canUseTool`：
+
+* 由 `allowedTools` 条目或设置中的 allow 规则批准的调用
+* 由权限模式批准的调用，例如 `acceptEdits` 模式下的文件编辑
+
+要检查这些调用，请使用 [`PreToolUse` hook](https://code.claude.com/docs/zh-CN/agent-sdk/hooks)，它也会针对这些调用运行。
 
 允许规则不会预先批准[任何模式都不会自动批准的操作](https://code.claude.com/docs/zh-CN/permission-modes.md#actions-no-mode-auto-approves)；有关其中哪些操作会到达回调，以及在 `dontAsk` 和 `auto` 模式下会发生什么，请参阅[权限的评估方式](https://code.claude.com/docs/zh-CN/agent-sdk/permissions.md#how-permissions-are-evaluated)。
 
@@ -1361,6 +1449,7 @@ type CanUseTool = (
     mcpServer?: { name: string; source: string };
     decisionReason?: string;
     defaultToNo?: boolean;
+    autoModeUnchecked?: true;
     suppressAlwaysAllowRule?: boolean;
     toolUseID: string;
     agentID?: string;
@@ -1372,11 +1461,12 @@ type CanUseTool = (
 | 选项 | 类型 | 描述 |
 | :- | :- | :- |
 | `signal` | `AbortSignal` | 当操作应被中止时发出信号 |
-| `suggestions` | [`PermissionUpdate`](#permissionupdate)`[]` | 建议的权限更新，使用户不会因此工具再次收到提示。Bash 提示包含一个[目标](#permissionupdatedestination)为 `localSettings` 的建议，因此在 `updatedPermissions` 中返回它会将规则写入 `.claude/settings.local.json`，并在会话之间持久保留。 |
+| `suggestions` | [`PermissionUpdate`](#permissionupdate)`[]` | 建议的权限更新，使用户不会再次被询问此工具的权限。Bash 提示可以包含一个 [destination](#permissionupdatedestination) 为 `localSettings` 的建议，因此在 `updatedPermissions` 中返回它会将规则写入 `.claude/settings.local.json`，并在各会话之间保留。 |
 | `blockedPath` | `string` | 触发权限请求的文件路径（如适用） |
 | `mcpServer` | `{ name: string; source: string }` | 对于 `mcp__*` 工具，表示提供该工具的 MCP 服务器以及该服务器定义的来源，字段与 [`McpServerProvenance`](#mcpserverprovenance) 相同。其他工具不包含此项。需要 Agent SDK v0.3.274 或更高版本 |
 | `decisionReason` | `string` | 说明触发此权限请求的原因 |
 | `defaultToNo` | `boolean` | 为 `true` 时，一次误按键不得批准此请求：打开提示时应定位在拒绝选项上，不要预先选中批准，也不要提供单键批准快捷方式。需要 Agent SDK v0.3.268 或更高版本 |
+| `autoModeUnchecked` | `true` | 当 Claude Code 代替自动模式的安全检查向您的应用询问时存在。请将该请求展示给人工处理。请参阅 [`askWhenAutoModeCannotCheck`](#options)。需要 Agent SDK v0.3.339 或更高版本 |
 | `suppressAlwaysAllowRule` | `boolean` | 为 `true` 时，不要为此请求提供持久的"始终允许"选项。需要 Agent SDK v0.3.268 或更高版本 |
 | `toolUseID` | `string` | 此特定工具调用在助手消息中的唯一标识符 |
 | `agentID` | `string` | 如果在子代理中运行，则为该子代理的 ID |
@@ -1397,14 +1487,24 @@ type PermissionResult =
       updatedInput?: Record<string, unknown>;
       updatedPermissions?: PermissionUpdate[];
       toolUseID?: string;
+      decisionClassification?: PermissionDecisionClassification;
     }
   | {
       behavior: "deny";
       message: string;
       interrupt?: boolean;
       toolUseID?: string;
+      decisionClassification?: PermissionDecisionClassification;
     };
+
+type PermissionDecisionClassification =
+  | "user_temporary"
+  | "user_permanent"
+  | "user_reject"
+  | "config";
 ```
+
+要选择 [`tool_decision` 事件](https://code.claude.com/docs/zh-CN/monitoring-usage#tool-decision-event)针对您返回的结果所报告的 `source` 值，请设置 `decisionClassification` 字段。当您的应用在未提示用户的情况下作出决定时，请将该字段设为 `"config"`。`"config"` 值需要 Agent SDK v0.3.336 或更高版本。
 
 如果您返回 `allow` 且 `updatedPermissions` 中的项超过 4,096 个，Claude Code 会将该结果视为无效并拒绝工具调用。每个更新计为一项，其 `rules` 或 `directories` 列表中的每个条目也各计为一项。拒绝消息以 `updatedPermissions may hold at most 4096 updates, rules and directories in all.` 结尾。要使调用被允许，请返回不超过 4,096 项。
 
@@ -1444,6 +1544,8 @@ type McpStdioServerConfig = {
   command: string;
   args?: string[];
   env?: Record<string, string>;
+  timeout?: number;
+  alwaysLoad?: boolean;
 };
 ```
 
@@ -1454,6 +1556,8 @@ type McpSSEServerConfig = {
   type: "sse";
   url: string;
   headers?: Record<string, string>;
+  timeout?: number;
+  alwaysLoad?: boolean;
 };
 ```
 
@@ -1464,6 +1568,8 @@ type McpHttpServerConfig = {
   type: "http";
   url: string;
   headers?: Record<string, string>;
+  timeout?: number;
+  alwaysLoad?: boolean;
 };
 ```
 
@@ -1503,7 +1609,7 @@ for await (const message of query({
   prompt: "Delete customer record 42",
   options: {
     mcpServers: {
-      // Spread the returned config and add the policy list beside it
+      // 展开返回的配置，并在其旁边添加策略列表
       records: {
         ...records,
         tools: [{ name: "delete_record", permission_policy: "always_ask" as const }]
@@ -1552,19 +1658,24 @@ type McpServerToolPolicy = {
 
 ##### `permission_policy` 值
 
-选择 `always_ask` 以亲自批准每个调用，或选择 `always_deny` 以直接阻止该工具：
+选择 `always_ask` 可要求 Claude 对该工具的调用需经批准，选择 `always_deny` 则阻止这些调用：
 
-* **`always_ask`**：对该工具的每个调用都[需要批准](https://code.claude.com/docs/zh-CN/agent-sdk/permissions.md#how-permissions-are-evaluated)，即使有 `allowedTools` 条目或 allow 规则覆盖它。该调用会转到您的 `canUseTool` 回调或 [`permissionPromptToolName`](#options) 工具，除非它已先被处理。您加载的插件中的 [mod](https://code.claude.com/docs/zh-CN/plugins/mods/overview.md) [可以先批准它](https://code.claude.com/docs/zh-CN/permissions.md#precedence-among-rules-hooks-and-mods)。否则，在 `dontAsk` 模式下它会被拒绝，而在 [`auto`、`plan` 和 `bypassPermissions` 模式](#permission-modes-that-can-approve-an-always_ask-call)下，它可能在到达您的回调之前就被批准
-* **`always_deny`**：在所有权限模式下（包括 `bypassPermissions`），对该工具的调用都[会被拒绝](https://code.claude.com/docs/zh-CN/agent-sdk/permissions.md#how-permissions-are-evaluated)，但您加载的插件中的 mod [仍然可以批准它](https://code.claude.com/docs/zh-CN/permissions.md#precedence-among-rules-hooks-and-mods)
+* **`always_ask`**：Claude 对该工具的每次调用都[需要批准](https://code.claude.com/docs/zh-CN/agent-sdk/permissions.md#how-permissions-are-evaluated)，即使有 `allowedTools` 条目或 allow 规则覆盖它。除非该调用先被批准或拒绝，否则它会交给您的 `canUseTool` 回调或 [`permissionPromptToolName`](#options) 工具：
+  * 您加载的插件中的 [mod](https://code.claude.com/docs/zh-CN/plugins/mods/overview.md) [可以批准该调用](https://code.claude.com/docs/zh-CN/permissions.md#precedence-among-rules-hooks-and-mods)
+  * 在 `dontAsk` 模式下，除非有 mod 已批准该调用，否则该调用会被拒绝
+  * 在 [`auto`、`plan` 和 `bypassPermissions` 模式](#permission-modes-that-can-approve-an-always_ask-call)下，该调用可能在到达您的回调之前就被批准
+* **`always_deny`**：在所有权限模式（包括 `bypassPermissions`）下，Claude Code 都会从 Claude 的上下文中移除该工具。移除功能需要 Claude Code v2.1.324 或更高版本
 
-如果您既未传入 `canUseTool` 也未传入 `permissionPromptToolName`，或将 [`permissionPrompts`](#options) 设为 `'none'`，则未被先行处理的 `always_ask` 调用会被拒绝，除非 [`PermissionRequest` hook](https://code.claude.com/docs/zh-CN/hooks#permissionrequest) 允许它。
+无论采用哪个值，[mod 自身对该工具的调用](https://code.claude.com/docs/zh-CN/plugins/mods/admin.md#know-what-happens-by-default)都可以在未经您批准的情况下运行。
+
+如果您同时省略了 `canUseTool` 和 `permissionPromptToolName`，或将 [`permissionPrompts`](#options) 设置为 `'none'`，那么仍需批准的 `always_ask` 调用会被拒绝，除非 [`PermissionRequest` hook](https://code.claude.com/docs/zh-CN/hooks#permissionrequest) 允许它。
 
 ##### 可以批准 `always_ask` 调用的权限模式
 
 在 `auto`、`plan` 和 `bypassPermissions` 模式下，对标记为 [`always_ask`](#permission-policy-values) 的工具的调用可能在到达您的 `canUseTool` 回调之前被批准。
 
-* **`auto`**：自动模式[分类器](https://code.claude.com/docs/zh-CN/permission-modes.md#eliminate-prompts-with-auto-mode)会审查该调用并可能允许它。要让每个调用在 `auto` 模式下都到达您的回调，请在工具的[注解](#toolannotations)中设置 `destructiveHint: true`
-* **`plan`**：当会话可使用[自动模式](https://code.claude.com/docs/zh-CN/permission-modes.md#eliminate-prompts-with-auto-mode)时，对注解为 `readOnlyHint: true` 的 `always_ask` 工具的调用会转到自动模式分类器，分类器可能允许它们。对其他 `always_ask` 工具的调用会到达您的回调。要让只读工具的调用也到达您的回调，请在该工具的注解中于 `readOnlyHint: true` 之外添加 `destructiveHint: true`。或者，将 [`useAutoModeDuringPlan`](https://code.claude.com/docs/zh-CN/settings-reference#useautomodeduringplan) 设为 `false`，这会在规划期间关闭分类器
+* **`auto`**：自动模式[分类器](https://code.claude.com/docs/zh-CN/permission-modes.md#eliminate-prompts-with-auto-mode)会审查该调用，并可能允许它。要让 Claude 的调用在 `auto` 模式下到达您的回调，请在该工具的[注解](#toolannotations)中设置 `destructiveHint: true`
+* **`plan`**：当[自动模式可用](https://code.claude.com/docs/zh-CN/permission-modes.md#eliminate-prompts-with-auto-mode)且其[计划模式审查](https://code.claude.com/docs/zh-CN/agent-sdk/permissions.md#plan-mode-plan)处于开启状态时，对注解为 `readOnlyHint: true` 的 `always_ask` 工具的调用会转到自动模式分类器，分类器可能允许它们。对其他 `always_ask` 工具的调用会到达您的回调。要让只读工具的调用也到达您的回调，请在该工具的注解中于 `readOnlyHint: true` 之外添加 `destructiveHint: true`
 * **`bypassPermissions`**：当 [`CLAUDE_CODE_REMOTE`](https://code.claude.com/docs/zh-CN/env-vars#variables) 环境变量为 `true` 时（在[云端会话](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md)中即是如此），无论工具的注解如何，该调用都会在不经过您回调的情况下被批准。在其他任何地方，该调用都会到达您的回调。要让它在云端会话中也到达您的回调，请改为在 `default` 或 `acceptEdits` 模式下运行会话
 
 在 `auto` 和 `plan` 模式下，请显式地将 `destructiveHint` 设为 `true`。对于 `always_ask` 调用，Claude Code 会将未设置的 `destructiveHint` 视为 `false`，尽管 [`ToolAnnotations`](#toolannotations) 下列出的默认值为 `true`。
@@ -1654,6 +1765,7 @@ type SDKMessage =
   | SDKModelRefusalNoFallbackMessage
   | SDKMirrorErrorMessage
   | SDKInformationalMessage
+  | SDKSessionWritesLostMessage
   | SDKConversationResetMessage;
 ```
 
@@ -1672,7 +1784,7 @@ type SDKAssistantMessage = {
   type: "assistant";
   uuid: UUID;
   session_id: string;
-  message: BetaMessage; // From Anthropic SDK
+  message: BetaMessage; // 来自 Anthropic SDK
   parent_tool_use_id: string | null;
   error?: SDKAssistantMessageError;
   aborted?: true;
@@ -1683,6 +1795,7 @@ type SDKAssistantMessage = {
   user_message_uuid?: string;
   user_message_uuids?: string[];
   resume_reason?: string;
+  supersedes?: UUID[];
 };
 ```
 
@@ -1691,11 +1804,13 @@ type SDKAssistantMessage = {
 `SDKAssistantMessageError` 是以下之一：`'authentication_failed'`、`'oauth_org_not_allowed'`、`'account_on_hold'`、`'billing_error'`、`'rate_limit'`、`'overloaded'`、`'invalid_request'`、`'model_not_found'`、`'server_error'`、`'max_output_tokens'`、`'cloud_credential_error'` 或 `'unknown'`。其中四个值的含义超出了它们的名称：
 
 * `'model_not_found'`：选定的模型不存在或对您的账户或部署不可用
-* `'overloaded'`：API 返回 529，因为服务器处于容量限制，与 `'rate_limit'` 不同，后者是针对您配额的 429
+* `'overloaded'`：当 API 因服务器满载而返回 529 时，出现在 [`api_retry` 事件](https://code.claude.com/docs/zh-CN/headless#handle-api-retries)上。当 HTTP 529 结束了该轮次时，助手消息携带 `'server_error'`。针对您配额的 429 对应 `'rate_limit'`
 * `'account_on_hold'`：[您的账户被冻结](https://code.claude.com/docs/zh-CN/errors.md#your-account-is-on-hold)
-* `'cloud_credential_error'`：Claude Code 无法在其运行的机器上获取可用的 AWS 或 Google Cloud 凭据，因此没有请求到达云提供商。通常原因是云登录已过期或从未在该机器上完成，但暂时无法访问的凭据服务会报告相同的值。请参阅[无法加载 AWS 或 Google Cloud 凭据](https://code.claude.com/docs/zh-CN/errors.md#could-not-load-aws-or-google-cloud-credentials)。需要 TypeScript Agent SDK v0.3.267 或更高版本，其中包含 Claude Code v2.1.267
+* `'cloud_credential_error'`：Claude Code 无法在其运行的机器上获取可用的 AWS、Google Cloud 或 Azure 凭据。请参阅 [AWS 或 Google Cloud 凭据](https://code.claude.com/docs/zh-CN/errors.md#could-not-load-aws-or-google-cloud-credentials)和 [Azure 凭据](https://code.claude.com/docs/zh-CN/troubleshoot-install.md#bedrock-agent-platform-or-foundry-credentials-not-loading)的修复方法。需要 TypeScript Agent SDK v0.3.267 或更高版本，其中包含 Claude Code v2.1.267。对于 Azure，该值需要 Claude Code v2.1.317 或更高版本
 
 当中断或中止在流完成前截断助手消息时，`aborted` 为 `true`：消息没有 `stop_reason`，内容可能在单词中间结束。该字段在正常完成的消息上不存在。它需要 Agent SDK v0.3.214 或更高版本。
+
+`supersedes` 列出此消息所替换的先前消息的 UUID。当此消息到达时，请从显示中移除那些消息。
 
 `agent_id` 标识产生该消息的子代理，在主线程消息上不存在。其值等于该子代理的 [`task_started`](#sdktaskstartedmessage) 及其他任务事件上的 `task_id`，并且在子代理被[恢复](https://code.claude.com/docs/zh-CN/agent-sdk/subagents.md#resume-subagents)时保持不变。对于来自[嵌套子代理](https://code.claude.com/docs/zh-CN/sub-agents.md#let-subagents-spawn-their-own-subagents)的消息，它指向该嵌套子代理，而不是生成它的子代理。该字段需要 Agent SDK v0.3.292 或更高版本。
 
@@ -1725,7 +1840,7 @@ type SDKUserMessage = {
   uuid?: UUID;
   session_id?: string;
   agent_id?: string;
-  message: MessageParam; // From Anthropic SDK
+  message: MessageParam; // 来自 Anthropic SDK
   pasted_content?: MessageParam["content"][];
   parent_tool_use_id: string | null;
   isSynthetic?: boolean;
@@ -1750,20 +1865,23 @@ type SDKUserMessage = {
 设置 `shouldQuery`、`client_composed` 或 `priority` 可以改变 Claude Code 处理您所发送消息的方式：
 
 * `shouldQuery`：设置为 `false` 以将消息附加到会话记录中而不触发助手轮。消息被保留并合并到下一条触发轮的用户消息中。使用此方法注入上下文，例如您在带外运行的命令的输出，而无需在模型调用上花费。
-* `client_composed`：设置为 `true` 以让 Claude Code 按原样传递消息文本。Claude Code 然后不展开 `@path` 或 [`@server:resource`](https://code.claude.com/docs/zh-CN/mcp#use-mcp-resources) 提及，也不运行以 `/` 开头的文本作为命令。当 [`verbatimPrompts`](#options) 选项打开时，SDK 在每条消息上设置该字段。需要 TypeScript Agent SDK v0.3.280 或更高版本和 Claude Code v2.1.248 或更高版本。
+* `client_composed`：将其设置为 `true`，可让 Claude Code 按原样传递消息文本。此时 Claude Code 不会展开 `@path` 提及，也不会将以 `/` 开头的文本作为命令运行。当 [`verbatimPrompts`](#options) 选项开启时，SDK 会在每条消息上设置该字段。需要 TypeScript Agent SDK v0.3.280 或更高版本以及 Claude Code v2.1.248 或更高版本。
 * `priority`：控制您在轮次运行期间发送的消息何时到达 Claude：
   * `'next'` 或未设置 `priority` 字段：Claude 会在同一轮次中读取该消息，时机是其正在运行的工具调用一完成之时。如果轮次先结束，该消息将开启下一轮次。
   * `'later'`：Claude Code 会暂存该消息直到轮次结束，然后将其作为新轮次发送。
-  * 带有 [`origin: { kind: "human" }`](#sdkmessageorigin) 的 `'now'`：在 Claude Code v2.1.286 或更高版本上，可以在后台继续的工作会被移到后台，Claude 在同一轮次中读取该消息。可移动的工作包括 shell 命令、子代理和 MCP 工具调用。在 v2.1.287 或更高版本上，还包括 WebFetch 和 WebSearch 调用。当 Claude 只是在撰写回复，或其正在运行的工作无法移动时，Claude Code 会改为中断该轮次，Claude 接下来读取该消息。
+  * 带有 `uuid` 字段和 [`origin: { kind: "human" }`](#sdkmessageorigin) 的 `'now'`：在 Claude Code v2.1.286 或更高版本上，可以继续进行的工作会移到后台，然后 Claude 在同一轮次中读取该消息。这些工作包括 shell 命令、子代理、MCP 工具调用，以及在 v2.1.287 或更高版本上的 WebFetch 和 WebSearch 调用。否则，Claude Code 会中断该轮次，Claude 接下来读取该消息。
   * 不带该 origin 的 `'now'`：Claude Code 中断该轮次，Claude 接下来读取该消息。
 
 以下消息在轮次运行期间发送，要求 Claude 改变方向，同时不丢失仍在运行的 shell 命令：
 
 ```typescript theme={null}
+import { randomUUID } from "node:crypto";
+
 const message: SDKUserMessage = {
   type: "user",
   message: { role: "user", content: "Skip the integration tests and summarize what you have so far" },
   parent_tool_use_id: null,
+  uuid: randomUUID(),
   priority: "now",
   origin: { kind: "human" },
 };
@@ -1773,13 +1891,13 @@ const message: SDKUserMessage = {
 
 在携带 `tool_result` 块的消息上，`tool_use_result` 是工具的结构化输出对象，而不是发送给模型的文本。其结构取决于对应 `tool_use` 块所指定的工具，因此该字段的类型为 `unknown`；内置结构列在[工具输出类型](#tool-output-types)下。以下结果需要超出其所列结构的额外处理：
 
-* `Agent` 工具：`tool_use_result` 为 [`AgentOutput`](#agent-2)。请据此进行渲染，而不是解析 `tool_result` 文本。`completed` 结果的 `content` 包含子代理的报告；对于通过 `SubagentHandback` 工具调用提交报告的子代理，则包含一条关于该交接的简短说明来代替报告。在 Claude Code v2.1.271 或更高版本的[自动模式](https://code.claude.com/docs/zh-CN/permission-modes.md#eliminate-prompts-with-auto-mode)下，每个产生 `completed` 结果的子代理都以这种方式报告（[fork](https://code.claude.com/docs/zh-CN/sub-agents.md#fork-the-current-conversation) 除外），Claude 会以来自子代理的单独消息接收报告。
+* `Agent` 工具：`tool_use_result` 为 [`AgentOutput`](#agent-2)。请据此进行渲染，而不是解析 `tool_result` 文本。`completed` 结果的 `content` 包含子代理的报告；对于通过 `SubagentHandback` 工具调用提交报告的子代理，则包含一条关于该交接的简短说明来代替报告。在 Claude Code v2.1.271 或更高版本的[自动模式](https://code.claude.com/docs/zh-CN/permission-modes.md#eliminate-prompts-with-auto-mode)下，每个产生 `completed` 结果的子代理都以这种方式报告（[分叉](https://code.claude.com/docs/zh-CN/sub-agents.md#fork-the-current-conversation)除外），Claude 会以来自子代理的单独消息接收报告。
 * Claude Code 为交付 `'now'` 消息而移到后台的 WebFetch 或 WebSearch 调用：携带该调用 `tool_result` 的用户消息的 `tool_use_result` 被设为 `{ detachedToolCall: true }`。该调用仍在运行，Claude 会在其完成后收到结果。该 `tool_use_id` 之后不会再有第二个 `tool_result`，因此如果您的应用为每个工具调用绘制一行，请在收到此消息时将该行标记为已移到后台。需要 Claude Code v2.1.287 或更高版本。
 * 结果包含 `resource_link` 块的 MCP 工具：`tool_use_result` 是一个对象，其 `resourceLinks` 数组由 [`SDKMcpResourceLink`](#sdkmcpresourcelink) 条目组成。Claude 会在 `tool_result` 块中以一行文本的形式接收每个链接，因此请读取 `resourceLinks` 来渲染服务器返回的文件，而不是解析该文本。当结果中没有链接时以及对于来自子代理的结果，Claude Code 会省略 `resourceLinks`；每个结果最多保留 50 个链接，并在数组序列化后的 JSON 达到 64 KiB 时停止添加链接。`resourceLinks` 需要 Agent SDK v0.3.257 或更高版本。
 * 返回 [`structuredContent`](#calltoolresult) 的 MCP 工具：`tool_use_result` 是一个对象，其 `structuredContent` 成员包含服务器发送的内容，`content` 成员包含 [`McpOutput`](#mcpoutput) 值。来自子代理的结果不携带 `structuredContent`。
-* `structuredContent` 序列化后超过 1,048,576 个 JSON 字符的 MCP 工具：Claude Code 会从 `tool_use_result` 中去掉 `structuredContent`，并在其位置设置 `structuredContentOmitted: true`，以便您的应用能够区分被丢弃的对象与根本未发送该对象的工具。其他成员（例如 `content` 和 `resourceLinks`）会保留，Claude 收到的内容也不会改变。Claude Code v2.1.287 或更高版本会应用此上限。有两类工具有所不同：
-  * 来自[进程内 SDK 服务器](https://code.claude.com/docs/zh-CN/agent-sdk/custom-tools.md)的工具不受此限制，会完整交付该对象。
-  * 在 `tools/list` 条目中声明了 [MCP Apps `ui://` 资源](#mcpserverstatus)的工具，在 Claude Code v2.1.295 或更高版本上的上限为 8,388,608 个字符，而 v2.1.295 之前的版本对其不设限制。
+* `structuredContent` 序列化后超过 1,048,576 个 JSON 字符的 MCP 工具：Claude Code 会从 `tool_use_result` 中省略 `structuredContent`，并在其位置设置 `structuredContentOmitted: true`。Claude Code v2.1.287 或更高版本应用此上限。以下工具的上限有所不同：
+  * 来自[进程内 SDK 服务器](https://code.claude.com/docs/zh-CN/agent-sdk/custom-tools.md)的工具不受限制，会完整交付对象。
+  * `tools/list` 条目声明了 [MCP Apps `ui://` 资源](#mcpserverstatus)的工具，在 Claude Code v2.1.295 或更高版本上的上限为 8,388,608 个字符，v2.1.295 之前的版本则不对其设限。
 
 ### `SDKUserMessageReplay`
 
@@ -1800,7 +1918,10 @@ type SDKUserMessageReplay = {
 };
 ```
 
-从会话外部注入的用户轮，其 [`origin`](#sdkmessageorigin) 类型为 `peer` 或 `channel`，无论是在活跃轮期间传递还是在会话空闲时启动新轮，都作为重放到达流。在 v2.1.207 之前，在会话空闲时传递的注入轮在流上不产生消息，仅在您重新读取会话记录时出现。
+要在流上接收用户轮次的重放，请将 [`extraArgs` 选项](#options)设置为 `{ "replay-user-messages": null }`。重放包括以下轮次：
+
+* 您的应用发送的、未设置 `isSynthetic: true` 的消息
+* [`origin`](#sdkmessageorigin) kind 为 `peer` 或 `channel` 的轮次
 
 ### `SDKResultMessage`
 
@@ -1847,6 +1968,7 @@ type SDKResultMessage =
       deferred_tool_use?: { id: string; name: string; input: Record<string, unknown> };
       terminal_reason?: TerminalReason;
       result_index?: number;
+      credential_expires_at?: string;
       fast_mode_state?: FastModeState;
       fast_mode_disabled_reason?: FastModeDisabledReason;
       origin?: SDKMessageOrigin;
@@ -1877,6 +1999,7 @@ type SDKResultMessage =
       resume_reason?: string;
       terminal_reason?: TerminalReason;
       result_index?: number;
+      credential_expires_at?: string;
       fast_mode_state?: FastModeState;
       fast_mode_disabled_reason?: FastModeDisabledReason;
       origin?: SDKMessageOrigin;
@@ -1885,6 +2008,7 @@ type SDKResultMessage =
 
 结果上的多个字段除了 `subtype` 之外还提供诊断详情：
 
+* `is_error`：当轮次以错误（例如 API 请求失败）结束时，在 `success` 结果上为 `true`。请参阅[处理结果](https://code.claude.com/docs/zh-CN/agent-sdk/agent-loop.md#handle-the-result)。
 * `api_error_status`：终止对话的 API 错误的 HTTP 状态码。当轮在没有 API 错误的情况下结束时不存在或为 `null`。
 * `ttft_ms`：首个 token 的时间（毫秒），在第一条完整助手消息到达时测量。仅在成功分支上存在。
 * `ttft_stream_ms`：直到第一个 `message_start` 流事件（响应流打开时）的时间（毫秒）。低于 `ttft_ms`；两者之间的差距是流式传输第一条消息所花费的时间。仅在成功分支上存在。
@@ -1893,20 +2017,23 @@ type SDKResultMessage =
 * `user_message_uuids`：您发送的每条消息的 `uuid`，Claude Code 在该轮中回答了这些消息。请参阅 [`user_message_uuids`](#user_message_uuids)。
 * `resume_reason`：本轮次为何是继续一个被重启中断的轮次。在两个分支上都存在。请参阅 [`resume_reason`](#resume_reason)。
 * `local_command`：轮分派的命令的名称，在轮由命令完成而不进入 Agent 循环的成功结果上，例如 `/compact`。名称折叠为小写字母和下划线，因此 `/reload-plugins` 报告 `reload_plugins`。MCP 服务器提供的命令和内置 `/mcp` 报告 `mcp`。您自己定义的命令报告 `custom`。参数从不包含。在进入 Agent 循环的每个轮上不存在，在运行无命令的发送上不存在。需要 Agent SDK v0.3.268 或更高版本。
-* `request_sent_wall_ms`：Claude Code 分派 API 请求的纪元毫秒，用于与服务器端时间戳的连接。仅与 [`user_message_uuid`](#user_message_uuid) 一起存在，在成功结果上，其中 `is_error` 为 false，且轮发送了 API 请求。
-* `first_content_frame_ms`：直到第一个 `content_block_start` 或 `content_block_delta` 流事件的时间（毫秒），计算思考块作为内容。仅在成功分支上存在，当 `is_error` 为 false 时。需要 Agent SDK v0.3.260 或更高版本。
+* `request_sent_wall_ms`：Claude Code 分派 API 请求时的纪元毫秒数，用于与服务器端时间戳关联。仅在与 [`user_message_uuid`](#user_message_uuid) 一起时出现，且出现在其轮次发送了 API 请求的成功结果上。
+* `first_content_frame_ms`：直到第一个 `content_block_start` 或 `content_block_delta` 流事件的时间（毫秒），思考块也计为内容。仅出现在成功分支上。需要 Agent SDK v0.3.260 或更高版本。
 * `first_stream_post_ms`、`first_stream_post_ack_ms`、`first_stream_post_wall_ms`：上传轮的第一个流事件的时间。Claude Code 仅在它流式传输到 claude.ai 的会话中记录它们，例如[云端会话](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md)，`query()` 产生的结果不携带它们。需要 Agent SDK v0.3.260 或更高版本。
 * `usage`：仅主 Agent 循环。排除子代理和辅助模型调用，在流式输入会话中按轮计算。对于 token/成本核算，优先使用 `modelUsage`。
-* `modelUsage`：在此 `query()` 调用期间通过查询管道进行的每个模型调用的每模型总计，包括主循环、子代理和内部调用（如压缩和 Workflow Agent）。该管道外的辅助调用（如权限分类器和 token 计数请求）被排除。恢复会话的调用也计算[从会话早期调用恢复的每模型总计](https://code.claude.com/docs/zh-CN/agent-sdk/cost-tracking.md#accumulate-costs-across-multiple-calls)。在流式输入会话中，总计在轮中是累积的，因此读取最新结果而不是跨结果求和。请参阅[在流式输入模式中跟踪成本](https://code.claude.com/docs/zh-CN/agent-sdk/cost-tracking.md#track-costs-in-streaming-input-mode)了解重置，以及[在会话崩溃后恢复总计](https://code.claude.com/docs/zh-CN/agent-sdk/cost-tracking.md#recover-totals-after-a-session-crash)了解零化结果。
+* `modelUsage`：在此 `query()` 调用期间通过查询管道进行的每次模型调用的按模型汇总，包括主循环、子代理以及压缩和 Workflow Agent 等内部调用。该管道之外的某些辅助调用（例如 token 计数请求）不包括在内。
+
+  恢复会话的调用还会计入[从会话先前调用中恢复的按模型汇总](https://code.claude.com/docs/zh-CN/agent-sdk/cost-tracking.md#accumulate-costs-across-multiple-calls)。在流式输入会话中，汇总值跨轮次累计，因此请读取最新的结果，而不是对各结果求和。有关重置，请参阅[在流式输入模式下跟踪成本](https://code.claude.com/docs/zh-CN/agent-sdk/cost-tracking.md#track-costs-in-streaming-input-mode)；有关归零的结果，请参阅[在会话崩溃后恢复汇总](https://code.claude.com/docs/zh-CN/agent-sdk/cost-tracking.md#recover-totals-after-a-session-crash)。
 * `total_cost_usd`：累积估计成本（美元），涵盖与 `modelUsage` 相同的调用并在相同点重置。恢复会话的调用也计算[从会话早期调用恢复的总计](https://code.claude.com/docs/zh-CN/agent-sdk/cost-tracking.md#accumulate-costs-across-multiple-calls)。这是一个估计值，不是账单声明。请参阅[跟踪成本和使用情况](https://code.claude.com/docs/zh-CN/agent-sdk/cost-tracking.md)了解准确性注意事项。
 * `queued_turn_count`：您发送的带有 `origin: { kind: "human" }` 的消息数，在 Claude Code 产生结果时仍在等待。请参阅 [`queued_turn_count`](#queued_turn_count) 了解 `0` 和缺失字段告诉您什么。
 * `result_index`：此结果在运行的传递顺序中的位置，从 0 开始计算，跨越进程写入的每个结果。在两个分支上存在。写入失败的结果仍然消耗其编号，因此序列中的间隙意味着结果丢失。需要 Agent SDK v0.3.268 或更高版本。
+* `credential_expires_at`：已存储的 claude.ai 登录或 [Enterprise Admin Console 登录](https://code.claude.com/docs/zh-CN/authentication.md#log-in-to-claude-code)的预计结束时间（以先到者为准），为 ISO 8601 时间戳。该登录最多可能在其日期之前三天结束。对于其他凭据或日期未知时不存在。需要 Agent SDK v0.3.318 或更高版本，对于 Admin Console 登录则需要 v0.3.347 或更高版本。
 * `startup_failure_reason`：Claude Code 拒绝启动的原因，在它在已知启动失败时退出前写入的 `error_during_execution` 结果上。请参阅 [`startup_failure_reason`](#startup_failure_reason) 了解值以及哪些失败携带它。需要 Agent SDK v0.3.274 或更高版本。
 * `terminal_reason`：循环结束的原因。`"completed"`、`"max_turns"`、`"tool_deferred"`、`"aborted_streaming"`、`"aborted_tools"`、`"hook_stopped"`、`"stop_hook_prevented"`、`"background_requested"`、`"blocking_limit"`、`"rapid_refill_breaker"`、`"prompt_too_long"`、`"image_error"`、`"model_error"`、`"api_error"`、`"malformed_tool_use_exhausted"`、`"budget_exhausted"`、`"structured_output_retry_exhausted"`、`"tool_deferred_unavailable"` 或 `"turn_setup_failed"` 之一。
 * `fast_mode_state`：`"on"`、`"off"` 或 `"cooldown"` 之一。
 * `fast_mode_disabled_reason`：[快速模式](https://code.claude.com/docs/zh-CN/fast-mode.md)现在不可用的原因。当没有任何东西阻止快速模式时不存在，尽管请求仍可能以标准速度运行。在快速模式速率限制后的冷却期间，Claude Code 报告 `fast_mode_state: "cooldown"` 且没有原因代码，并在冷却期过期时重新启用快速模式。需要 Claude Code v2.1.219 或更高版本。
 
-使用原因代码在您自己的 UI 中解释为什么快速模式关闭，而不是重新推导可用性。每个代码命名阻止快速模式的检查：
+使用原因代码在您自己的 UI 中解释为什么快速模式关闭，而不是重新推导可用性。每个代码指明阻止快速模式的检查：
 
 | 原因代码 | 含义 |
 | - | - |
@@ -1915,15 +2042,15 @@ type SDKResultMessage =
 | `extra_usage_disabled` | 账户的使用额度已关闭 |
 | `network_error` | [可用性检查](https://code.claude.com/docs/zh-CN/fast-mode.md#use-fast-mode-behind-proxies-and-llm-gateways)无法到达 `api.anthropic.com` |
 | `unknown` | Claude Code 无法确定可用性 |
-| `not_first_party` | 会话使用 Anthropic API 以外的提供商 |
-| `disabled_by_env` | [`CLAUDE_CODE_DISABLE_FAST_MODE`](https://code.claude.com/docs/zh-CN/env-vars) 已设置 |
-| `model_not_allowed` | 快速模式 Opus 模型不在组织的 [`availableModels`](https://code.claude.com/docs/zh-CN/model-config#restrict-model-selection) 允许列表中 |
+| `not_first_party` | 会话使用的提供商不提供快速模式 |
+| `disabled_by_env` | 已设置 [`CLAUDE_CODE_DISABLE_FAST_MODE`](https://code.claude.com/docs/zh-CN/env-vars)，或模型在 [Google Cloud 的 Agent Platform](https://code.claude.com/docs/zh-CN/fast-mode.md#use-fast-mode-on-agent-platform) 上所在的区域不提供快速模式 |
+| `model_not_allowed` | 快速模式模型不在组织的 [`availableModels`](https://code.claude.com/docs/zh-CN/model-config#restrict-model-selection) 允许列表中，或提供商拒绝为会话的模型启用快速模式 |
 | `sdk_opt_in_required` | 会话未选择加入快速模式：在 [`settings`](#options) 选项中或通过 [`applyFlagSettings()`](#applyflagsettings) 传递 `fastMode: true` |
 | `pending` | 可用性检查尚未完成 |
 
 相同的字段对出现在 [`SDKSystemMessage`](#sdksystemmessage) 和 [`SDKControlInitializeResponse`](#sdkcontrolinitializeresponse) 上，因此您可以在第一轮之前读取快速模式状态。
 
-`origin` 字段转发触发此结果的用户消息的 [`SDKMessageOrigin`](#sdkmessageorigin)。携带 `origin: { kind: "task-notification" }` 的结果包括：
+`origin` 字段包含 Claude Code 为触发此结果的用户消息分配的 [`SDKMessageOrigin`](#sdkmessageorigin)，而不是您所发送 `origin` 的副本。携带 `origin: { kind: "task-notification" }` 的结果包括：
 
 * **合成的后续轮次**：当 SDK 注入一个合成的后续轮次时（例如针对已完成的后台任务），所产生的 `SDKResultMessage` 会携带此 kind
 * **已触发的定时任务以及来自其他会话的消息**：触发器已触发的云端定时任务，以及来自您其他会话且经服务器验证的消息，也会以此 kind 到达，各自带有[任务通知 subkind](#task-notification-subkinds) 中所述的 `subkind`
@@ -1932,7 +2059,10 @@ type SDKResultMessage =
 
 当多个后台任务完成一起排队时，Claude Code 可以在一轮中回答它们，而不是每个一轮。每个完成仍然产生自己的结果与此来源。Claude Code 一起回答的完成中除最后一个外的所有完成产生空结果，其中 `num_turns: 0`，按顺序，最后一个的结果携带回答它们全部的轮。
 
-该字段在任何用户轮之前发出的结果上不存在，例如启动错误。
+当 Claude Code 未分配 origin 时，`origin` 不存在，例如：
+
+* 在您以既无 `origin` 也无 [`isSynthetic`](#sdkusermessage) 的消息开启的轮次上
+* 在任何用户轮次之前发出的结果上，例如启动错误
 
 当 `PreToolUse` hook 返回 `permissionDecision: "defer"` 时，结果具有 `stop_reason: "tool_deferred"` 和 `deferred_tool_use` 携带待处理工具的 `id`、`name` 和 `input`。读取此字段以在您自己的 UI 中显示请求，然后使用相同的 `session_id` 恢复以继续。请参阅[延迟工具调用以供稍后使用](https://code.claude.com/docs/zh-CN/hooks.md#defer-a-tool-call-for-later)了解完整往返。
 
@@ -1960,11 +2090,11 @@ Claude Code 在这些情况下省略该字段：
 * 不回答您任何消息的轮，或回答您发送的没有 `uuid` 的消息的轮
 * 不回答您发送的任何消息的结果，例如崩溃的工作进程后的零化结果
 
-当 [`UserPromptSubmit`](https://code.claude.com/docs/zh-CN/hooks#userpromptsubmit) hook 阻止了一条开启自身轮次的消息，或以 `continue: false` 停止它时，您仍会收到该消息的结果。它是 `is_error: false` 且 `num_turns: 0` 的成功结果，其 `result` 为[阻止消息](https://code.claude.com/docs/zh-CN/hooks.md#what-a-blocked-prompt-leaves-behind)或[停止消息](https://code.claude.com/docs/zh-CN/hooks.md#json-output)，并按照与其他结果相同的规则回显该消息的 `uuid`。该结果没有 `terminal_reason`，除 `result` 文本外，结果上没有任何内容表明是 hook 结束了该轮次。在另一个轮次运行期间被 hook 阻止的消息可能不会得到结果：请参阅 [`user_message_uuids`](#user_message_uuids)。
+当 [`UserPromptSubmit`](https://code.claude.com/docs/zh-CN/hooks#userpromptsubmit) hook 阻止了一条开启自身轮次的消息，或以 `continue: false` 停止它时，您会收到一个 `is_error: false` 且 `num_turns: 0` 的成功结果。该结果会像其他结果一样回显该消息的 `uuid`。它没有 `terminal_reason` 字段，因此请读取 `result` 字段以获取[阻止消息](https://code.claude.com/docs/zh-CN/hooks.md#what-a-blocked-prompt-leaves-behind)或[停止消息](https://code.claude.com/docs/zh-CN/hooks.md#json-output)。对于在另一个轮次运行期间被阻止的消息，请参阅 [`user_message_uuids`](#user_message_uuids)。
 
 #### `user_message_uuids`
 
-Claude Code 在该轮中回答的您发送的每条消息的 `uuid`。当您一起发送多条消息时，Claude Code 可以将它们合并为一轮，`user_message_uuid` 然后仅命名其中的最后一个。要将回复与任何合并的消息匹配，在此列表中的任何位置查找该消息的 `uuid`。需要 Agent SDK v0.3.259 或更高版本。
+Claude Code 在该轮中回答的您发送的每条消息的 `uuid`。当您一起发送多条消息时，Claude Code 可以将它们合并为一轮，`user_message_uuid` 然后仅指明其中的最后一个。要将回复与任何合并的消息匹配，在此列表中的任何位置查找该消息的 `uuid`。需要 Agent SDK v0.3.259 或更高版本。
 
 Claude Code 在携带 `user_message_uuid` 的每个回复帧和结果上，与该字段一起设置此列表。有关回显所回答消息 `uuid` 的完整轮帧集合以及每种帧所需的版本，请参阅 [`user_message_uuid`](#user_message_uuid)。列表始终包含 `user_message_uuid` 并最多包含 64 个条目。
 
@@ -1996,12 +2126,16 @@ Claude Code 在两种帧上设置该字段：
 
 #### `startup_failure_reason`
 
-Claude Code 拒绝启动的原因，以便您的应用程序可以提供修复而不是重试。Claude Code 在它在已知启动失败时退出前写入的 `error_during_execution` 结果上设置它。该结果携带零化总计，其 `errors` 数组携带与 stderr 相同的文本。该字段在所有其他结果上不存在。需要 Agent SDK v0.3.274 或更高版本。
+Claude Code 拒绝启动的原因，以便您的应用提供修复方法而不是重试。Claude Code 在因已知启动失败而退出之前写入的 `error_during_execution` 结果上设置该字段。该结果携带归零的汇总，其 `errors` 数组携带失败消息。在其他所有结果上该字段都不存在。需要 Agent SDK v0.3.274 或更高版本。
 
-在 [`env`](#options) 中设置 `CLAUDE_CODE_STARTUP_FAILURE_RESULTS` 为 `1` 以接收每个 `SDKStartupFailureReason` 值的此结果。没有该变量，Claude Code 仅为这些失败写入结果，其余的以 stderr 输出、非零退出和无结果消息结束：
+在 [`env`](#options) 选项中将 `CLAUDE_CODE_STARTUP_FAILURE_RESULTS` 设置为 `1`，即可针对每个 `SDKStartupFailureReason` 值收到此结果。未设置该变量时，请检查 stderr 和退出码以判断启动失败。在以下等情况下，您仍会收到该结果：
 
 * Claude Code 停止的恢复，因为它[无法将会话返回到其 worktree](https://code.claude.com/docs/zh-CN/worktrees.md#the-session-resumes-outside-its-worktree)，带有 `worktree_unverified` 或 `worktree_resume_refused`。该部分说明哪个错误携带哪个值。
 * 拒绝后台会话持有的对话的 [`continue`](#options)，带有 `session_held_by_background`。对于这样的对话的拒绝 [`resume`](#options)，Claude Code 仅在设置了变量时写入结果。
+* 由于 [`failIfUnavailable`](#sandboxsettings) 开启且沙箱无法启动而被 Claude Code 拒绝的启动，值为 `sandbox_required_unavailable`。
+* 因 `~/.claude.json` 不是有效 JSON 而被 Claude Code 拒绝的启动，带有 `config_file_invalid`。
+
+`SDKStartupFailureReason` 类型列出了 `startup_failure_reason` 可以取的值：
 
 ```typescript theme={null}
 type SDKStartupFailureReason =
@@ -2022,11 +2156,16 @@ type SDKStartupFailureReason =
   | "worktree_unverified"
   | "cli_version_too_old"
   | "bypass_root"
+  | "initialize_not_first"
+  | "initialize_fields_not_delivered"
   | "org_config_required_unavailable"
-  | "org_config_refused";
+  | "org_config_refused"
+  | "sandbox_required_unavailable"
+  | "config_file_invalid"
+  | "sideload_flags_disabled";
 ```
 
-每个值命名一个拒绝：
+每个值指明一种拒绝：
 
 | 值 | 停止会话的原因 |
 | :- | :- |
@@ -2034,7 +2173,7 @@ type SDKStartupFailureReason =
 | `provider_not_allowed` | 托管设置[列出此机器可能使用的 API 提供商](https://code.claude.com/docs/zh-CN/settings-reference.md#allowedproviders)，会话设置为不在列表中的提供商，或设置未固定的端点。需要 Claude Code v2.1.285 或更高版本 |
 | `org_verify_failed` | 登录的组织无法针对 pin 进行验证，例如由于网络故障或已撤销的令牌 |
 | `org_pin_mismatch` | 登录属于 pin 不允许的组织 |
-| `managed_settings_invalid` | 无法读取托管策略设置，pin 未命名任何组织，或[托管模型限制](https://code.claude.com/docs/zh-CN/errors.md#managed-settings-block-the-default-model)为默认选项留下没有允许的模型 |
+| `managed_settings_invalid` | 无法读取托管策略设置，pin 未指定任何组织，或[托管模型限制](https://code.claude.com/docs/zh-CN/errors.md#managed-settings-block-the-default-model)没有为 Default 选项留下任何允许的模型 |
 | `remote_settings_required_unavailable` | 组织需要的托管设置无法加载 |
 | `gateway_signin_required` | [Cloud 网关](https://code.claude.com/docs/zh-CN/claude-apps-gateway)结束了此登录 |
 | `gateway_access_denied` | 对 Cloud 网关的托管设置请求返回 403，网关的[故障排除表](https://code.claude.com/docs/zh-CN/claude-apps-gateway-deploy.md#troubleshooting)涵盖了这一点 |
@@ -2047,8 +2186,13 @@ type SDKStartupFailureReason =
 | `worktree_unverified` | 会话的 worktree 现在无法验证，重试可能成功 |
 | `cli_version_too_old` | 此 Claude Code 版本低于 Anthropic 需要的最低版本 |
 | `bypass_root` | 在以 root 身份运行时请求了绕过权限模式 |
+| `initialize_not_first` | Claude Code stdin 上的第一行不是预期的 [`initialize`](#sdkcontrolinitializeresponse) 控制请求。在启动 Claude Code 的包装脚本中，请原样传递 stdin。需要 Claude Code v2.1.317 或更高版本 |
+| `initialize_fields_not_delivered` | 您将 [`settingsDelivery`](#options) 选项设置为 `'initialize'`，但 Claude Code 无法使用 SDK 通过 stdin 发送的设置，例如当 `extraArgs` 也传递了 `--settings` 时。需要 Agent SDK v0.3.345 或更高版本 |
 | `org_config_required_unavailable` | 会话在启动前需要组织的策略和托管设置，但无法加载它们，例如由于网络故障或 Anthropic 服务器错误。需要 Agent SDK v0.3.293 或更高版本 |
 | `org_config_refused` | Anthropic 拒绝为此次登录提供组织的策略和托管设置，例如因为登录已过期或被吊销，或组织不允许此账户使用 Claude Code。需要 Agent SDK v0.3.293 或更高版本 |
+| `sandbox_required_unavailable` | [`failIfUnavailable`](#sandboxsettings) 已开启且沙箱无法启动。`errors` 中的文本可能以 `Set sandbox.failIfUnavailable=false to allow unsandboxed execution.` 结尾。需要 Agent SDK v0.3.314 或更高版本 |
+| `config_file_invalid` | `~/.claude.json` 不是有效的 JSON。Claude Code 不会更改该文件，因此在有人修复它之前，重试会以同样的方式失败。`errors` 会指出该文件并说明如何恢复或修复它。请参阅 [Configuration error in \~/.claude.json](https://code.claude.com/docs/zh-CN/errors.md#configuration-error-in-claude-json)。需要 TypeScript Agent SDK v0.3.318 或更高版本以及 Claude Code v2.1.318 或更高版本 |
+| `sideload_flags_disabled` | 某个标志或启动选项违反了托管的 [`disableSideloadFlags`](https://code.claude.com/docs/zh-CN/settings-reference#disablesideloadflags)。需要 TypeScript Agent SDK v0.3.331 或更高版本以及 Claude Code v2.1.331 或更高版本 |
 
 ### `SDKSystemMessage`
 
@@ -2091,19 +2235,20 @@ type SDKSystemMessage = {
 };
 ```
 
-`fast_mode_state` 报告会话的[快速模式](https://code.claude.com/docs/zh-CN/fast-mode.md)状态。当某些东西阻止快速模式时，`fast_mode_disabled_reason` 命名阻止它的检查；该字段需要 Claude Code v2.1.219 或更高版本。对于原因代码及其含义，请参阅结果消息上的 [`fast_mode_disabled_reason`](#sdkresultmessage)。
+`fast_mode_state` 报告会话的[快速模式](https://code.claude.com/docs/zh-CN/fast-mode.md)状态。当某些东西阻止快速模式时，`fast_mode_disabled_reason` 指明阻止它的检查；该字段需要 Claude Code v2.1.219 或更高版本。对于原因代码及其含义，请参阅结果消息上的 [`fast_mode_disabled_reason`](#sdkresultmessage)。
 
-`terminal_slash_commands` 命名 `slash_commands` 中的条目，其接口绑定到本地终端，例如 `exit`。您可以像 `slash_commands` 中的任何其他条目一样发送它们；该字段存在以便远程或移动客户端可以从其命令菜单中隐藏它们。该字段仅在非空时存在，需要 Agent SDK v0.3.229 或更高版本。
+`terminal_slash_commands` 列出 `slash_commands` 中的条目，其接口绑定到本地终端，例如 `exit`。您可以像 `slash_commands` 中的任何其他条目一样发送它们；该字段存在以便远程或移动客户端可以从其命令菜单中隐藏它们。该字段仅在非空时存在，需要 Agent SDK v0.3.229 或更高版本。
 
 * `source` 在每个 `mcp_servers` 条目上：服务器定义的来源，与 [`McpServerStatus`](#mcpserverstatus) 的 `source` 值相同。需要 Agent SDK v0.3.274 或更高版本。
 * `effort`：为会话下一轮次设置的 [effort 级别](https://code.claude.com/docs/zh-CN/model-config.md#adjust-effort-level)，当 Claude Code 不发送任何级别时为 `null`。Claude Code 仅在发送给 [Remote Control](https://code.claude.com/docs/zh-CN/remote-control.md) 客户端的 init 消息上设置该字段，并在您的应用读取的 init 消息中省略它。需要 Agent SDK v0.3.234 或更高版本。
 
-`capabilities` 数组命名此 CLI 实现的协议行为，因此您可以进行功能检测而不是比较 `claude_code_version` 字符串。这是一个开放集：忽略您不认识的值，并检查您依赖其行为的特定功能。该字段需要 Claude Code v2.1.205 或更高版本，在早期 CLI 上不存在。
+`capabilities` 数组列出此 CLI 实现的协议行为，因此您可以进行功能检测而不是比较 `claude_code_version` 字符串。这是一个开放集：忽略您不认识的值，并检查您依赖其行为的特定功能。该字段需要 Claude Code v2.1.205 或更高版本，在早期 CLI 上不存在。
 
 | 功能 | 含义 |
 | - | - |
 | `interrupt_receipt_v1` | [`interrupt()`](#query-object) 使用 [`SDKControlInterruptResponse`](#sdkcontrolinterruptresponse) 收据解析，列出中断到达时待处理的消息 |
 | `interrupt_cancel_queued_v1` | `interrupt` 控制请求尊重 `cancel_queued: true`，取消收据在 `still_queued` 下列出的消息，并改为在 `cancelled` 下列出它们。请参阅 [`SDKControlInterruptResponse`](#sdkcontrolinterruptresponse)。需要 Claude Code v2.1.219 或更高版本 |
+| `ask_user_question_unanswered_v1` | 您的应用可以用 `unanswered` 标记被跳过的 [`AskUserQuestion`](#askuserquestion) 问题。Claude Code 在 v2.1.312 或更高版本中声明此能力 |
 | `sdk_mcp_manifests` | `initialize` 控制请求接受 `sdkMcpServerManifests`，即从您的进程内 [SDK MCP 服务器](https://code.claude.com/docs/zh-CN/agent-sdk/custom-tools.md)捕获的 MCP 握手结果。Claude Code 在 v2.1.286 或更高版本中公布此能力 |
 | `sdk_mcp_tools_list_changed` | 来自 [SDK MCP 服务器](https://code.claude.com/docs/zh-CN/agent-sdk/custom-tools.md)的 `tools/list_changed` 通知会使 Claude Code 重新列出该服务器的工具，因此服务器在会话中途添加的工具能够到达 Claude。Claude Code 在 v2.1.286 或更高版本中公布此能力 |
 
@@ -2129,11 +2274,11 @@ type SDKSystemMessage = {
 ```typescript theme={null}
 type SDKPartialAssistantMessage = {
   type: "stream_event";
-  event: BetaRawMessageStreamEvent; // From Anthropic SDK
+  event: BetaRawMessageStreamEvent; // 来自 Anthropic SDK
   parent_tool_use_id: string | null;
   uuid: UUID;
   session_id: string;
-  ttft_ms?: number; // Time to first token in ms, present only on message_start events
+  ttft_ms?: number; // 首个 token 的时间（毫秒），仅出现在 message_start 事件上
   user_message_uuid?: string;
   user_message_uuids?: string[];
   resume_reason?: string;
@@ -2175,10 +2320,13 @@ type SDKInformationalMessage = {
   level: "info" | "notice" | "suggestion" | "warning";
   tool_use_id?: string;
   prevent_continuation?: boolean;
+  tag?: string;
   uuid: UUID;
   session_id: string;
 };
 ```
+
+`tag` 为 `settings_not_in_effect` 的警告表示来自您的应用程序，或来自用户、项目或本地文件的某些设置未加载或被跳过。请按照 `content` 中的步骤操作。并非每个无效值都会产生此警告。需要 TypeScript Agent SDK v0.3.330 或更高版本。
 
 ### `SDKWorkerShuttingDownMessage`
 
@@ -2189,6 +2337,22 @@ type SDKWorkerShuttingDownMessage = {
   type: "system";
   subtype: "worker_shutting_down";
   reason: string;
+  uuid: UUID;
+  session_id: string;
+};
+```
+
+### `SDKSessionWritesLostMessage`
+
+由于磁盘或磁盘配额已满，Claude Code 无法保存对 `~/.claude.json` 或部分会话记录的更改。请检查 `lost` 以了解哪些内容未被保存。值 `global_config` 表示 `~/.claude.json`。请在下次运行前[释放空间](https://code.claude.com/docs/zh-CN/errors.md#could-not-save-because-the-disk-is-full)。需要 Claude Code v2.1.317 或更高版本。
+
+```typescript theme={null}
+type SDKSessionWritesLostMessage = {
+  type: "system";
+  subtype: "session_writes_lost";
+  error_code: "ENOSPC" | "EDQUOT";
+  lost: ("transcript" | "global_config")[];
+  transcript_session_ids?: string[]; // 会话记录丢失了行的会话
   uuid: UUID;
   session_id: string;
 };
@@ -2254,8 +2418,16 @@ type SDKPermissionDenial = {
   tool_name: string;
   tool_use_id: string;
   tool_input: Record<string, unknown>;
+  auto_mode_unchecked?: "no_check_in_session" | "no_verdict";
 };
 ```
+
+`auto_mode_unchecked` 字段需要 Agent SDK v0.3.337 或更高版本。它说明[自动模式](https://code.claude.com/docs/zh-CN/permission-modes.md#eliminate-prompts-with-auto-mode)为何在没有其安全检查判定的情况下拒绝了该调用：
+
+* **`no_check_in_session`**：该检查不为此会话运行
+* **`no_verdict`**：该检查未对此调用给出判定
+
+当 `permission_denials` 数组中的某个条目具有 `auto_mode_unchecked` 字段时，您可能会收到带有 `is_error: true` 的 `success` [结果消息](#sdkresultmessage)。要使 `is_error` 保持为 false，请将 [`CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR`](https://code.claude.com/docs/zh-CN/env-vars#variables) 环境变量设置为 `1`。
 
 ### `SDKContextUsage`
 
@@ -2418,7 +2590,7 @@ Claude Code 根据 token 数在本地计算 `session.total_cost_usd`，因此它
 
 ### `SDKMessageOrigin`
 
-用户角色消息的来源。这在 [`SDKUserMessage`](#sdkusermessage) 上显示为 `origin`，并转发到相应的 [`SDKResultMessage`](#sdkresultmessage)，以便您可以告诉什么触发了给定的轮。
+用户角色消息的来源。它作为 `origin` 出现在 [`SDKUserMessage`](#sdkusermessage) 上。某一轮次的 [`SDKResultMessage`](#sdkresultmessage) 会携带 Claude Code 分配的 `origin`，因此您可以判断是什么触发了该轮次。
 
 ```typescript theme={null}
 type SDKMessageOrigin =
@@ -2436,7 +2608,7 @@ type SDKMessageOrigin =
     }
   | {
       kind: "task-notification";
-      subkind?: "scheduled-trigger" | "peer-send-message";
+      subkind?: "scheduled-trigger" | "peer-send-message" | "external-event";
       fireReason?: string;
       runId?: string;
     }
@@ -2445,24 +2617,34 @@ type SDKMessageOrigin =
   | { kind: "unclassified" };
 ```
 
+您的应用程序可以在其发送的消息上设置以下类型的 `origin`：
+
+* `{ kind: "human" }`：用户输入的内容
+* `{ kind: "task-notification", subkind: "scheduled-trigger" }`：[您声明的定时运行](#declare-a-scheduled-run)
+
+其他类型请留给 Claude Code 和 Anthropic 服务器设置。如果您设置了其中某种类型，Claude 默认会将该消息视为用户的消息。
+
+要发送并非用户编写的文本（例如抓取的页面或另一个 Agent 的输出），请将其作为单独的消息发送，将 [`isSynthetic`](#sdkusermessage) 设置为 `true` 并且不设置 `origin`。同时将 [`client_composed`](#sdkusermessage) 设置为 `true`，以免以 `/` 开头的文本作为命令运行。
+
 | `kind` | 含义 |
 | - | - |
-| `human` | 来自最终用户的直接输入。如果您的应用程序将用户输入的内容转发为用户消息，显式将其 `origin` 设置为 `{ kind: "human" }`：Claude Code 将没有 `origin` 的用户消息视为未归因，并且需要人类输入的提示词的检查（例如 [`ultracode` 工作流关键字](https://code.claude.com/docs/zh-CN/workflows#ask-for-a-workflow-in-your-prompt)）不接受它。在 v2.1.210 之前，Claude Code 将用户消息上缺失的 `origin` 视为人类输入。 |
+| `human` | 来自最终用户的直接输入。如果您的应用程序将用户输入的内容作为用户消息转发，请将其 `origin` 设置为 `{ kind: "human" }`。如果没有该 `origin`，Claude 仍会将该消息视为用户的消息，但要求人工输入提示词的检查（例如 [`ultracode` 工作流关键字](https://code.claude.com/docs/zh-CN/workflows#ask-for-a-workflow-in-your-prompt)）不会接受该消息。 |
 | `channel` | 在[频道](https://code.claude.com/docs/zh-CN/channels.md)上到达的消息。`server` 是源 MCP 服务器名称。 |
-| `peer` | 来自另一个 Agent 的消息：进程内[队友](https://code.claude.com/docs/zh-CN/agent-teams.md)或[跨会话对等体](https://code.claude.com/docs/zh-CN/cross-session-messaging.md)，您的另一个 Claude Code 会话。请参阅[对等体来源字段](#peer-origin-fields)了解每个字段的语义和信任模型。 |
+| `peer` | 来自另一个 Claude Code Agent 的消息：进程内的[队友](https://code.claude.com/docs/zh-CN/agent-teams.md)或[子代理](https://code.claude.com/docs/zh-CN/agent-sdk/subagents.md)，或[跨会话对等方](https://code.claude.com/docs/zh-CN/cross-session-messaging.md)（即您的另一个 Claude Code 会话）。在您的各会话之间中继此类消息的[桌面应用](https://code.claude.com/docs/zh-CN/desktop.md#work-across-sessions)会声明此类型。若要从您自己的应用程序中继另一个 Agent 的输出，请改为设置 `isSynthetic` 和 `client_composed`。有关各字段的语义和信任模型，请参阅[对等方来源字段](#peer-origin-fields)。 |
 | `task-notification` | 为没有新鲜用户提示词的传递注入的合成轮，例如完成的后台任务；请参阅 [`SDKTaskNotificationMessage`](#sdktasknotificationmessage) 了解该分支。您的应用程序[声明为定时运行](#declare-a-scheduled-run)的提示词也携带此类型。可选的 `subkind` 标记引发通知的原因。请参阅[任务通知子类型](#task-notification-subkinds)。 |
 | `coordinator` | 来自 [agent team](https://code.claude.com/docs/zh-CN/agent-teams.md) 中的团队协调员的消息。 |
 | `auto-continuation` | 当会话在没有新鲜用户输入的情况下继续时注入的合成轮，例如触发后续提示词的命令结果。 |
-| `unclassified` | 无法确定来源的注入轮。需要 Claude Code v2.1.223 或更高版本。当 Claude Code 接收带有 `isSynthetic: true` 的 [`SDKUserMessage`](#sdkusermessage) 并无法将其分类为任何其他 `kind` 时，它在消息到达时设置此类型，并将轮作为非用户来源呈现给模型，而不是将其视为人类输入。您的应用程序不应设置此值。 |
+| `unclassified` | 被标记为并非来自用户的消息，例如您以 `isSynthetic: true` 发送的 [`SDKUserMessage`](#sdkusermessage)。需要 Claude Code v2.1.223 或更高版本。 |
 
 ### 任务通知子类型
 
-当 Claude Code 将任务通知传递到会话中时，如果 Anthropic 服务器验证了该通知的来源，它会在通知的 `origin` 上设置 `subkind`。当您的应用程序[自己声明消息为定时运行](#declare-a-scheduled-run)时，它也设置 `subkind`，这需要 TypeScript Agent SDK v0.3.280 或更高版本。`subkind` 需要 Claude Code v2.1.213 或更高版本，它采用两个值之一：
+当 Claude Code 向会话投递任务通知时，如果 Anthropic 服务器验证了该通知的来源，它会在通知的 `origin` 上设置 `subkind`。当您的应用程序自行[将消息声明为定时运行](#declare-a-scheduled-run)时，它也会设置 `subkind`，这需要 TypeScript Agent SDK v0.3.280 或更高版本。`subkind` 需要 Claude Code v2.1.213 或更高版本。取值包括：
 
 * `scheduled-trigger`：该通知是某个[云端定时任务](https://code.claude.com/docs/zh-CN/routines.md)存储的提示词，因该任务的某个触发器被触发而投递：其计划、其 [API 触发器](https://code.claude.com/docs/zh-CN/routines.md#add-an-api-trigger)、其 [GitHub 触发器](https://code.claude.com/docs/zh-CN/routines.md#add-a-github-trigger)或 **Run now**。您的应用程序[声明为定时运行](#declare-a-scheduled-run)的提示词也带有此值。Claude Code 会将这些通知作为会话被分配的任务呈现给模型，所附的说明与[其他任务通知所附的说明](#sdktasknotificationmessage)不同。
 * `peer-send-message`：该通知是您的另一个会话通过服务器端 `send_message` 工具发送的消息（[云端会话](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md)之间使用该工具互相发送消息），而不是[跨会话 `SendMessage` 工具](https://code.claude.com/docs/zh-CN/cross-session-messaging)，并且 Anthropic 服务器已验证两个会话属于同一个私有会话组。需要 Claude Code v2.1.224 或更高版本。服务器未以此方式验证的 `send_message` 投递不会获得子类型。
+* `external-event`：该通知报告会话之外的事件，并可能引用第三方的内容。[PR 活动](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md#how-claude-responds-to-pr-activity)到达时可能带有此值，也可能不带 `subkind`。需要 Claude Code v2.1.330 或更高版本。
 
-每个其他任务通知都没有 `subkind`。这包括[PR 活动](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md#how-claude-responds-to-pr-activity)传递到会话和后台事件，例如完成的任务。来自[跨会话 `SendMessage` 工具](https://code.claude.com/docs/zh-CN/cross-session-messaging)的消息根本不是任务通知：无论它们来自同一机器上的会话还是通过 Anthropic 服务器来自另一台机器，Claude Code 都给它们 `kind: "peer"` 和[对等体来源字段](#peer-origin-fields)。
+已完成的任务等后台事件没有 `subkind`。来自[跨会话 `SendMessage` 工具](https://code.claude.com/docs/zh-CN/cross-session-messaging)的消息不是任务通知，它们携带 `kind: "peer"` 以及 [peer origin 字段](#peer-origin-fields)。
 
 `fireReason` 说明 `scheduled-trigger` 通知被触发的原因，以简短的小写标记表示，例如 `scheduled`、`manual`、`retry`、`catch_up` 或 `api`。Anthropic 服务器会在[云端定时任务](https://code.claude.com/docs/zh-CN/routines.md)的投递上设置该字段，您的应用程序在声明定时运行时也会设置它。当两者都未发送时，该字段不存在。需要 TypeScript Agent SDK v0.3.280 或更高版本。
 
@@ -2474,15 +2656,26 @@ type SDKMessageOrigin =
 
 ### 对等体来源字段
 
-`peer` 来源标识发送消息的 Agent：使用 `SendMessage` 向 `main` 发送消息的进程内[队友](https://code.claude.com/docs/zh-CN/agent-teams.md)，或[跨会话对等方](https://code.claude.com/docs/zh-CN/cross-session-messaging.md)（即您的另一个 Claude Code 会话）。在 macOS 和 Linux 上，跨会话对等方需要 Claude Code v2.1.224 或更高版本；有关原生 Windows 的要求，请参阅[跨会话消息的可用性](https://code.claude.com/docs/zh-CN/cross-session-messaging.md#availability)。跨会话对等方可以在同一台机器上运行，也可以在[您的另一台机器](https://code.claude.com/docs/zh-CN/cross-session-messaging.md#message-sessions-on-other-machines)上运行，此时其消息通过 [Remote Control](https://code.claude.com/docs/zh-CN/remote-control.md) 到达。
+`peer` 来源标识发送消息的 Agent：进程内的[队友](https://code.claude.com/docs/zh-CN/agent-teams.md)或[子代理](https://code.claude.com/docs/zh-CN/agent-sdk/subagents.md)，或[跨会话对等方](https://code.claude.com/docs/zh-CN/cross-session-messaging.md)（即您的另一个 Claude Code 会话）。
 
-* `from`：队友的名称，或跨会话对等体的发送者地址。对于[单向跨机器消息](https://code.claude.com/docs/zh-CN/cross-session-messaging.md#message-sessions-on-other-machines)，发送者没有回复地址，`from` 是 `"unknown"`。该值由发送者创作；`verifiedPeerPid` 是验证的身份。
-* `fromMode`：发送会话的权限类，`bypass` 或 `prompting`，由在您的会话之间中继对等消息的主机声明，例如[桌面应用](https://code.claude.com/docs/zh-CN/desktop.md#work-across-sessions)。Claude Code 在接收会话中应用[入站控制](https://code.claude.com/docs/zh-CN/cross-session-messaging.md#control-inbound-messages)时读取它。需要 Agent SDK v0.3.234 或更高版本。
-* `senderTaskId`：队友的任务 ID。对于跨会话对等体不存在。
+在 macOS 和 Linux 上，跨会话对等方需要 Claude Code v2.1.224 或更高版本；有关原生 Windows 的要求，请参阅[跨会话消息的可用性](https://code.claude.com/docs/zh-CN/cross-session-messaging.md#availability)。跨会话对等方可以在同一台机器上运行，也可以在[您的另一台机器](https://code.claude.com/docs/zh-CN/cross-session-messaging.md#message-sessions-on-other-machines)上运行，此时其消息通过 [Remote Control](https://code.claude.com/docs/zh-CN/remote-control.md) 到达。
+
+* `from`：队友的名称、子代理的名称或 Agent ID，或跨会话对等体的发送者地址。对于[单向跨机器消息](https://code.claude.com/docs/zh-CN/cross-session-messaging.md#message-sessions-on-other-machines)，发送者没有回复地址，`from` 是 `"unknown"`。对于跨会话对等体，该值由发送者创作；`verifiedPeerPid` 是验证的身份。
+* `fromMode`：发送方会话的权限类别，`bypass` 或 `prompting`。Claude Code 在接收方会话中应用[入站控制](https://code.claude.com/docs/zh-CN/cross-session-messaging.md#control-inbound-messages)时会读取它。需要 Agent SDK v0.3.234 或更高版本。
+* `senderTaskId`：发送者的 Agent ID，由 Claude Code 设置。对于跨会话对等体不存在。
 * `name`：发送者的显示名称，由 Claude Code 规范化：它删除 Unicode 控制、格式、代理项和行或段落分隔符代码点，然后修剪结果并将其限制为 64 个代码点，带有省略号。需要 Claude Code v2.1.205 或更高版本。
-* `body`：去除对等方信封后的已解码消息正文，与模型所见内容逐字节一致。对于单条队友消息，该字段存在；当多条消息被合并时，该字段不存在；对于跨会话对等方，仅当该轮次恰好是由 Claude Code 构成的一个对等方信封时才存在。请渲染 `name` 和 `body`，而不要重新解析消息文本。在 v2.1.299 之前，合并的消息会保留第一条消息的 `body`。需要 Claude Code v2.1.205 或更高版本。
 * `fromSession`：发送者的主机可打开会话 ID，由发送者的主机设置，以便您的 UI 可以链接回发送会话。像 `from` 一样，它是发送者声称的：仅将其用作导航目标，不要将其视为发送者身份的证明。需要 Claude Code v2.1.216 或更高版本。
 * `verifiedPeerPid`：连接到此会话的跨会话消息传递套接字的进程的进程 ID，由内核验证并从连接本身读取，从不从负载读取。使用它，而不是 `from`，来标识发送者：`from` 可由任何同用户进程伪造。当 Claude Code 无法验证它时，该字段不存在，例如在 Windows 或非套接字入口上，因此缺失值意味着发送者未验证。对于中继流量，它标识中继而不是消息的作者，进程 ID 是可回收的，因此将其视为来源而不是身份验证令牌。需要 Claude Code v2.1.216 或更高版本。
+* `body`：消息文本 `message.content` 中 `<cross-session-message>` 或 `<agent-message>` 标签之间的文本。需要 Claude Code v2.1.205 或更高版本。该字段可能不存在，[渲染对等方消息](#render-a-peer-message)说明了此时应显示的内容。
+
+Claude 能读取的内容多于 `body` 字段所包含的内容，因为消息文本还可能包含 Claude Code 或桌面应用添加的注释。
+
+#### 渲染对等方消息
+
+要在您的应用中显示对等方消息，请先在流上接收它，然后再渲染它：
+
+1. 将 [`extraArgs` 选项](#options)设置为 `{ "replay-user-messages": null }`，以便在流上以[重放的用户消息](#sdkusermessagereplay)形式接收对等方消息，其中包含 `origin` 以及位于 `message.content` 中的文本。如果不设置该选项，您只能在由对等方消息发起的轮次的[结果](#sdkresultmessage)上看到该对等方消息的 `origin`。
+2. 渲染 `name` 和 `body` 字段。如果没有 `body` 字段，请将消息文本作为纯文本渲染，包括其标签和任何注释。在 Claude Code v2.1.299 之前，请对每条对等方消息都这样做，因为合并轮次的 `body` 字段仅包含第一条消息。
 
 ## Hook 类型
 
@@ -2505,6 +2698,7 @@ type HookEvent =
   | "SessionEnd"
   | "Stop"
   | "StopFailure"
+  | "Interrupt"
   | "SubagentStart"
   | "SubagentStop"
   | "PreCompact"
@@ -2550,8 +2744,11 @@ interface HookCallbackMatcher {
   matcher?: string;
   hooks: HookCallback[];
   timeout?: number; // 此匹配器中所有 hooks 的超时时间（秒）
+  onFailure?: "continue" | "block"; // "block" 在回调失败时阻止该操作
 }
 ```
+
+要确定 `onFailure` 涵盖哪些情况，请参阅[在回调失败时阻止操作](https://code.claude.com/docs/zh-CN/agent-sdk/hooks.md#block-the-action-when-a-callback-fails)。
 
 ### `HookInput`
 
@@ -2571,6 +2768,7 @@ type HookInput =
   | SessionEndHookInput
   | StopHookInput
   | StopFailureHookInput
+  | InterruptHookInput
   | SubagentStartHookInput
   | SubagentStopHookInput
   | PreCompactHookInput
@@ -2606,6 +2804,8 @@ type BaseHookInput = {
   prompt_id?: string;
   permission_mode?: string;
   effort?: { level: string };
+  model?: string;
+  context_window?: { context_window_size: number };
   agent_id?: string;
   agent_type?: string;
 };
@@ -2705,6 +2905,11 @@ type UserPromptSubmitHookInput = BaseHookInput & {
   hook_event_name: "UserPromptSubmit";
   prompt: string;
   session_title?: string;
+  attachments?: {
+    type: "image" | "document";
+    media_type?: string;
+    file_path?: string;
+  }[]; // 需要 Claude Code v2.1.348 或更高版本
 };
 ```
 
@@ -2730,6 +2935,10 @@ type SessionStartHookInput = BaseHookInput & {
   agent_type?: string;
   model?: string;
   session_title?: string;
+  seconds_since_last_response?: number;
+  context_tokens?: number;
+  prompt_cache_likely_expired?: boolean;
+  estimated_cache_write_usd?: number;
 };
 ```
 
@@ -2764,6 +2973,21 @@ type StopFailureHookInput = BaseHookInput & {
   last_assistant_message?: string;
 };
 ```
+
+#### `InterruptHookInput`
+
+`Interrupt` 回调接收中断的来源及其原因。需要 Agent SDK v0.3.335 或更高版本。
+
+```typescript theme={null}
+type InterruptHookInput = BaseHookInput & {
+  hook_event_name: "Interrupt";
+  source: "user" | "session" | "system";
+  reason: "stop" | "permission_denied" | "rewind" | "other";
+  via?: "terminal" | "client";
+};
+```
+
+有关每个值的含义，请参阅 [Interrupt 输入](https://code.claude.com/docs/zh-CN/hooks.md#interrupt-input)。
 
 #### `SubagentStartHookInput`
 
@@ -3321,6 +3545,21 @@ type AskUserQuestionInput = {
 
 在执行期间向用户提出澄清问题。请参阅[处理批准和用户输入](https://code.claude.com/docs/zh-CN/agent-sdk/user-input.md#handle-clarifying-questions)了解使用详情。
 
+当用户跳过某个问题时，请在 `answers` 字段中描述该跳过。要在 [`tool_use_result`](#sdkusermessage) 字段中区分跳过与回答，还需在 `updatedInput.annotations` 中被跳过问题的条目上设置 [`unanswered`](#askuserquestion-2) 字段。仅当 [`SDKSystemMessage.capabilities`](#sdksystemmessage) 列出 `ask_user_question_unanswered_v1` 时才设置 `unanswered`。
+
+以下 `canUseTool` 返回值设置了 `answers` 和 `unanswered`：
+
+```typescript theme={null}
+return {
+  behavior: "allow",
+  updatedInput: {
+    questions: input.questions,
+    answers: { "Which database should I use?": "The user skipped this question" },
+    annotations: { "Which database should I use?": { unanswered: "skipped" } }
+  }
+};
+```
+
 ### Bash
 
 **工具名称：** `Bash`
@@ -3355,17 +3594,19 @@ type MonitorInput = {
 
 运行后台源并将每个事件传递给 Claude，以便它可以做出反应而无需轮询：`command` 运行脚本并为每个 stdout 行发出一个事件，`ws` 打开 WebSocket 并为每个文本帧发出一个事件。恰好提供 `command` 或 `ws` 之一。`ws` 源需要 Claude Code v2.1.195 或更高版本。
 
-`timeout_ms` 是监视的截止时间（以毫秒为单位）。它默认为 300000，接受最高 3600000 的值。有效截止时间最多为 1800000，即 30 分钟，因此更大的接受值会被缩短到该值。在截止时间，监视结束，Claude 收到一个通知，以便在仍需要时可以启动新的监视。
+`timeout_ms` 是监视的截止时间（以毫秒为单位）：
 
-导出的类型将 `timeout_ms` 标记为必需，因为 schema 填充了默认值；省略它的调用会验证通过。
+* **默认值和限制**：它默认为 300000，接受最高 3600000 的值。有效截止时间最多为 1800000，即 30 分钟，因此更大的接受值会被缩短到该值
+* **到达截止时间时**：监视结束，Claude 收到一个通知，以便在仍需要时可以启动新的监视
+* **在类型中为必需**：导出的类型将 `timeout_ms` 标记为必需，因为 schema 填充了默认值；省略它的调用会验证通过
 
-当 Monitor 运行命令时，它遵循与 Bash 相同的权限规则；WebSocket 监视会单独提示批准。请参阅 [Monitor 工具参考](https://code.claude.com/docs/zh-CN/tools-reference.md#monitor-tool)了解行为和提供商可用性。
+当 Monitor 运行命令时，它遵循与 Bash 相同的权限规则。请参阅 [Monitor 工具参考](https://code.claude.com/docs/zh-CN/tools-reference.md#monitor-tool)了解 WebSocket 权限、行为和提供商可用性。
 
 ### TaskOutput
 
 在 Claude Code v2.1.277 中移除，连同其 `TaskOutputInput` 类型一起。之前从运行中或已完成的后台任务检索输出；Claude 改为使用 `Read` 读取后台任务的输出文件。
 
-仍然命名 `TaskOutput` 的 `disallowedTools` 条目或拒绝规则会被忽略，不会发出警告。
+仍然引用 `TaskOutput` 的 `disallowedTools` 条目或拒绝规则会被忽略，不会发出警告。
 
 ### Edit
 
@@ -3401,7 +3642,7 @@ type FileReadInput = {
 * 对 PDF 页面范围使用 `pages`（例如，`"1-5"`）。
 * `allow_large` 允许 Claude 在会话的上下文窗口有空间时读取超过[通常大小限制](https://code.claude.com/docs/zh-CN/tools-reference.md#large-files)的文本文件。它需要 Agent SDK v0.3.296 或更高版本，该版本捆绑了 Claude Code v2.1.296。
 
-对于 PDF，Claude 在 Read 调用的 `tool_result` 内容中接收文件的内容。返回 `pdf` [输出](#tool-output-types)的读取操作包含一个摘要 `text` 块，后跟一个 `document` 块。返回 `parts` 输出的读取操作包含摘要 `text` 块，后跟每个提取页面的一个块：一个 `image` 块，或当 Claude Code 无法将其呈现为图像时命名该页面的 `text` 块。在 Agent SDK v0.3.242 之前，Claude Code 在工具结果后作为单独的 `user` 消息传递文件的内容。
+对于 PDF，Claude 在 Read 调用的 `tool_result` 内容中接收文件的内容。返回 `pdf` [输出](#tool-output-types)的读取操作包含一个摘要 `text` 块，后跟一个 `document` 块。返回 `parts` 输出的读取操作包含摘要 `text` 块，后跟每个提取页面的一个块：一个 `image` 块，或当 Claude Code 无法将其呈现为图像时指明该页面的 `text` 块。在 Agent SDK v0.3.242 之前，Claude Code 在工具结果后作为单独的 `user` 消息传递文件的内容。
 
 ### Write
 
@@ -3722,7 +3963,7 @@ type CronCreateInput = {
 };
 ```
 
-按本地时间的 5 字段 cron 计划安排提示词运行。将 `recurring` 设置为 `false` 以在下一个匹配时仅触发一次。作业默认限定于会话，使用 `--resume` 或 `--continue` 恢复时会还原尚未过期的作业。请参阅[限定于会话的定时任务](https://code.claude.com/docs/zh-CN/scheduled-tasks.md)。
+按本地时间的 5 字段 cron 计划安排提示词运行。将 `recurring` 设置为 `false` 以在下一个匹配时仅触发一次。作业默认限定于会话。请参阅[限定于会话的定时任务](https://code.claude.com/docs/zh-CN/scheduled-tasks.md)。
 
 将 `durable` 设置为 `true` 请求持久化到 `.claude/scheduled_tasks.json`，以便作业在重启后继续存在。持久化调度并非在每个会话中都可用：当不可用时，Claude Code 接受 `durable: true` 但创建仅会话的作业。读取输出的 `durable` 字段以查看作业是否已持久化。
 
@@ -3754,15 +3995,22 @@ type CronListInput = {};
 
 ```typescript theme={null}
 type ScheduleWakeupInput = {
-  delaySeconds?: number;
-  reason?: string;
-  prompt?: string;
+  delaySeconds?: number; // 除非 stop 为 true，否则为必需
+  reason?: string; // 除非 stop 为 true，否则为必需
+  prompt?: string; // 除非 stop 为 true，否则为必需
   noop?: boolean;
   stop?: boolean;
 };
 ```
 
-安排一次性唤醒，在延迟后触发给定的提示词。此工具支持自定步调的 `/loop` 命令。运行时将 `delaySeconds` 限制在 60 到 3600 秒之间。除非 `stop` 为 true，否则 `delaySeconds`、`reason`、`prompt` 和 `noop` 字段是必需的。`noop: true` 报告没有任何更改的唤醒。设置 `stop: true` 取消待处理的唤醒并结束自定步调的 `/loop`。`stop` 字段需要 Claude Code v2.1.202 或更高版本。请参阅[工具参考中的 ScheduleWakeup 行](https://code.claude.com/docs/zh-CN/tools-reference.md)。
+安排一次性唤醒，在延迟后触发给定的提示词。此工具支持自定步调的 `/loop` 命令。运行时将 `delaySeconds` 限制在 60 到 3600 秒之间。
+
+以下 Boolean 字段为 `true` 时的作用如下：
+
+* `noop`：报告没有任何更改的唤醒。
+* `stop`：取消待处理的唤醒并结束任何自定步调的 `/loop`。需要 Claude Code v2.1.202 或更高版本。
+
+请参阅[工具参考中的 ScheduleWakeup 行](https://code.claude.com/docs/zh-CN/tools-reference.md)。
 
 ### RemoteTrigger
 
@@ -3792,10 +4040,10 @@ type RemoteTriggerInput = {
 
 `create_webhook_trigger`、`list_runs` 和 `get_run_log` 各自需要最低的 Claude Code 版本：
 
-* **`create_webhook_trigger`**：将事件源附加到现有定时任务，例如触发它的 [GitHub 事件](https://code.claude.com/docs/zh-CN/routines.md#add-a-github-trigger)。`body` 命名源、事件和要触发的任务。需要 Claude Code v2.1.225 或更高版本。
+* **`create_webhook_trigger`**：将事件源附加到现有定时任务，例如触发它的 [GitHub 事件](https://code.claude.com/docs/zh-CN/routines.md#add-a-github-trigger)。`body` 指定源、事件和要触发的任务。需要 Claude Code v2.1.225 或更高版本。
 * **`list_runs` 和 `get_run_log`**：`list_runs` 列出定时任务的最近运行，`get_run_log` 读取一次运行的日志。`session_id` 从 `list_runs` 结果中指定要读取的运行，`cursor` 分页浏览任一操作的结果。两个操作都需要 Claude Code v2.1.227 或更高版本。
 
-此工具仅在会话使用启用了云端定时任务的计划的 claude.ai 账户进行身份验证时可用。当您的组织的策略禁用[云端会话](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md)时，该工具不存在。在 Claude Code v2.1.227 或更高版本上，当所有者[为组织关闭定时任务](https://code.claude.com/docs/zh-CN/routines.md#routines-are-disabled-by-your-organizations-policy)时，该工具也不存在。
+此工具仅在会话使用启用了云端定时任务的套餐的 claude.ai 账户进行身份验证时可用。当您的组织的 `allow_remote_sessions` 策略关闭时，该工具不存在。在 Claude Code v2.1.227 或更高版本上，当 Owner [为组织关闭定时任务](https://code.claude.com/docs/zh-CN/routines.md#routines-are-disabled-by-your-organizations-policy)时，该工具也不存在。
 
 ### PushNotification
 
@@ -3808,7 +4056,7 @@ type PushNotificationInput = {
 };
 ```
 
-向用户发送主动推送通知。将 `message` 保持在 200 个字符以下，因为移动操作系统会截断较长的文本。请参阅[工具参考中的 PushNotification 行](https://code.claude.com/docs/zh-CN/tools-reference.md)了解提供商可用性；推送传递通过 Anthropic 托管的基础设施进行，该基础设施无法从 Amazon Bedrock、AWS 上的 Claude Platform、Google Cloud 的 Agent Platform 或 Microsoft Foundry 访问。
+向用户发送主动推送通知。将 `message` 保持在 200 个字符以下，因为移动操作系统会截断较长的文本。请参阅[工具参考中的 PushNotification 行](https://code.claude.com/docs/zh-CN/tools-reference.md)了解提供商可用性；推送传递通过 Anthropic 托管的基础设施进行，该基础设施无法从 Amazon Bedrock、Claude Platform on AWS、Google Cloud 的 Agent Platform 或 Microsoft Foundry 访问。
 
 ### REPL
 
@@ -3828,6 +4076,7 @@ type ReportFindingsInput = {
     failure_scenario: string;
     short_summary?: string;
     category?: string;
+    severity?: "important" | "pre_existing" | "nit";
     verdict?: "CONFIRMED" | "PLAUSIBLE";
     outcome?: "fixed" | "skipped" | "no_change_needed";
   }>;
@@ -3841,10 +4090,11 @@ type ReportFindingsInput = {
 每个发现包含这些字段：
 
 * `file`：发现所在的仓库相对路径。可选的 `line` 是它锚定到的 1 索引行。
-* `summary`：缺陷的单句陈述。`failure_scenario` 描述导致错误输出或崩溃的具体输入和状态。
+* `summary`：缺陷的陈述。`failure_scenario` 描述导致错误输出或崩溃的具体输入和状态。
 * `short_summary`：可选的最多 60 个字符的压缩标签，用于紧凑显示。需要 Claude Code v2.1.212 或更高版本。
 * `category`：可选的发现类型的短 kebab-case slug，例如 `correctness` 或 `test-coverage`。需要 Claude Code v2.1.199 或更高版本。
-* `verdict`：在验证通过运行时设置；在仅内联审查中不存在。
+* `severity`：可选的发现评级。需要 Claude Code v2.1.328 或更高版本。
+* `verdict`：在运行过验证步骤时设置；在仅内联审查中不存在。
 * `outcome`：仅在应用修复后重新报告时设置。
 
 ### Artifact
@@ -3882,7 +4132,7 @@ type ArtifactInput = {
 
 `limit` 设置列表返回的 Artifact 最大数量，范围为 1 到 200。大于 50 的 `limit` 需要 Agent SDK v0.3.292 或更高版本。不指定 `limit` 时，列表最多返回 25 个。
 
-* `capabilities`：发布的页面使用的运行时功能，以功能名称为键，例如[页面可能调用的连接器](https://code.claude.com/docs/zh-CN/artifacts.md#pull-live-data-with-mcp-connectors)。Artifact 服务验证声明，并拒绝命名了账户无法使用的功能或为某功能提供无效配置的发布。传递 `{}` 以清除存储的声明，在重新部署时省略该字段以保留它。需要 Agent SDK v0.3.235 或更高版本。
+* `capabilities`：发布的页面使用的运行时功能，以功能名称为键，例如[页面可能调用的连接器](https://code.claude.com/docs/zh-CN/artifacts.md#pull-live-data-with-mcp-connectors)。Artifact 服务验证声明，并拒绝指定了账户无法使用的功能或为某功能提供无效配置的发布。传递 `{}` 以清除存储的声明，在重新部署时省略该字段以保留它。需要 Agent SDK v0.3.235 或更高版本。
 * `contract`：发布的页面运行所基于的运行时版本。省略它以保留 Artifact 的当前版本，传递 `"latest"` 以升级，或传递特定版本以固定或回滚。需要 Agent SDK v0.3.235 或更高版本。
 
 这些类型已导出，但该工具在 Agent SDK 会话中默认处于关闭状态。发布还需要满足 [Artifact 可用性表](https://code.claude.com/docs/zh-CN/artifacts.md#availability)中的每个条件，使用 API 密钥进行身份验证的会话不满足这些条件。
@@ -3913,7 +4163,7 @@ type ProjectsInput = {
 * `project_info`：返回项目元数据和文档列表。
 * `project_read`：按 `path` 读取一个文档。
 * `project_search`：使用 `query` 查询项目的知识库。`n` 限制命中数并默认为 `5`。
-* `project_write`：从 `content`（包含内联文本）或 `local_path`（命名工作目录内的文件）中的恰好一个在 `path` 处创建或替换文档。`present_to_user: true` 将写入的文档标记为用户需要看到的可交付成果。
+* `project_write`：从 `content`（包含内联文本）或 `local_path`（指定工作目录内的文件）中的恰好一个在 `path` 处创建或替换文档。`present_to_user: true` 将写入的文档标记为用户需要看到的可交付成果。
 * `project_delete`：按 `path` 删除文档。
 
 ### ReadMcpResourceDir
@@ -4051,6 +4301,7 @@ type AgentOutput =
         } | null;
         fallback_credit?: unknown;
       };
+      toolsUsed?: string[];
       toolStats?: {
         readCount: number;
         searchCount: number;
@@ -4088,7 +4339,7 @@ type AgentOutput =
 
 返回来自子代理的结果。在 `status` 字段上进行区分：`"completed"` 表示已完成的任务，`"async_launched"` 表示后台任务，`"remote_launched"` 表示 Claude Code 分派到云端会话的任务，其中 `sessionUrl` 链接到该会话，`taskId` 标识它。
 
-在 `completed` 变体上，`resolvedModel` 命名子代理启动时所用的模型，当应用 [`availableModels`](https://code.claude.com/docs/zh-CN/model-config#restrict-model-selection) 或其他覆盖时，该模型可能与请求的 `model` 输入不同。此字段需要 Claude Code v2.1.174 或更高版本。在 `async_launched` 上，它命名任务移至后台时使用的模型。
+在 `completed` 变体上，`resolvedModel` 指明子代理启动时所用的模型，当应用 [`availableModels`](https://code.claude.com/docs/zh-CN/model-config#restrict-model-selection) 或其他覆盖时，该模型可能与请求的 `model` 输入不同。此字段需要 Claude Code v2.1.174 或更高版本。在 `async_launched` 上，它指明任务移至后台时使用的模型。
 
 `modelsUsed` 列出子代理使用的模型，按顺序。该字段仅在发生中途交换时出现，当运行交换回某个模型时，该模型会再次出现。在 `async_launched` 上，该列表涵盖后台处理前使用的模型。`modelsUsed` 和 `resolvedModel` 的后台处理行为都需要 Claude Code v2.1.212 或更高版本。
 
@@ -4114,12 +4365,14 @@ type AskUserQuestionOutput = {
   }>;
   answers: Record<string, string>;
   response?: string;
-  annotations?: Record<string, { preview?: string; notes?: string }>;
+  annotations?: Record<string, { preview?: string; notes?: string; unanswered?: "skipped" | "replied_in_chat" | "dismissed" }>;
   afkTimeoutMs?: number;
 };
 ```
 
-返回提出的问题和用户的答案。当用户输入自由形式的回复而不是回答结构化问题时，`response` 被设置；当存在时，Claude 会收到"用户回复：…"而不是每个问题的答案列表。
+返回提出的问题和用户的答案。当用户输入自由形式的回复而不是回答结构化问题时，`response` 被设置；当存在时，Claude 会收到"The user responded: …"而不是每个问题的答案列表。
+
+当您的应用设置 `unanswered` 时，如果用户跳过了该问题，请使用 `skipped`；如果用户改为发送了聊天消息，请使用 `replied_in_chat`；如果用户关闭了该问题，请使用 `dismissed`。
 
 ### Bash
 
@@ -4170,7 +4423,7 @@ type BashOutput = {
 
 当在前台运行的子代理拥有后台命令时，该命令[在该子代理的运行结束时结束](https://code.claude.com/docs/zh-CN/tools-reference.md#when-a-background-command-stops)。Claude Code 在此类命令上将 `backgroundEndsWithFinalResponse` 设置为 `true`，并在命令存活该轮时省略该字段，如主对话或后台子代理启动的命令那样。该字段需要 Claude Code v2.1.227 或更高版本。
 
-Claude Code 将 `gitOperation.commit.branch` 设置为 git 提交摘要行中命名的分支，对于在分离 HEAD 上进行的提交则省略它。该字段需要 Agent SDK v0.3.227 或更高版本。Claude Code 将 `gh pr reopen` 命令报告为 `reopened` PR 操作，这需要 Agent SDK v0.3.234 或更高版本。
+Claude Code 将 `gitOperation.commit.branch` 设置为 git 提交摘要行中指明的分支，对于在分离 HEAD 上进行的提交则省略它。该字段需要 Agent SDK v0.3.227 或更高版本。Claude Code 将 `gh pr reopen` 命令报告为 `reopened` PR 操作，这需要 Agent SDK v0.3.234 或更高版本。
 
 ### Monitor
 
@@ -4181,6 +4434,9 @@ type MonitorOutput = {
   taskId: string;
   timeoutMs: number;
   persistent?: boolean;
+  keptInSandboxByCheck?: boolean;
+  /** 当监视器在调用方子代理给出最终回复时停止时为 True。 */
+  endsWithFinalResponse?: true;
 };
 ```
 
@@ -4233,8 +4489,10 @@ type FileReadOutput =
         numLines: number;
         startLine: number;
         totalLines: number;
-        /** True when a whole-file read was auto-paginated because it exceeded the token cap (the content is a partial first page). */
+        /** 当整文件读取因超出 token 上限而被自动分页时为 True（内容为部分的第一页）。 */
         truncatedByTokenCap?: boolean;
+        /** Edit 工具会拒绝该文件的原因。 */
+        notText?: "utf16be" | "utf32le" | "not_utf8" | "nul" | "utf16le_odd_length";
       };
     }
   | {
@@ -4256,6 +4514,8 @@ type FileReadOutput =
       file: {
         filePath: string;
         cells: unknown[];
+        /** 当笔记本过大无法整体读取、cells 仅包含其中一部分时设置。 */
+        part?: { firstCell: number; totalCells: number };
       };
     }
   | {
@@ -4274,26 +4534,40 @@ type FileReadOutput =
         count: number;
         outputDir: string;
       };
-      /** Document page number of the first extracted page; labels the page images in the tool_result content. */
+      /** 第一个提取页面的文档页码；用于标注 tool_result 内容中的页面图像。 */
       firstPage?: number;
-      /** In-process only: the page-image bytes are delivered as image blocks in the tool_result content and aren't retained on the emitted tool_use_result, so this key is absent there. */
+      /** 仅限进程内：页面图像字节以图像块的形式在 tool_result 内容中传递，不会保留在发出的 tool_use_result 上，因此该处不存在此键。 */
       pages?: {
         base64: string;
         mediaType: "image/jpeg" | "image/png" | "image/gif" | "image/webp";
         error?: string;
       }[];
-    }
-  | {
-      type: "file_unchanged";
-      file: {
-        filePath: string;
-      };
-      /** Set when the dedup matched a startup-seeded entry (CLAUDE.md / nested memory) rather than a prior Read tool_result. */
-      source?: "seeded";
     };
 ```
 
 返回适合文件类型的格式的文件内容。在 `type` 字段上进行区分。
+
+Agent SDK v0.3.317 从 `FileReadOutput` 中移除了 `"file_unchanged"`，因此检查该值的代码将无法编译。请根据生成 Read 结果的 [Claude Code 版本](#installation)选择相应的修复方式：
+
+* **仅 v2.1.317 或更高版本**：删除该检查。
+* **早期版本（包括已保存的结果）**：声明已移除的类型，并对 Read 调用的 [`tool_use_result`](#sdkusermessage) 进行类型转换。
+
+对于早期版本，将携带 Read 结果的用户消息传给此函数，然后检查其返回值的 `type`：
+
+```typescript theme={null}
+import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { FileReadOutput } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
+
+type FileUnchanged = {
+  type: "file_unchanged";
+  file: { filePath: string };
+  source?: "seeded";
+};
+
+function readResult(message: SDKUserMessage) {
+  return message.tool_use_result as FileReadOutput | FileUnchanged;
+}
+```
 
 ### Write
 
@@ -4341,6 +4615,7 @@ type GlobOutput = {
   numFiles: number;
   filenames: string[];
   truncated: boolean;
+  stoppedByMessage?: boolean; // 当发送给 Claude 的消息停止了搜索时为 true，因此结果可能不完整；需要 Claude Code v2.1.354 或更高版本
   totalMatches?: number;
   countIsComplete?: boolean;
 };
@@ -4366,12 +4641,19 @@ type GrepOutput = {
   totalLines?: number;
   appliedLimit?: number;
   appliedOffset?: number;
+  timedOut?: boolean;
+  stoppedByMessage?: boolean;
 };
 ```
 
-返回搜索结果。形状因 `mode` 而异：文件列表、带匹配的内容或匹配计数。在 `count` 模式下，`numFiles` 和 `numMatches` 是完整结果集上的总计，不是分页切片。在 v2.1.208 之前，截断列出条目的 `head_limit` 或 `offset` 也会截断这些总计。
+返回搜索结果。形状因 `mode` 而异：文件列表、带匹配的内容或每个文件中匹配的行数。当 `multiline` 输入为 `true` 且模式可以匹配换行符时，`count` 模式计算的是匹配数。在 `count` 模式下，`numFiles` 和 `numMatches` 是完整结果集上的总计。在 v2.1.208 之前，截断列出条目的 `head_limit` 或 `offset` 也会截断这些总计。
 
-`totalFiles` 需要 Claude Code v2.1.208 或更高版本，并在 `files_with_matches` 模式下报告 `head_limit` 和 `offset` 分页前的总结果数。`totalLines` 需要 Claude Code v2.1.210 或更高版本，并在 `content` 模式下报告分页前的总行数。
+输出还可以包含以下字段：
+
+* `totalFiles`：在 `files_with_matches` 模式下，分页前的结果总数。需要 Claude Code v2.1.208 或更高版本。
+* `totalLines`：在 `content` 模式下，分页前的总行数。需要 Claude Code v2.1.210 或更高版本。
+* `timedOut`：为 `true` 时，表示搜索提前停止，因此结果可能不完整。需要 Claude Code v2.1.317 或更高版本。
+* `stoppedByMessage`：当发送给 Claude 的消息停止了搜索时为 `true`。需要 Claude Code v2.1.354 或更高版本。
 
 ### TaskStop
 
@@ -4431,7 +4713,7 @@ type WebFetchOutput = {
 
 返回获取的内容，包含 HTTP 状态和元数据。
 
-`artifactRead` 是 Claude Code 自己的 Artifact 读取记录，仅当 Claude 获取会话可以发布的 Artifact 时出现。Claude Code 在会话恢复时读取它回来，以便稍后的发布基于正确的版本；您的代码不需要对其采取行动。`slug` 命名 Artifact，`ver` 是读取记录的版本，当它未记录任何内容时不存在，`seeded: false` 标记其完整源未到达 Claude 的读取。`seeded` 字段需要 Agent SDK v0.3.239 或更高版本。
+`artifactRead` 是 Claude Code 自己的 Artifact 读取记录，仅当 Claude 获取会话可以发布的 Artifact 时出现。Claude Code 在会话恢复时读取它回来，以便稍后的发布基于正确的版本；您的代码不需要对其采取行动。`slug` 指明 Artifact，`ver` 是读取记录的版本，当它未记录任何内容时不存在，`seeded: false` 标记其完整源未到达 Claude 的读取。`seeded` 字段需要 Agent SDK v0.3.239 或更高版本。
 
 ### WebSearch
 
@@ -4468,7 +4750,7 @@ type WorkflowOutput = {
   summary?: string;
   transcriptDir?: string;
   scriptPath?: string;
-  sessionUrl?: string; // set when the workflow launched as a cloud session
+  sessionUrl?: string; // 当工作流作为云端会话启动时设置
   warning?: string;
   error?: string;
 };
@@ -4536,11 +4818,12 @@ type TaskCreateOutput = {
   task: {
     id: string;
     subject: string;
+    description?: string;
   };
 };
 ```
 
-返回创建的任务及其分配的 ID。
+返回创建的任务及其分配的 ID，在 Claude Code v2.1.317 或更高版本上还会返回 Claude Code 保存的描述。要显示新任务的描述，请读取 `task.description` 字段，当该字段不存在时，回退到流式传输的 [`tool_use` 输入](https://code.claude.com/docs/zh-CN/agent-sdk/todo-tracking#monitor-todo-changes)。
 
 ### TaskUpdate
 
@@ -4704,12 +4987,14 @@ type CronCreateOutput = {
   id: string;
   humanSchedule: string;
   recurring: boolean;
-  durable?: boolean; // true when persisted to .claude/scheduled_tasks.json; false when session-only
+  durable?: boolean; // 持久化到 .claude/scheduled_tasks.json 时为 true；仅限会话时为 false
   nextFireAt?: number;
+  maxAgeMs?: number; // 重复作业结束时所达到的时长；需要 Claude Code v2.1.330 或更高版本
+  otherOneShots?: Array<{ id: string; humanSchedule: string; prompt: string }>; // 当新作业为一次性作业时：最多 10 个尚未触发的其他仅限会话的一次性作业
 };
 ```
 
-返回作业 ID、计划的人类可读描述以及下次运行时间。`nextFireAt` 以纪元毫秒给出该时间，且已应用[抖动](https://code.claude.com/docs/zh-CN/scheduled-tasks.md#jitter)，因此它就是作业被设定的运行时间。该字段需要 TypeScript Agent SDK v0.3.299 或更高版本以及 Claude Code v2.1.299 或更高版本。
+返回作业 ID、计划的人类可读描述以及下次运行时间。`nextFireAt` 以纪元毫秒给出该时间，且已应用[抖动](https://code.claude.com/docs/zh-CN/scheduled-tasks.md#jitter)，因此它就是作业被设定的运行时间。`nextFireAt` 需要 TypeScript Agent SDK v0.3.299 或更高版本以及 Claude Code v2.1.299 或更高版本。
 
 ### CronDelete
 
@@ -4718,6 +5003,7 @@ type CronCreateOutput = {
 ```typescript theme={null}
 type CronDeleteOutput = {
   id: string;
+  endedLoopWakeup?: true; // 当被删除的作业是唤醒作业（例如由 ScheduleWakeup 设置的作业）时存在；需要 Claude Code v2.1.321 或更高版本
 };
 ```
 
@@ -4755,11 +5041,18 @@ type ScheduleWakeupOutput = {
   clampedDelaySeconds: number;
   wasClamped: boolean;
   stopped?: boolean;
+  outsideLoop?: boolean;
   cancelledWakeups?: number;
 };
 ```
 
-返回唤醒将触发的时间作为纪元毫秒时间戳、实际使用的延迟以及请求的延迟是否被限制。`stopped` 字段在调用以 `stop: true` 结束循环时为 `true`。它需要 Claude Code v2.1.202 或更高版本。`cancelledWakeups` 字段计算 `stop: true` 调用取消了多少待处理唤醒。值为 0 表示没有待处理，重复 `/loop` cron 不会被 `stop: true` 取消。它需要 Claude Code v2.1.206 或更高版本。
+返回唤醒的计划时间（以毫秒为单位的 epoch 时间戳）、所使用的延迟，以及请求的延迟是否被限制在范围内。
+
+输出还可以包含以下字段：
+
+* `stopped`：当调用使用 `stop: true` 取消待处理的唤醒而不是安排新的唤醒时为 true。需要 Claude Code v2.1.202 或更高版本。
+* `outsideLoop`：为 true 时，表示该调用设置或取消了一个不属于 [`/loop`](https://code.claude.com/docs/zh-CN/scheduled-tasks#let-claude-choose-the-interval) 的唤醒。需要 Claude Code v2.1.354 或更高版本。
+* `cancelledWakeups`：`stop: true` 调用所取消的待处理唤醒数量。值为 0 表示没有待处理的唤醒，且循环执行的 `/loop` cron 不会被 `stop: true` 取消。需要 Claude Code v2.1.206 或更高版本。
 
 ### RemoteTrigger
 
@@ -4806,13 +5099,14 @@ type ReportFindingsOutput = {
     failure_scenario: string;
     short_summary?: string;
     category?: string;
+    severity?: "important" | "pre_existing" | "nit";
     verdict?: "CONFIRMED" | "PLAUSIBLE";
     outcome?: "fixed" | "skipped" | "no_change_needed";
   }>;
 };
 ```
 
-返回报告的发现数、Claude 传入的 `level` 值以及为结果正文回显的发现。需要 Claude Code v2.1.196 或更高版本。回显的 `short_summary` 字段需要 Claude Code v2.1.212 或更高版本。
+返回报告的发现数、Claude 传入的 `level` 值以及为结果正文回显的发现。需要 Claude Code v2.1.196 或更高版本。
 
 ### Artifact
 
@@ -4840,6 +5134,7 @@ type ArtifactOutput =
         title: string;
         url: string;
         updatedAt?: string;
+        lastViewedAt?: string;
         rel?: "mine" | "shared";
       }>;
       truncated?: boolean;
@@ -4926,6 +5221,7 @@ type ReadMcpResourceDirOutput = {
     name: string;
     mimeType?: string;
   }>;
+  leftOut?: number; // 大型列表省略的子项数量；需要 Claude Code v2.1.339 或更高版本
   error?: string;
 };
 ```
@@ -4940,10 +5236,10 @@ type ReadMcpResourceDirOutput = {
 type RefreshMcpToolsOutput = Array<{
   server: string;
   status: "refreshed" | "error" | "not_connected";
-  toolCount?: number; // tools now available from this server
-  added?: string[]; // tool names this refresh added
-  removed?: string[]; // tool names this refresh removed
-  error?: string; // why the refresh failed or the server was unavailable
+  toolCount?: number; // 此服务器当前可用的工具数
+  added?: string[]; // 此次刷新添加的工具名称
+  removed?: string[]; // 此次刷新移除的工具名称
+  error?: string; // 刷新失败或服务器不可用的原因
 }>;
 ```
 
@@ -5087,9 +5383,10 @@ Agent SDK v0.3.234 及更高版本在该类型中列出这四个值。该类型�
 type SdkBeta = "context-1m-2025-08-07";
 ```
 
-> [!WARNING]
->
-> 在 Claude API 上，`context-1m-2025-08-07` beta 已针对 Claude Sonnet 4.5 和 Claude Sonnet 4 停用。如果您仍在这两个模型中的任一个上传递它，超出标准 200K token 上下文窗口的请求将返回错误，因此请将其从 `betas` 中移除。要以 1M token 上下文窗口运行会话，请将 `model` 设置为[默认以 1M 窗口运行](https://code.claude.com/docs/zh-CN/model-config.md#extended-context)的模型，例如 `claude-sonnet-5-5` 或 `claude-opus-5-5`。对于只能通过其 `[1m]` 变体达到 1M 的模型，请在模型 ID 后附加该后缀，例如 `claude-opus-4-6[1m]`。
+要运行具有 [1M token 上下文窗口](https://code.claude.com/docs/zh-CN/model-config.md#extended-context)的会话，请将 `model` 选项设置为以下之一：
+
+* 默认具有该窗口的模型，例如 `claude-opus-5-5`。其会话默认会[在接近 400K token 时压缩](https://code.claude.com/docs/zh-CN/model-config.md#compaction-near-400k-on-a-1m-model)
+* 具有 `[1m]` 变体的模型的该变体，例如 `claude-opus-4-6[1m]`
 
 ### `SlashCommand`
 
@@ -5128,7 +5425,7 @@ type ModelInfo = {
 | 字段 | 类型 | 描述 |
 | :- | :- | :- |
 | `value` | `string` | 在 API 调用中传递的模型标识符 |
-| `resolvedModel` | `string \| undefined` | 此条目的 `value` 解析到的模型 ID，例如 `sonnet` 别名条目对应 `claude-sonnet-5-5`。需要 Claude Code v2.1.197 或更高版本。 |
+| `resolvedModel` | `string \| undefined` | 此条目的 `value` 解析到的模型 ID，例如 `haiku` 别名条目对应 `claude-haiku-5-5`。需要 Claude Code v2.1.197 或更高版本。 |
 | `displayName` | `string` | 人类可读的显示名称 |
 | `description` | `string` | 模型能力的描述 |
 | `supportsEffort` | `boolean \| undefined` | 此模型是否支持 effort 级别 |
@@ -5163,6 +5460,7 @@ type AgentInfo = {
 type McpServerProvenance = {
   name: string;
   source: string;
+  built_in?: true;
 };
 ```
 
@@ -5170,6 +5468,7 @@ type McpServerProvenance = {
 | :- | :- | :- |
 | `name` | `string` | 服务器注册时使用的名称，与 [`mcpServerStatus()`](#query-object) 为其报告的值相同 |
 | `source` | `string` | 服务器定义的来源：`sdk`、`plugin` 或某个配置作用域 |
+| `built_in` | `true \| undefined` | 在 hook 输入上，`true` 表示该会话由 Desktop 应用或 VS Code 扩展启动，且其将该服务器标识为自身的服务器。需要 Agent SDK v0.3.337 或更高版本 |
 
 `source` 取以下值之一。该集合是开放的，因此请将无法识别的值视为已配置的来源，绝不要视为 `sdk`：
 
@@ -5258,6 +5557,7 @@ type AccountInfo = {
   subscriptionType?: string;
   tokenSource?: string;
   apiKeySource?: string;
+  apiProvider?: string; // API 后端，例如 "firstParty" 或 "bedrock"
 };
 ```
 
@@ -5272,6 +5572,8 @@ type ModelUsage = {
   thinkingTokens?: number;
   cacheReadInputTokens: number;
   cacheCreationInputTokens: number;
+  cacheCreationEphemeral5mInputTokens?: number;
+  cacheCreationEphemeral1hInputTokens?: number;
   webSearchRequests: number;
   costUSD: number;
   contextWindow: number;
@@ -5289,6 +5591,10 @@ type ModelUsage = {
 `provider` 指明提供该模型的 API 后端，例如 `firstParty`、`bedrock`、`vertex`、`foundry`、`anthropicAws`、`mantle` 或 `gateway`。
 
 `costBasis` 指明为该模型最近一次请求定价所使用的价格表：`list` 表示标价，`managed` 表示 [`modelPricing`](https://code.claude.com/docs/zh-CN/settings-reference#modelpricing) 表，`unknown` 表示两者都未匹配该模型 ID。该字段需要 Claude Code v2.1.246 或更高版本。
+
+#### 缓存写入 token 字段
+
+`cacheCreationEphemeral5mInputTokens` 和 `cacheCreationEphemeral1hInputTokens` 分别统计生命周期为 5 分钟和 1 小时的缓存写入 token。要获取缓存写入总数，请使用 `cacheCreationInputTokens`，它已包含 5 分钟和 1 小时的计数，并且可能超过两者之和。5 分钟和 1 小时字段需要 Agent SDK v0.3.311 或更高版本。
 
 ### `ConfigScope`
 
@@ -5351,7 +5657,7 @@ MCP 工具结果类型（来自 `@modelcontextprotocol/sdk/types.js`）。`struc
 type CallToolResult = {
   content: Array<{
     type: "text" | "image" | "audio" | "resource" | "resource_link";
-    // Additional fields vary by type
+    // 其他字段因类型而异
   }>;
   structuredContent?: Record<string, unknown>;
   isError?: boolean;
@@ -5394,12 +5700,14 @@ Claude Code 会丢弃 `uri` 或 `name` 不是字符串的块，并省略值不�
 type ThinkingDisplay = "summarized" | "omitted";
 
 type ThinkingConfig =
-  | { type: "adaptive"; display?: ThinkingDisplay } // The model determines when and how much to reason (Opus 4.6+)
-  | { type: "enabled"; budgetTokens?: number; display?: ThinkingDisplay } // Fixed thinking token budget
-  | { type: "disabled" }; // No extended thinking
+  | { type: "adaptive"; display?: ThinkingDisplay } // 由模型决定何时推理以及推理多少（Opus 4.6+）
+  | { type: "enabled"; budgetTokens?: number; display?: ThinkingDisplay } // 固定的思考 token 预算
+  | { type: "disabled" }; // 在模型和提供商允许的情况下关闭思考
 ```
 
-可选的 `display` 字段控制思考文本以 `"summarized"` 还是 `"omitted"` 方式返回。在 Claude Opus 4.7 及更高版本上，API 默认值为 `"omitted"`，因此请设置 `"summarized"` 以在 `thinking` 块中接收思考内容。Claude Code 不会将您的 `display` 值传递给某些提供商，例如 Amazon Bedrock 和 Google Cloud 的 Agent Platform。在这些提供商上，即使您将 `display` 设置为 `"summarized"`，Opus 4.7 及更高版本也会返回空的 `thinking` 块。
+关于 `disabled`，请参阅[无法关闭思考的情况](https://code.claude.com/docs/zh-CN/model-config.md#where-you-cant-turn-thinking-off)。
+
+可选的 `display` 字段控制思考文本以 `"summarized"` 还是 `"omitted"` 方式返回。在 Claude Opus 4.7 及更高版本上，API 默认值为 `"omitted"`，因此请设置 `"summarized"` 以在 `thinking` 块中接收思考内容。在 Amazon Bedrock 和 Google Cloud 的 Agent Platform 等提供商上，对于 Claude Code 能识别的较早模型，Claude Code 不会传递 `display`。这些模型是 Opus 4.6、Sonnet 4.6、Haiku 4.5 及更早的模型，它们使用各自的默认值。
 
 ### `SpawnedProcess`
 
@@ -5446,9 +5754,9 @@ interface SpawnOptions {
 
 > [!NOTE]
 >
-> `signal` 字段告诉您的 spawn 函数何时拆除进程。请将其作为 `signal` 选项传递给 Node 的 `spawn()`，或将其传递给您的 VM 或容器拆除处理程序。
+> 要在中止查询后停止进程，请将 `signal` 字段作为 `signal` 选项传递给 Node 的 `spawn()`。如果进程在 VM 或容器中运行，请在该信号触发或进程退出时拆除该 VM 或容器。
 >
-> 此信号不会在 [`Options.abortController`](#options) 中止的瞬间触发。SDK 会先关闭进程的 stdin 并等待约两秒，以便 CLI 能够干净地关闭，然后再中止此信号。如果要在调用方中止的那一刻立即作出反应，请监听您自己的 `Options.abortController.signal`，您的 spawn 函数可以从其外围作用域引用它。
+> 在 [`Options.abortController`](#options) 中止后，SDK 会关闭进程的 stdin，以便 CLI 能够干净地关闭。SDK 会在最多约两秒后中止 `signal` 字段，在 Windows 上则最多在七秒后。如果要在调用方中止的那一刻立即作出反应，请监听您自己的 `Options.abortController.signal`，您的 spawn 函数可以从其外围作用域引用它。
 
 ### `McpSetServersResult`
 
@@ -5495,7 +5803,7 @@ type RewindFilesResult = {
 };
 ```
 
-`skippedLinks` 统计回退出于链接安全考虑而拒绝恢复或删除的被跟踪路径：被跟踪路径上的符号链接、硬链接或其他非常规文件，不再解析到创建检查点时所指向位置的父目录，或无法安全读取的备份。该字段需要 Claude Code v2.1.216 或更高版本。使用 `rewindFiles(userMessageId, { dryRun: true })` 的预览调用永远不会设置它。
+`skippedLinks` 统计回退[出于链接安全考虑而跳过](https://code.claude.com/docs/zh-CN/errors.md#restored-the-code-but-skipped-files)的被跟踪路径，例如符号链接。该字段需要 Claude Code v2.1.216 或更高版本。
 
 ### `SDKStatusMessage`
 
@@ -5507,6 +5815,8 @@ type SDKStatusMessage = {
   subtype: "status";
   status: "compacting" | null;
   permissionMode?: PermissionMode;
+  compact_result?: "success" | "failed";
+  compact_error?: string;
   uuid: UUID;
   session_id: string;
 };
@@ -5524,7 +5834,8 @@ type SDKTaskNotificationMessage = {
   run_id?: string;
   tool_use_id?: string;
   status: "completed" | "failed" | "stopped";
-  reason?: "worker_restart";
+  reason?: "worker_restart" | "unfinished_at_resume";
+  task_type?: string;
   output_file: string;
   summary: string;
   ambient?: boolean;
@@ -5533,19 +5844,27 @@ type SDKTaskNotificationMessage = {
     tool_uses: number;
     duration_ms: number;
   };
+  duration_ms?: number;
   resource_links?: SDKMcpResourceLink[];
   uuid: UUID;
   session_id: string;
 };
 ```
 
-当任务因其自身完成、失败或停止以外的原因结束时，会设置 `reason`，该字段需要 Agent SDK v0.3.273 或更高版本。Claude Code 仅在通过 claude.ai 连接的会话中设置它：云端会话（包括在自托管运行器上运行的云端会话）以及 Remote Control 会话。本地 `query()` 调用永远不会设置它。其唯一的值 `worker_restart` 表示运行该任务的 Claude Code 进程已重启。该通知携带状态 `"stopped"`，因此请将该任务视为既未完成也未失败。
+要显示 shell 命令的运行时长，请读取 `usage` 对象之外的 `duration_ms` 字段。对于 Claude Code 无法计时的命令（例如启动失败的命令），Claude Code 会省略该字段。需要 Agent SDK v0.3.334 或更高版本。
+
+`reason` 字段需要 Agent SDK v0.3.273 或更高版本。它说明恢复后的 Claude Code 进程为何关闭了来自更早进程的任务：
+
+* **`worker_restart`**：运行该任务的进程在 Remote Control 会话或云端会话（包括在自托管运行器上运行的云端会话）中重启。状态为 `"stopped"`。
+* **`unfinished_at_resume`**：恢复的会话记录中没有该任务结束的记录。状态为 `"stopped"` 或 `"failed"`。带有此原因时，`task_type` 字段对于子代理为 `"local_agent"`，对于工作流为 `"local_workflow"`，对于 Bash 命令或 Monitor 监视则不存在。需要 Agent SDK v0.3.337 或更高版本。
 
 当 Claude Code [将耗时较长的 MCP 工具调用移到后台](https://code.claude.com/docs/zh-CN/mcp.md#automatic-backgrounding-of-long-tool-calls)时，该调用的 `tool_result` 块只包含一个占位符，调用的真实结果会在此通知中到达。请使用 `tool_use_id` 将通知与调用匹配。在 `completed` 通知上，`resource_links` 以 [`SDKMcpResourceLink`](#sdkmcpresourcelink) 条目的形式列出工具以引用方式返回的文件，其 50 个链接和 64 KiB 的限制与 [`tool_use_result.resourceLinks`](#sdkusermessage) 相同。当结果没有链接时，以及在非 MCP 工具调用任务的通知上，Claude Code 会省略 `resource_links`。`resource_links` 需要 Agent SDK v0.3.257 或更高版本。
 
-Claude Code 会在其发送给模型的每个任务通知前添加一条提示，但带有 [`scheduled-trigger` subkind](#task-notification-subkinds) 标记的投递除外，这类投递改为携带分配任务的框架说明。该提示声明没有发生任何人工输入，因此模型不会将通知视为用户指令或批准。
+#### 任务通知提示
 
-要检测任务通知轮次，请检查 [`SDKUserMessage`](#sdkusermessage) 或 [`SDKResultMessage`](#sdkresultmessage) 上的 `origin.kind === "task-notification"`，而不是匹配提示文本。如果需要知道是什么触发了它，请从同一字段读取 `subkind`。在 v2.1.205 之前，Claude Code 不会在会话空闲时到达的通知上添加该提示。
+Claude Code 会在其发送给模型的任务通知前添加一条提示，说明这些通知是自动化事件。对于 [`scheduled-trigger` 子类型](#task-notification-subkinds)，Claude Code 会添加另一条提示，该提示还会将此次投递表述为一项分配的任务。
+
+要检测任务通知轮次，请检查 [`SDKResultMessage`](#sdkresultmessage) 上的 `origin.kind === "task-notification"`。要查看是什么触发了该通知，请读取 `origin.subkind` 字段。
 
 ### `SDKToolUseSummaryMessage`
 
@@ -5650,6 +5969,8 @@ type SDKToolProgressMessage = {
 
 当工具调用在主对话中运行时，Claude Code 每 30 秒发出一条带有 `heartbeat: true` 的 `tool_progress` 消息。每个心跳都携带工具名称和已用秒数，因此您可以区分长时间运行的调用和停滞的会话。Claude Code 不会为子代理内部的工具调用发出心跳。`heartbeat` 字段需要 Agent SDK v0.3.214 或更高版本。在 v2.1.257 之前，Claude Code 也不会为前台的 Agent 工具调用发出心跳。
 
+在 Agent SDK v0.3.323 或更高版本中，`tool_use_id` 以 `hook-` 开头的心跳来自长时间运行的 hook，而不是工具调用。其 `tool_name` 为 hook 事件名称，例如 `PreToolUse`。
+
 在 Agent 工具的非心跳 `tool_progress` 消息上，`subagent_type` 指明正在运行的子代理类型，例如 `general-purpose`。当该子代理因 API 错误（例如速率限制或过载）而等待退避时，会出现 `subagent_retry`，每次重试尝试对应一条消息。这两个字段都需要 Agent SDK v0.3.214 或更高版本。
 
 要根据 `subagent_retry` 渲染重试指示器：
@@ -5675,7 +5996,7 @@ type SDKAuthStatusMessage = {
 
 ### `SDKTaskStartedMessage`
 
-在任务开始时发出。对于 Bash 命令和 [Monitor](#monitor) 监视，`task_type` 字段为 `"local_bash"`；对于子代理为 `"local_agent"`；否则为 `"remote_agent"`。
+在任务开始时发出。`task_type` 指明任务的类型，例如 Bash 命令和 [Monitor](#monitor) 监视为 `"local_bash"`，子代理为 `"local_agent"`，[后台 MCP 工具调用](https://code.claude.com/docs/zh-CN/mcp.md#automatic-backgrounding-of-long-tool-calls)为 `"mcp_task"`，或者为 `"remote_agent"`。
 
 ```typescript theme={null}
 type SDKTaskStartedMessage = {
@@ -5685,10 +6006,13 @@ type SDKTaskStartedMessage = {
   run_id?: string;
   tool_use_id?: string;
   description: string;
+  subagent_type?: string;
   task_type?: string;
   is_backgrounded?: boolean;
   spawn_depth?: number;
   parent_task_id?: string;
+  workflow_name?: string;
+  prompt?: string;
   ambient?: boolean;
   uuid: UUID;
   session_id: string;
@@ -5711,8 +6035,6 @@ type SDKTaskStartedMessage = {
 
 对于不属于会话工作的任务（例如 Claude Code 为其自身运行而执行的任务），`ambient` 为 `true`。实时更新监视器也属于 ambient，包括用户要求的监视器。请将 ambient 任务从活动指示器中排除。该字段需要 Agent SDK v0.3.247 或更高版本。
 
-`ambient` 也出现在 [`SDKTaskNotificationMessage`](#sdktasknotificationmessage) 以及 [`SDKBackgroundTasksChangedMessage`](#sdkbackgroundtaskschangedmessage) 的条目上。
-
 `is_backgrounded` 和 `spawn_depth` 描述 Claude Code 如何启动该任务。这两个字段都需要 Agent SDK v0.3.238 或更高版本。
 
 * `is_backgrounded`：Claude Code 在 `"local_agent"` 和 `"local_bash"` 任务上设置它。`true` 表示任务在后台运行。`false` 表示任务在前台运行，启动它的工具调用会一直阻塞，直到任务完成或移到后台。
@@ -5724,7 +6046,7 @@ type SDKTaskStartedMessage = {
 
 * 任务由主线程启动
 * Claude Code 不再跟踪父任务
-* 任务由 [teammate](https://code.claude.com/docs/zh-CN/agent-teams.md) 或工作流中的 Agent 启动
+* 任务由[队友](https://code.claude.com/docs/zh-CN/agent-teams.md)或工作流中的 Agent 启动
 
 父任务可能是前台任务，也可能是已经结束的任务，因此请将无法识别的 ID 视为没有父任务。
 
@@ -5780,7 +6102,7 @@ type SDKTaskUpdatedMessage = {
 
 ### `SDKBackgroundTasksChangedMessage`
 
-每当活动后台任务集合发生变化时发出：任务启动、完成、被终止、前台 Agent 被移到后台，或任务的 `description`、`ambient` 或 `parent_task_id` 字段发生变化。有关每个条目上的 `run_id` 和 `parent_task_id` 字段，请参阅 [`SDKTaskStartedMessage`](#sdktaskstartedmessage)，其中定义了这些字段及其版本要求。
+每当活动后台任务集合发生变化时发出：任务启动、完成、被终止、前台 Agent 被移到后台，或任务的 `description`、`ambient` 或 `parent_task_id` 字段发生变化。有关每个条目上的 `run_id`、`ambient` 和 `parent_task_id` 字段，请参阅 [`SDKTaskStartedMessage`](#sdktaskstartedmessage)，其中定义了这些字段及其版本要求。
 
 `tasks` 数组是完整的活动集合。请用每次的负载替换任何缓存的集合，而不是对 `task_started` 和 `task_notification` 事件进行配对，这样下一次成员变化就会纠正您错过的任何事件。
 
@@ -5814,7 +6136,7 @@ type SDKBackgroundTasksChangedMessage = {
 
 ### `SDKThinkingTokensMessage`
 
-在 Claude 生成思考块（包括经过编辑隐去的思考块）期间发出。`estimated_tokens` 是当前块中迄今为止生成的思考 token 的累计估算值，`estimated_tokens_delta` 是此帧携带的增量。请将这些估算值用于进度显示。
+在 Claude 生成思考块（包括经过脱敏的思考块）期间发出。`estimated_tokens` 是当前块中迄今为止生成的思考 token 的累计估算值，`estimated_tokens_delta` 是此帧携带的增量。请将这些估算值用于进度显示。
 
 当模型或提供商报告细分时，顶层 Agent 循环的最终计数是结果消息的 [`usage.output_tokens_details.thinking_tokens`](#usage)，它[不包括子代理的 token](https://code.claude.com/docs/zh-CN/agent-sdk/cost-tracking.md#get-the-total-cost-of-a-query)。
 
@@ -5884,6 +6206,7 @@ type SDKRateLimitEvent = {
     errorCode?: "credits_required";
     canUserPurchaseCredits?: boolean;
     hasChargeableSavedPaymentMethod?: boolean;
+    overageEnabled?: boolean;
   };
   uuid: UUID;
   session_id: string;
@@ -5891,6 +6214,8 @@ type SDKRateLimitEvent = {
 ```
 
 当 `errorCode` 为 `"credits_required"` 时，表示拒绝来自已用尽所含用量的 claude.ai 订阅，在用户购买使用额度之前，会话无法继续。`canUserPurchaseCredits` 表示已通过身份验证的用户是否可以为该账户购买额度，`hasChargeableSavedPaymentMethod` 表示是否存有已保存的付款方式。在不属于 credits-required 拒绝的速率限制事件上，这三个字段都不存在。需要 Claude Code v2.1.181 或更高版本。
+
+在关于套餐用量限制的警告上（即 `status` 为 `"allowed_warning"` 时），`overageEnabled` 报告该账户是否已启用[使用额度](https://code.claude.com/docs/zh-CN/costs.md#add-usage-credits-to-your-subscription)。需要 Claude Code v2.1.295 或更高版本。
 
 ### `SDKLocalCommandOutputMessage`
 
@@ -6015,19 +6340,26 @@ type SandboxSettings = {
 | :- | :- | :- | :- |
 | `enabled` | `boolean` | `false` | 为命令执行启用沙箱模式 |
 | `failIfUnavailable` | `boolean` | `true` | 如果 `enabled` 为 `true` 但沙箱无法启动，则在启动时停止。设置为 `false` 可回退到非沙箱执行，并在 stderr 上输出警告 |
-| `autoAllowBashIfSandboxed` | `boolean` | `true` | 启用沙箱时自动批准 Bash 命令 |
+| [`autoAllowBashIfSandboxed`](https://code.claude.com/docs/zh-CN/settings-reference#sandbox-autoallowbashifsandboxed) | `boolean` | `false` | 启用沙箱时自动批准 Bash 命令。`false` 默认值需要 Agent SDK v0.3.324 或更高版本 |
 | `excludedCommands` | `string[]` | `[]` | 绕过沙箱限制的命令，例如 `['docker *']`。这些命令会自动在沙箱外运行，无需模型参与；有关条目何时适用，请参阅 [`sandbox.excludedCommands`](https://code.claude.com/docs/zh-CN/settings-reference#sandbox-excludedcommands) |
 | `allowUnsandboxedCommands` | `boolean` | `true` | 允许模型请求在沙箱外运行命令。为 `true` 时，模型可以在工具输入中设置 `dangerouslyDisableSandbox`，此时将回退到[权限系统](#permissions-fallback-for-unsandboxed-commands) |
 | `network` | [`SandboxNetworkConfig`](#sandboxnetworkconfig) | `undefined` | 网络相关的沙箱配置 |
 | `filesystem` | [`SandboxFilesystemConfig`](#sandboxfilesystemconfig) | `undefined` | 用于读/写限制的文件系统相关沙箱配置 |
-| `ignoreViolations` | `Record<string, string[]>` | `undefined` | 从命令子字符串（或表示所有命令的 `*`）到要忽略的违规文本子字符串的映射，例如 `{ "*": ['/etc/hosts'] }`；请参阅 [`sandbox.ignoreViolations`](https://code.claude.com/docs/zh-CN/settings-reference#sandbox-ignoreviolations) |
+| `ignoreViolations` | `Record<string, string[]>` | `undefined` | 要从沙箱违规报告中排除的违规。每个键匹配命令的一部分（或使用 `*` 表示所有命令），每个值列出要在违规行中匹配的文本：`{ "*": ['/etc/hosts'] }` 会隐藏提及 `/etc/hosts` 的违规。请参阅 [`sandbox.ignoreViolations`](https://code.claude.com/docs/zh-CN/settings-reference#sandbox-ignoreviolations) |
 | `enableWeakerNestedSandbox` | `boolean` | `false` | 为兼容性启用较弱的嵌套沙箱 |
-| `allowNestedUserNamespaces` | `boolean` | `false` | 允许 Linux 和 WSL2 上在沙箱中运行的命令创建用户命名空间。在将其设置为 `true` 之前，请阅读 [`sandbox.allowNestedUserNamespaces`](https://code.claude.com/docs/zh-CN/settings-reference#sandbox-allownestedusernamespaces)，其中介绍了需要此设置的工具以及您将关闭的安全边界。需要 Claude Code v2.1.305 或更高版本 |
+| `allowNestedUserNamespaces` | `boolean` | `false` | 允许 Linux 和 WSL2 上在沙箱中运行的命令创建用户命名空间。在将其设置为 `true` 之前，请阅读 [`sandbox.allowNestedUserNamespaces`](https://code.claude.com/docs/zh-CN/settings-reference#sandbox-allownestedusernamespaces)，其中介绍了需要此设置的工具以及它如何放宽 Bash 沙箱隔离。需要 Claude Code v2.1.305 或更高版本 |
 | `ripgrep` | `{ command: string; args?: string[] }` | `undefined` | 用于沙箱环境的自定义 ripgrep 二进制文件配置 |
 
 > [!NOTE]
 >
-> 沙箱依赖于平台支持，在 Linux 上还依赖 `bubblewrap` 和 `socat` 等工具。当 `enabled` 为 `true` 且沙箱无法启动时，`query()` 会报告一条 `subtype: "error_during_execution"` 的 `result` 消息，并在 `errors` 中给出原因。对于单消息 `query()` 调用，SDK 会在产出该错误结果后抛出异常，因此请将循环包裹在 try 块中以便继续执行。有关错误约定，请参阅[处理结果](https://code.claude.com/docs/zh-CN/agent-sdk/agent-loop.md#handle-the-result)。
+> 沙箱依赖于平台支持。在 Linux 上，它还需要 `bubblewrap` 和 `socat` 等工具。
+>
+> 当已启用的沙箱未通过其[启动检查](https://code.claude.com/docs/zh-CN/settings-reference.md#sandbox-failifunavailable)时，`query()` 会报告一条包含以下字段的 `result` 消息：
+>
+> * **`subtype`**：`"error_during_execution"`
+> * **`errors`**：原因
+>
+> 单消息 `query()` 调用会[在产出错误结果后抛出异常](https://code.claude.com/docs/zh-CN/agent-sdk/agent-loop.md#handle-the-result)，因此请将循环包裹在 try 块中，以便在失败后继续执行。
 >
 > 如需改为在沙箱外运行，请设置 `failIfUnavailable: false`。
 
@@ -6052,8 +6384,8 @@ try {
     if ("result" in message) console.log(message.result);
   }
 } catch (error) {
-  // A single-shot query() throws after yielding an error result,
-  // such as when the sandbox can't start (failIfUnavailable defaults to true).
+  // 单次 query() 在产出错误结果后会抛出异常，
+  // 例如沙箱无法启动时（failIfUnavailable 默认为 true）。
   console.log(`Session ended with an error: ${error}`);
 }
 ```
@@ -6082,19 +6414,19 @@ type SandboxNetworkConfig = {
 
 | 属性 | 类型 | 默认值 | 描述 |
 | :- | :- | :- | :- |
-| `allowedDomains` | `string[]` | `[]` | 沙箱内进程可以访问的域名 |
+| `allowedDomains` | `string[]` | `[]` | 沙箱内进程可以[无需批准](https://code.claude.com/docs/zh-CN/sandbox-reference.md#hosts-outside-your-allowed-domains)即可访问的域名 |
 | `deniedDomains` | `string[]` | `[]` | 沙箱内进程无法访问的域名。优先于 `allowedDomains` |
-| `strictAllowlist` | `boolean` | `false` | 拒绝沙箱内命令访问[网络允许列表](https://code.claude.com/docs/zh-CN/sandboxing.md#network-isolation)之外的主机，而不是进行提示。仅对沙箱内命令强制执行；WebFetch 等进程内工具不受其限制。仅在用户设置、托管设置或 CLI `--settings` 设置中生效；项目设置中的该项会被忽略。需要 Claude Code v2.1.219 或更高版本 |
+| `strictAllowlist` | `boolean` | `false` | 拒绝沙箱内命令访问[网络允许列表](https://code.claude.com/docs/zh-CN/sandbox-setup.md#network-isolation)之外的主机，而不是进行提示。WebFetch 等进程内工具不受其限制。仅在用户设置、托管设置或 CLI `--settings` 设置中生效；项目设置中的该项会被忽略。需要 Claude Code v2.1.219 或更高版本 |
 | `allowManagedDomainsOnly` | `boolean` | `false` | 仅限托管设置。在[托管设置](https://code.claude.com/docs/zh-CN/managed-settings.md)中设置时，仅采用托管设置中的 `allowedDomains` 条目和 `WebFetch(domain:...)` 允许规则，而用户、项目或本地设置中的允许条目将被忽略。在 SDK 中，请通过 [`managedSettings`](#options) 选项传入 |
-| `allowLocalBinding` | `boolean` | `false` | 允许进程绑定到本地端口（例如用于开发服务器） |
-| `allowUnixSockets` | `string[]` | `[]` | 进程可以访问的 Unix 套接字路径（例如 Docker 套接字） |
+| `allowLocalBinding` | `boolean` | `false` | 在 macOS 上，允许开发服务器等进程监听端口并连接到 localhost |
+| `allowUnixSockets` | `string[]` | `[]` | 仅限 macOS：进程可以访问的 Unix 套接字路径（例如 Docker 套接字） |
 | `allowAllUnixSockets` | `boolean` | `false` | 允许访问所有 Unix 套接字，在 Linux 上还允许访问 VM 套接字（`AF_VSOCK`） |
 | `httpProxyPort` | `number` | `undefined` | 用于网络请求的 HTTP 代理端口 |
 | `socksProxyPort` | `number` | `undefined` | 用于网络请求的 SOCKS 代理端口 |
 
 > [!NOTE]
 >
-> 内置沙箱代理根据请求的主机名强制执行 `allowedDomains`，不会终止或检查 TLS 流量，因此[域前置](https://en.wikipedia.org/wiki/Domain_fronting)等技术可能会绕过它。有关详细信息，请参阅[沙箱隔离的安全限制](https://code.claude.com/docs/zh-CN/sandboxing.md#security-limitations)；有关配置 TLS 终止代理，请参阅[安全部署](https://code.claude.com/docs/zh-CN/agent-sdk/secure-deployment.md#traffic-forwarding)。
+> 内置沙箱代理根据请求的主机名强制执行 `allowedDomains`。默认情况下，该代理不会终止或检查 TLS 流量，因此[域前置](https://en.wikipedia.org/wiki/Domain_fronting)等技术可能会绕过 `allowedDomains`。有关详细信息，请参阅[沙箱隔离的安全限制](https://code.claude.com/docs/zh-CN/sandbox-reference.md#sandbox-network-proxy)；有关配置 TLS 终止代理，请参阅[安全部署](https://code.claude.com/docs/zh-CN/agent-sdk/secure-deployment.md#traffic-forwarding)。
 
 ### `SandboxFilesystemConfig`
 
@@ -6105,6 +6437,7 @@ type SandboxFilesystemConfig = {
   allowWrite?: string[];
   denyWrite?: string[];
   denyRead?: string[];
+  allowRead?: string[];
 };
 ```
 
@@ -6113,14 +6446,15 @@ type SandboxFilesystemConfig = {
 | `allowWrite` | `string[]` | `[]` | 允许写入访问的文件路径模式 |
 | `denyWrite` | `string[]` | `[]` | 拒绝写入访问的文件路径模式。要阻止沙箱内对会话工作目录中某个文件的写入，请列出其绝对路径。 |
 | `denyRead` | `string[]` | `[]` | 拒绝读取访问的文件路径模式 |
+| [`allowRead`](https://code.claude.com/docs/zh-CN/settings-reference#sandbox-filesystem-allowread) | `string[]` | `[]` | 在 `denyRead` 路径内重新开放读取访问的文件路径模式。如果您在 `sandbox` 选项中设置了 `denyRead`，请在同一选项中设置 `allowRead` |
 
 ### 非沙箱命令的权限回退
 
-启用 `allowUnsandboxedCommands` 后，模型可以通过在工具输入中设置 `dangerouslyDisableSandbox: true` 来请求在沙箱外运行命令。这些请求会回退到现有的权限系统，这意味着您的 `canUseTool` 处理程序会被调用，从而允许您实现自定义授权逻辑。
+启用 `allowUnsandboxedCommands` 后，模型可以通过在工具输入中设置 `dangerouslyDisableSandbox: true` 来请求在沙箱外运行命令。Claude Code 会对这些请求[评估权限](https://code.claude.com/docs/zh-CN/agent-sdk/permissions.md#how-permissions-are-evaluated)，其中一些请求会跳过您的 `canUseTool` 处理程序。例如，当[类似 `Bash(curl *)` 的允许规则](https://code.claude.com/docs/zh-CN/sandbox-setup#the-unsandboxed-retry-escape-hatch)批准该命令时，Claude Code 会跳过该处理程序。
 
 而您的 `excludedCommands` 条目会在无需模型参与的情况下将调用移出沙箱；有关条目何时适用，请参阅 [`sandbox.excludedCommands`](https://code.claude.com/docs/zh-CN/settings-reference#sandbox-excludedcommands)。
 
-在下面的示例中，`isCommandAuthorized` 代表您自行定义的授权检查。
+此示例中的处理程序会拒绝其收到的非沙箱 Bash 请求，除非您的 `isCommandAuthorized` 函数批准这些请求：
 
 ```typescript theme={null}
 import { query } from "@anthropic-ai/claude-agent-sdk";
@@ -6130,13 +6464,13 @@ for await (const message of query({
   options: {
     sandbox: {
       enabled: true,
-      allowUnsandboxedCommands: true // Model can request unsandboxed execution
+      allowUnsandboxedCommands: true // 模型可以请求非沙箱执行
     },
     permissionMode: "default",
     canUseTool: async (tool, input) => {
-      // Check if the model is requesting to bypass the sandbox
+      // 检查模型是否请求绕过沙箱
       if (tool === "Bash" && input.dangerouslyDisableSandbox) {
-        // The model is requesting to run this command outside the sandbox
+        // 模型正在请求在沙箱外运行此命令
         console.log(`Unsandboxed command requested: ${input.command}`);
 
         if (isCommandAuthorized(input.command)) {

@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -33,11 +41,15 @@ Claude Code 插件适用于大多数 JetBrains IDE，包括：
 
 **1. 安装 Claude Code CLI**
 
-如果您还没有安装 CLI，请按照[快速入门](https://code.claude.com/docs/zh-CN/quickstart.md)进行安装。当 `claude` 不在您的 PATH 中时，插件会显示"无法启动 Claude Code"通知。
+如果您还没有安装 CLI，请按照[快速入门](https://code.claude.com/docs/zh-CN/quickstart.md)进行安装。当 `claude` 不在您的 PATH 中时，插件会显示"Cannot launch Claude Code"通知。
 
 **2. 安装 JetBrains 插件**
 
 从 JetBrains Marketplace 安装 [Claude Code 插件](https://plugins.jetbrains.com/plugin/27310-claude-code-beta-)，然后重启您的 IDE。
+
+> [!NOTE]
+>
+> JetBrains Marketplace 是第三方软件，Anthropic 不为其背书，也不对其进行维护或审核。Anthropic 会将 Claude Code 插件提交至 JetBrains Marketplace 进行发布。
 
 如果 `claude` 安装在您的 IDE 找不到的位置，请在插件的 [Claude 命令设置](#general-settings)中设置完整路径。
 
@@ -73,9 +85,9 @@ claude
 
 1. 运行 `claude`
 2. 输入 `/config` 命令
-3. 将**差异工具**设置为 `auto` 以在 IDE 中显示差异，或设置为 `terminal` 以在终端中保留它们
+3. 将 **Diff tool** 设置为 `auto` 以在 IDE 中显示 diff，或设置为 `terminal` 以将其保留在终端中
 
-**差异工具**条目仅在 Claude Code 连接到 IDE 时才会出现在 `/config` 中，因此请从 JetBrains 终端运行 `claude`，或先从外部终端运行 [`/ide`](https://code.claude.com/docs/zh-CN/commands)。有关底层设置，请参阅 [`diffTool`](https://code.claude.com/docs/zh-CN/settings-reference#difftool)。
+仅当 Claude Code 已连接到 IDE 时，**Diff tool** 条目才会出现在 `/config` 中，因此请从 JetBrains 终端运行 `claude`，或者先在外部终端中运行 [`/ide`](https://code.claude.com/docs/zh-CN/commands)。有关底层设置，请参阅 [`diffTool`](https://code.claude.com/docs/zh-CN/settings-reference#difftool)。
 
 ### 插件设置
 
@@ -83,14 +95,14 @@ claude
 
 #### 常规设置
 
-* **Claude 命令**：指定自定义命令来运行 Claude，例如 `claude`、`/usr/local/bin/claude` 或 `npx @anthropic-ai/claude-code`
-* **抑制 Claude 命令未找到的通知**：跳过有关找不到 Claude 命令的通知
-* **启用使用 Option+Enter 进行多行提示**：仅在 macOS 上。启用后，Option+Enter 在 Claude Code 提示中插入新行。如果 Option 键被意外捕获，请禁用。需要终端重启。
-* **启用自动更新**：自动检查并安装插件更新，在重启时应用
+* **Claude command**：指定自定义命令来运行 Claude，例如 `claude`、`/usr/local/bin/claude` 或 `npx @anthropic-ai/claude-code`
+* **Suppress notification for when Claude Command is not found**：跳过有关找不到 Claude 命令的通知
+* **Enable using Option+Enter for multi-line prompts**：仅在 macOS 上。如果 Option 键被意外捕获，请关闭此设置，并在 **Settings > Tools > Terminal** 中取消选中 **Use Option as Meta key** 复选框。需要重启终端。
+* **Enable automatic updates**：自动检查并安装插件更新，在重启时应用
 
 > [!TIP]
 >
-> 对于 WSL 用户：将 `wsl -d Ubuntu -- bash -lic "claude"` 设置为您的 Claude 命令（将 `Ubuntu` 替换为您的 WSL 发行版名称）
+> 对于 WSL 用户：将 `wsl -d Ubuntu -- bash -lic "claude"` 设置为您的 Claude command（将 `Ubuntu` 替换为您的 WSL 发行版名称）
 
 #### ESC 键配置
 
@@ -98,8 +110,8 @@ claude
 
 1. 转到 **Settings → Tools → Terminal**
 2. 执行以下任一操作：
-   * 取消选中"使用 Escape 将焦点移动到编辑器"，或
-   * 点击"配置终端快捷键"并删除"切换焦点到编辑器"快捷方式
+   * 取消选中"Move focus to the editor with Escape"，或
+   * 点击"Configure terminal keybindings"并删除"Switch focus to Editor"快捷键
 3. 应用更改
 
 这将允许 ESC 键正确中断 Claude Code 操作。
@@ -114,7 +126,7 @@ claude
 
 ### WSL 配置
 
-如果您在 WSL2 上使用 Claude Code 和 JetBrains IDE，并看到"未检测到可用的 IDE"，原因通常是 WSL2 的 NAT 网络或 Windows 防火墙阻止了 WSL2 和在 Windows 主机上运行的 IDE 之间的连接。WSL1 直接使用主机的网络，不受影响。
+如果您在 WSL2 上使用 Claude Code 和 JetBrains IDE，并看到"No available IDEs detected"，原因通常是 WSL2 的 NAT 网络或 Windows 防火墙阻止了 WSL2 和在 Windows 主机上运行的 IDE 之间的连接。WSL1 直接使用主机的网络，不受影响。
 
 #### 允许 WSL2 流量通过 Windows 防火墙
 
@@ -168,7 +180,7 @@ networkingMode=mirrored
 
 ### IDE 未检测到
 
-如果 `/ide` 命令显示"未检测到可用的 IDE"：
+如果 `/ide` 命令显示"No available IDEs detected"：
 
 * 验证插件已安装并启用
 * 完全重启 IDE
@@ -190,7 +202,7 @@ networkingMode=mirrored
 在 JetBrains IDE 中运行时，请考虑：
 
 * 对编辑使用手动模式，因为 `acceptEdits` 和自动模式都会批准您工作目录内的编辑而不询问，除了在[受保护路径](https://code.claude.com/docs/zh-CN/permission-modes.md#protected-paths)中会询问
-* 特别小心确保 Claude 仅与受信任的提示一起使用
+* 特别小心确保 Claude 仅与受信任的提示词一起使用
 * 了解 Claude Code 有权修改哪些文件
 
 对于 IDE 外的 Claude Code 安装或登录问题，请参阅[排查安装和登录问题](https://code.claude.com/docs/zh-CN/troubleshoot-install.md)。
@@ -201,7 +213,9 @@ networkingMode=mirrored
 
 服务器名为 `ide`，从 `/mcp` 中隐藏，因为没有什么需要配置。但是，如果您的组织使用 [`PreToolUse` hook](https://code.claude.com/docs/zh-CN/hooks#pretooluse) 来允许列表 MCP 工具，您需要知道它的存在。
 
-**选择和打开文件上下文。** 连接时，CLI 会在您发送的每个提示中包含您当前的编辑器选择和活动文件的路径作为上下文。当发生这种情况时，记录会显示一行 `⧉ Selected N lines from <file>`。如果您[在 Claude 工作时排队消息](https://code.claude.com/docs/zh-CN/interactive-mode.md#queue-messages-while-claude-works)，它会保留您按下 `Enter` 时的选择，无论您之后选择什么。
+**选择和打开文件上下文。** 连接时，CLI 会在您发送的每个提示词中包含您当前的编辑器选择和活动文件的路径作为上下文。当发生这种情况时，会话记录会显示一行 `⧉ Selected N lines from <file>`。
+
+如果您[在 Claude 工作时排队消息](https://code.claude.com/docs/zh-CN/interactive-mode.md#queue-messages-while-claude-works)，它会保留您按下 `Enter` 时的选择，无论您之后选择什么。
 
 要排除敏感文件（如 `.env`），请为其路径添加 [`Read` 拒绝规则](https://code.claude.com/docs/zh-CN/permissions#read-and-edit)。匹配的拒绝规则可防止该文件的选定文本和打开文件通知都到达 Claude。
 
@@ -215,8 +229,10 @@ networkingMode=mirrored
 
 JetBrains 插件不向模型公开代码执行工具。
 
-**侦听接口。** 服务器绑定到哪个网络接口由**设置 → 工具 → Claude Code \[Beta] → 网络（高级）**下的**接受来自所有网络接口的连接**控制。禁用该设置时，服务器仅侦听 `127.0.0.1`，无法从其他主机访问。启用该设置时，该端口可从您的本地网络访问。该设置存在于 CLI 无法通过环回到达 IDE 的情况，例如具有默认 NAT 网络的 WSL2 或远程 IDE 设置；有关该场景，请参阅 [WSL 配置](#wsl-configuration)。
+**侦听接口。** 服务器绑定到哪个网络接口由 **Settings → Tools → Claude Code \[Beta] → Networking (Advanced)** 下的 **Accept connections from all network interfaces** 控制。禁用该设置时，服务器仅侦听 `127.0.0.1`，无法从其他主机访问。启用该设置时，该端口可从您的本地网络访问。该设置存在于 CLI 无法通过环回到达 IDE 的情况，例如具有默认 NAT 网络的 WSL2 或远程 IDE 设置；有关该场景，请参阅 [WSL 配置](#wsl-configuration)。
 
 > [!WARNING]
 >
-> 启用**接受来自所有网络接口的连接**会使 IDE MCP 端口可从您的本地网络访问。连接仍然需要来自锁文件的身份验证令牌，但由于传输是未加密的 `ws://`，当设置打开时，会话流量和该令牌都以明文形式跨网络传输。仅在环回无法工作时才打开它。对于 WSL2，更倾向于[镜像网络](#switch-wsl2-to-mirrored-networking)，以便 Windows 环回接口与 Linux VM 共享，套接字可以保持在环回上。
+> **Accept connections from all network interfaces** 设置在 Windows 上默认开启，因此该端口可从您的本地网络访问。当 Claude Code 通过网络连接时，会话流量和身份验证令牌以明文形式传输。
+>
+> 除非 Claude Code 无法通过环回访问 IDE（例如使用 WSL2 的默认 NAT 网络时），否则请关闭该设置并重启 IDE。要在 WSL2 上关闭该设置，请先切换到[镜像网络](#switch-wsl2-to-mirrored-networking)。

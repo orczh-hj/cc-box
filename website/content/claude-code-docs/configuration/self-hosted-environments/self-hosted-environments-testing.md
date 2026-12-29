@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -12,11 +20,11 @@
 
 在[自托管环境](https://code.claude.com/docs/zh-CN/self-hosted-environments)中，Claude Code [云会话](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md)在您构建和维护的运行器镜像上运行。在将新镜像推送到生产环境之前，从脚本对测试环境驱动完整会话：创建会话、读取 Claude 的回复、发送后续问题，并读取该回复。这是 CI 烟雾测试的形式，用于验证您的运行器镜像、git 访问和任何自定义工具，然后再推广更改。
 
-此方案假设您已经[设置了环境和运行器](https://code.claude.com/docs/zh-CN/self-hosted-environments-quickstart.md#set-up-an-environment-and-runner)，并且您的 CI 作业在与测试脚本相同的主机上启动运行器进程，这是测试新运行器镜像的自然设置。您在运行器上安装的 Stop hook 将每个回合的最终回复写入本地文件，脚本从那里读取它，因此对 Anthropic API 的唯一调用是两个分派本身。如果您的测试运行器在单独的基础设施上，请参阅[远程测试运行器](#remote-test-runners)。
+此方案假设您已经[设置了环境和运行器](https://code.claude.com/docs/zh-CN/self-hosted-environments-quickstart.md#set-up-an-environment-and-runner)，并且您的 CI 作业在与测试脚本相同的主机上启动运行器进程。您在运行器上安装的 Stop hook 将每个轮次的最终回复写入本地文件，脚本从那里读取它。如果您的测试运行器在单独的基础设施上，请参阅[远程测试运行器](#remote-test-runners)。
 
 ## 在测试运行器上安装捕获 hook
 
-读回通过 Claude Code [Stop hook](https://code.claude.com/docs/zh-CN/hooks.md#stop)工作：当 Claude 完成一个回合时，hook 在其 stdin JSON 中接收最终助手消息作为 `last_assistant_message`，并将其附加到 `$E2E_REPLY_DIR/<session_id>.txt`。以与[commit-nudge Stop hook](https://code.claude.com/docs/zh-CN/self-hosted-environments-configuration.md#prompt-sessions-to-push-their-work)相同的方式安装它，在运行器主机的 `~/.claude/` 上，运行器将其种子化到每个会话中。
+读回通过 Claude Code [Stop hook](https://code.claude.com/docs/zh-CN/hooks.md#stop)工作：当 Claude 完成一个回合时，hook 在其 stdin JSON 中接收最终助手消息作为 `last_assistant_message`，并将其附加到 `$E2E_REPLY_DIR/<session_id>.txt`。以与[提醒提交的 Stop hook](https://code.claude.com/docs/zh-CN/self-hosted-environments-configuration.md#prompt-sessions-to-push-their-work) 相同的方式安装它，在运行器主机的 `~/.claude/` 上，运行器将其种子化到每个会话中。
 
 ### 保存 hook 文件
 
@@ -79,7 +87,7 @@ hook 有以下要求：
 
 `--environment` 和 `--ref` 分派标志需要在运行脚本的机器上使用 Claude Code v2.1.224 或更高版本，这与运行器本身的下限相同。安装 hook 并在此主机上启动运行器后，测试脚本：
 
-1. 使用 `claude -p "<prompt>" --environment <environment-id> --output-format json` 在测试环境上创建会话。请从 git 检出中运行该命令，以便 CLI 可以从 `origin` 远程自动检测仓库。可选的 `--ref <branch>` 将会话的检出基于命名的 ref 而不是本地 HEAD。该命令退出时不会等待 Claude 的回复。其输出会告知脚本结果：
+1. 使用 `claude -p "<prompt>" --environment <environment-id> --output-format json` 在测试环境上创建会话。请从 git 检出中运行该命令，以便 CLI 可以从 `origin` 远程自动检测仓库。可选的 `--ref <branch>` 将会话的检出基于命名的 ref。该命令退出时不会等待 Claude 的回复。其输出会告知脚本结果：
    * **会话已创建**：一行 JSON，例如 `{"ok":true,"session_id":"session_...","title":"...","url":"...","pool_id":"..."}`
    * **会话创建失败**：输出 `{"ok":false,"error":"..."}` 这一行，并且命令以状态 1 退出
    * **某些较早发生的错误**，例如您的组织无法使用云端会话或缺少提示词：错误输出到 stderr，不输出 JSON 行，并且命令以状态 1 退出
@@ -98,7 +106,7 @@ Claude Code 创建会话，打印会话 ID 和指向它的链接，然后退出�
 示例脚本与测试运行器在同一台机器上运行。运行之前，请先准备好该机器：
 
 * **仓库检出**：从您希望会话在其中工作的仓库的 git 检出运行该脚本。
-* **运行器**：在此主机上启动运行器，安装捕获 hook 并导出 `E2E_REPLY_DIR`。
+* **运行器**：先安装捕获 hook 并导出 `E2E_REPLY_DIR`，再在此主机上启动运行器。
 * **登录**：按照[从 CI 进行身份验证](#authenticate-from-ci)中的说明，在运行该脚本的机器上使用 claude.ai 账户登录。
 * **环境 ID**：将 `CLAUDE_TEST_ENVIRONMENT_ID` 设置为您的测试环境的 `ccpool_...` ID，该 ID 显示在管理页面上的环境详细信息对话框中，或由[创建环境调用](#create-a-dedicated-test-environment)返回。
 
@@ -146,7 +154,7 @@ await_reply() {
 
 # 1. Create the session on the test environment. Run from a git checkout
 # so the CLI can auto-detect the repo. --ref pins the checkout to a named
-# ref regardless of local HEAD.
+# ref.
 TURN1="e2e-probe-$(date +%s)-$$: say exactly 'ok: custom tools are reachable' and nothing else"
 EXPECT1="ok: custom tools are reachable"
 create_json=$(claude -p "$TURN1" --environment "$CLAUDE_TEST_ENVIRONMENT_ID" \
@@ -194,23 +202,23 @@ exit 0
 
 ## 从 CI 进行身份验证
 
-`claude -p ... --environment` 和 `claude -p ... --cloud` 都使用 claude.ai OAuth 令牌进行身份验证；API 密钥（例如 `sk-ant-xxxxx`）对于任何一个调用都不被接受。两种方法使令牌在 CI 中可用。
+`claude -p ... --environment` 和 `claude -p ... --cloud` 都使用 claude.ai OAuth 令牌进行身份验证；API 密钥（例如 `sk-ant-xxxxx`）对于任何一个调用都不被接受。
 
 ### 长期 CI 主机
 
-在执行脚本的机器上使用专用自动化用户帐户交互式运行一次 `claude auth login`。Claude Code 在 macOS 上将令牌存储在 OS 密钥链中，或在 Linux 和 Windows 上存储在 `~/.claude/.credentials.json` 中。在 macOS 主机上，其密钥链无法写入（如 SSH 会话中的典型情况，其中登录密钥链保持锁定），Claude Code 也将令牌存储在 `~/.claude/.credentials.json` 中。请参阅[凭证管理](https://code.claude.com/docs/zh-CN/authentication.md#credential-management)。
+在执行脚本的机器上使用专用自动化用户帐户交互式运行一次 `claude auth login`。Claude Code 在 macOS 上将令牌存储在 OS 密钥链中，或在 Linux 和 Windows 上存储在 `~/.claude/.credentials.json` 中。如果 macOS 主机的密钥链无法写入（这在登录密钥链保持锁定的 SSH 会话中很常见），Claude Code 在该主机上也会将令牌存储在 `~/.claude/.credentials.json` 中。请参阅[凭据管理](https://code.claude.com/docs/zh-CN/authentication.md#credential-management)。
 
-CLI 在每次调用时自动刷新短期访问令牌，但基础刷新令牌授予从初始登录起限制为 30 天，因此每 30 天在该主机上交互式重新运行一次 `claude auth login`。
+CLI 会自动刷新短期访问令牌，但基础刷新令牌授予从初始登录起限制为 30 天。请在该登录的[最早结束日期](https://code.claude.com/docs/zh-CN/authentication.md#check-when-a-stored-login-ends)之前，在该主机上交互式重新运行 `claude auth login`。
 
 ### 临时 CI 运行器
 
 目前没有针对此的长期 CI 令牌。授予云会话控制的范围 `user:sessions:claude_code` 在服务器端限制为 30 天，因此 `claude setup-token`（它铸造一年推理令牌）不涵盖它。[环境秘密](https://code.claude.com/docs/zh-CN/self-hosted-environments-quickstart.md#set-up-an-environment-and-runner)也不被接受，因为它仅授权运行器向环境注册，而不是创建会话。
 
-要在临时运行器上配置存储的登录，请设置 [`CLAUDE_CODE_OAUTH_REFRESH_TOKEN` 和 `CLAUDE_CODE_OAUTH_SCOPES`](https://code.claude.com/docs/zh-CN/env-vars#variables)，以便 `claude auth login` 交换令牌而不需要浏览器；相同的 30 天上限适用于刷新授予。如果您需要不受人类帐户约束的机器身份路径，请联系您的 Anthropic 帐户团队。
+请改为从[长期 CI 主机](#long-lived-ci-host)运行 `claude -p`。如果您需要不受人类帐户约束的机器身份路径，请联系您的 Anthropic 帐户团队。
 
 ## 创建专用测试环境
 
-以编程方式创建和删除环境，以便每个 CI 运行都获得一个干净的环境；您的 CI 作业启动的运行器注册到新环境中。下面的创建和删除调用是 claude.ai 上的**云环境**管理页面使用的相同端点，它们需要 `anthropic-beta: ccr-byoc-2025-07-29` 标头。
+以编程方式创建和删除环境，以便每个 CI 运行都获得一个干净的环境；您的 CI 作业启动的运行器注册到新环境中。下面的创建和删除调用是 claude.ai 上的 **Cloud environments** 管理页面使用的相同端点，它们需要 `anthropic-beta: ccr-byoc-2025-07-29` 标头。
 
 ### 铸造管理令牌
 
@@ -235,7 +243,7 @@ ENVIRONMENT_ID=$(jq -er .pool.pool_id <<<"$create")
 ENVIRONMENT_SECRET=$(jq -er .pool_secret <<<"$create")
 ```
 
-在[所有者为组织启用**允许自托管环境**](https://code.claude.com/docs/zh-CN/self-hosted-environments#availability-and-limitations)之前，调用失败，出现 `403` `permission_error`，读取 `self-hosted runners are disabled by your organization's policy`。
+在 [Owner 为组织启用 **Allow self-hosted environments**](https://code.claude.com/docs/zh-CN/self-hosted-environments#availability-and-limitations)之前，调用失败，出现 `403` `permission_error`，内容为 `self-hosted runners are disabled by your organization's policy`。
 
 在此主机上启动运行器，使用 `SELF_HOSTED_RUNNER_ENVIRONMENT_SECRET=$ENVIRONMENT_SECRET`，加上捕获 hook 和 `E2E_REPLY_DIR`，根据[在测试运行器上安装捕获 hook](#install-the-capture-hook-on-your-test-runner)，然后运行测试脚本。
 

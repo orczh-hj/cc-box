@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -8,7 +16,7 @@
 
 Agent SDK 建立在与 Claude Code 相同的基础之上，这意味着您的 SDK 代理可以访问相同的基于文件系统的功能：项目说明（`CLAUDE.md` 和规则）、skills、hooks 等。
 
-当您省略 `settingSources` 时，`query()` 读取与 Claude Code CLI 相同的文件系统设置：用户、项目和本地设置、CLAUDE.md 文件以及 `.claude/` skills、代理和命令。要在没有这些的情况下运行，请传递 `settingSources: []`，这会将代理限制为您以编程方式配置的内容。无论此选项如何，都会读取托管策略设置和全局 `~/.claude.json` 配置。请参阅 [settingSources 不控制的内容](#what-settingsources-does-not-control)。
+当您省略 `settingSources` 时，`query()` 读取与 Claude Code CLI 相同的文件系统设置：用户、项目和本地设置、CLAUDE.md 文件，以及 `.claude/` 中的 skill、Agent 和命令。要在不加载这些内容的情况下运行，请传递 `settingSources: []`。托管策略设置和全局 `~/.claude.json` 配置等输入仍会被读取。有关更多信息，请参阅 [settingSources 不控制的内容](#what-settingsources-does-not-control)。
 
 ## 使用 settingSources 控制文件系统设置
 
@@ -25,9 +33,9 @@ async def main():
     async for message in query(
         prompt="Help me refactor the auth module",
         options=ClaudeAgentOptions(
-            # "user" loads from ~/.claude/, "project" loads from ./.claude/ in cwd.
-            # Together they give the agent access to CLAUDE.md, skills, hooks, and
-            # permissions from both locations.
+            # "user" 从 ~/.claude/ 加载，"project" 从 cwd 中的 ./.claude/ 加载。
+            # 两者结合，使 Agent 能够访问这两个位置的 CLAUDE.md、skill、hook 和
+            # 权限。
             setting_sources=["user", "project"],
             allowed_tools=["Read", "Edit", "Bash"],
         ),
@@ -49,9 +57,9 @@ import { query } from "@anthropic-ai/claude-agent-sdk";
 for await (const message of query({
   prompt: "Help me refactor the auth module",
   options: {
-    // "user" loads from ~/.claude/, "project" loads from ./.claude/ in cwd.
-    // Together they give the agent access to CLAUDE.md, skills, hooks, and
-    // permissions from both locations.
+    // "user" 从 ~/.claude/ 加载，"project" 从 cwd 中的 ./.claude/ 加载。
+    // 两者结合，使 Agent 能够访问这两个位置的 CLAUDE.md、skill、hook 和
+    // 权限。
     settingSources: ["user", "project"],
     allowedTools: ["Read", "Edit", "Bash"]
   }
@@ -73,9 +81,9 @@ for await (const message of query({
 
 | 源 | 加载的内容 | 位置 |
 | :- | :- | :- |
-| `"project"` | 项目 `settings.json` 和 hooks；项目 CLAUDE.md 和 `.claude/rules/*.md`；项目 skills、commands 和 subagents | `<cwd>/.claude/` 用于 `settings.json` 和 hooks；`<cwd>` 和每个父目录用于 CLAUDE.md 和规则；`<cwd>` 和每个父目录直到存储库根目录用于 skills、commands 和 subagents，加上您通过 `additionalDirectories` 或 `add_dirs` 选项传递的每个目录的 `.claude/skills/`、`.claude/commands/` 和 `.claude/agents/` 文件夹，SDK 将其作为 [`--add-dir`](https://code.claude.com/docs/zh-CN/permissions#additional-directories-grant-file-access-not-configuration) 传递给 Claude Code |
+| `"project"` | 项目 `settings.json` 和 hook；项目 CLAUDE.md 和 `.claude/rules/*.md`；项目 skill、命令和子代理 | `<cwd>/.claude/` 用于 `settings.json` 和 hook。`<cwd>` 及其[上方的目录](https://code.claude.com/docs/zh-CN/memory.md#how-claude-md-files-load)用于 CLAUDE.md 和规则。`<cwd>` 及直到仓库根目录的每个父目录用于 skill、命令和子代理。此外还包括您通过 `additionalDirectories` 或 `add_dirs` 选项传递的每个目录的 `.claude/skills/`、`.claude/commands/` 和 `.claude/agents/` 文件夹，SDK 将这些目录作为 [`--add-dir`](https://code.claude.com/docs/zh-CN/permissions#additional-directories-grant-file-access-not-configuration) 传递给 Claude Code |
 | `"user"` | 用户 `settings.json`；用户 CLAUDE.md 和 `~/.claude/rules/*.md`；用户 skills、commands 和 subagents | `~/.claude/` 用于 `settings.json`、CLAUDE.md 和规则；`~/.claude/skills/`、`~/.claude/commands/` 和 `~/.claude/agents/` 用于 skills、commands 和 subagents |
-| `"local"` | CLAUDE.local.md、`.claude/settings.local.json` | `<cwd>/.claude/` 用于 `settings.local.json`，当 `<cwd>` 位于 git 仓库内时，该文件[也可以从仓库根目录加载](https://code.claude.com/docs/zh-CN/settings.md#where-claude-code-keeps-the-local-file-in-a-git-repository)；`<cwd>` 和每个父目录用于 CLAUDE.local.md |
+| `"local"` | CLAUDE.local.md、`.claude/settings.local.json` | `<cwd>/.claude/` 用于 `settings.local.json`，当 `<cwd>` 位于 git 仓库内时，该文件[也可以从仓库根目录加载](https://code.claude.com/docs/zh-CN/settings.md#where-claude-code-keeps-the-local-file-in-a-git-repository)；`<cwd>` 及其上方的目录用于 CLAUDE.local.md |
 
 省略 `settingSources` 等同于 `["user", "project", "local"]`。
 
@@ -87,15 +95,15 @@ for await (const message of query({
 
 | 输入 | 行为 | 禁用方式 |
 | :- | :- | :- |
-| 托管策略设置 | 端点管理的策略（例如 MDM plist、注册表策略或托管设置文件）从主机加载。[服务器管理的设置](https://code.claude.com/docs/zh-CN/server-managed-settings.md)在会话使用符合条件的凭证（例如组织 OAuth 登录、直接配置的 API 密钥或 `user_oauth` [Anthropic 配置文件](https://code.claude.com/docs/zh-CN/authentication.md#anthropic-profiles-and-federation-credentials)）进行身份验证时，在[符合条件的配置](https://code.claude.com/docs/zh-CN/server-managed-settings.md#platform-availability)上获取 | 端点策略：从主机中删除托管设置文件、plist 或注册表策略。服务器管理的设置：由您的 Claude 组织中的[所有者](https://code.claude.com/docs/zh-CN/server-managed-settings.md#access-control)控制；您无法从 SDK 禁用它们 |
-| `~/.claude.json` 全局配置 | 始终读取 | 使用 `env` 中的 `CLAUDE_CONFIG_DIR` 重新定位 |
-| `~/.claude/projects/<project>/memory/` 处的自动内存 | 在会话启动时加载到系统提示中。代理使用标准 `Write` 和 `Edit` 工具而不是专用内存工具在那里写入新内存，因此必须启用这些工具才能让代理保存内存 | 在设置中设置 `autoMemoryEnabled: false`，或在 `env` 中设置 `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` |
-| [claude.ai MCP 连接器](https://code.claude.com/docs/zh-CN/mcp.md#use-mcp-servers-from-claude-ai) | 当会话使用您的 claude.ai 登录进行身份验证时加载。当 `CLAUDE_CODE_OAUTH_TOKEN` 持有来自 [`claude setup-token`](https://code.claude.com/docs/zh-CN/authentication#generate-a-long-lived-token) 的令牌时不加载，该令牌只能进行模型请求。传递 `mcpServers: {}` 不会抑制连接器 | 设置 `strictMcpConfig: true`、[`disableClaudeAiConnectors: true`](https://code.claude.com/docs/zh-CN/mcp#disable-claude-ai-connectors) 在设置中，或在 `env` 中设置 `ENABLE_CLAUDEAI_MCP_SERVERS=false` |
-| [`sandbox.credentials`](https://code.claude.com/docs/zh-CN/sandboxing#protect-credentials) `deny` 条目和 `~/.claude/settings.json` 中的文件 `mask` 条目 | 当[命令沙箱](https://code.claude.com/docs/zh-CN/sandboxing.md)运行时，Claude Code 应用 `deny` 条目，并将 `credentials.files` `mask` 条目保持为限制，即使 `settingSources` 排除用户设置。Claude Code 仅使用这些条目来缩小沙箱命令可以访问的内容 | 从 `~/.claude/settings.json` 中删除条目 |
+| 托管策略设置 | 端点管理的策略（例如 MDM plist、注册表策略或托管设置文件）从主机加载。[服务器管理的设置](https://code.claude.com/docs/zh-CN/server-managed-settings.md)在会话使用符合条件的凭据（例如组织 OAuth 登录、直接配置的 API 密钥或 `user_oauth` [Anthropic 配置文件](https://code.claude.com/docs/zh-CN/authentication.md#anthropic-profiles-and-federation-credentials)）进行身份验证时，在[符合条件的配置](https://code.claude.com/docs/zh-CN/server-managed-settings.md#platform-availability)上获取 | 端点策略：从主机中删除托管设置文件、plist 或注册表策略。服务器管理的设置：由您的 Claude 组织中的 [Owner](https://code.claude.com/docs/zh-CN/server-managed-settings.md#access-control) 控制；您无法从 SDK 禁用它们 |
+| `~/.claude.json` 全局配置 | 无论 `settingSources` 取何值都会读取。要加载该文件中的 MCP 服务器，请包含 `"user"` 源以加载用户范围的服务器，包含 `"local"` 源以加载本地范围的服务器 | 使用 `env` 中的 `CLAUDE_CONFIG_DIR` 重新定位 |
+| `~/.claude/projects/<project>/memory/` 处的自动记忆 | 在会话启动时加载到系统提示中。代理使用标准 `Write` 和 `Edit` 工具而不是专用记忆工具在那里写入新记忆，因此必须启用这些工具才能让代理保存记忆 | 在设置中设置 `autoMemoryEnabled: false`，或在 `env` 中设置 `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` |
+| [claude.ai MCP 连接器](https://code.claude.com/docs/zh-CN/mcp.md#use-mcp-servers-from-claude-ai) | 当会话使用您的 claude.ai 登录进行身份验证时加载。当 `CLAUDE_CODE_OAUTH_TOKEN` 持有来自 [`claude setup-token`](https://code.claude.com/docs/zh-CN/authentication#generate-a-long-lived-token) 的令牌时不加载。传递 `mcpServers: {}` 不会抑制连接器 | 设置 `strictMcpConfig: true`、在设置中设置 [`disableClaudeAiConnectors: true`](https://code.claude.com/docs/zh-CN/mcp#disable-claude-ai-connectors)，或在 `env` 中设置 `ENABLE_CLAUDEAI_MCP_SERVERS=false` |
+| [`sandbox.credentials`](https://code.claude.com/docs/zh-CN/settings-reference#sandbox-credentials) `deny` 条目和 `~/.claude/settings.json` 中的文件 `mask` 条目 | 当[命令沙箱](https://code.claude.com/docs/zh-CN/sandboxing.md)运行时，Claude Code 应用 `deny` 条目，并将 `credentials.files` `mask` 条目保持为限制，即使 `settingSources` 排除用户设置。Claude Code 仅使用这些条目来缩小沙箱命令可以访问的内容 | 从 `~/.claude/settings.json` 中删除条目 |
 
 > [!WARNING]
 >
-> 不要依赖默认 `query()` 选项进行多租户隔离。因为上述输入无论 `settingSources` 如何都会被读取，SDK 进程可能会获取主机级配置和按目录内存。对于多租户部署，在自己的文件系统中运行每个租户，并设置 `settingSources: []` 加上 `env` 中的 `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`。[服务器管理的设置](https://code.claude.com/docs/zh-CN/server-managed-settings.md)在进程使用组织凭证进行身份验证时获取；文件系统隔离不会删除它们。请参阅[安全部署](https://code.claude.com/docs/zh-CN/agent-sdk/secure-deployment.md)。
+> 不要依赖默认 `query()` 选项进行多租户隔离。因为上述输入无论 `settingSources` 如何都会被读取，SDK 进程可能会获取主机级配置和按目录记忆。对于多租户部署，让每个租户在各自的文件系统中运行，并设置 `settingSources: []` 加上 `env` 中的 `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`。[服务器管理的设置](https://code.claude.com/docs/zh-CN/server-managed-settings.md)在进程使用组织凭据进行身份验证时获取；文件系统隔离不会删除它们。请参阅[安全部署](https://code.claude.com/docs/zh-CN/agent-sdk/secure-deployment.md)。
 
 ## 项目说明（CLAUDE.md 和规则）
 
@@ -106,10 +114,10 @@ for await (const message of query({
 | 级别 | 位置 | 加载时间 |
 | :- | :- | :- |
 | 项目（根） | `<cwd>/CLAUDE.md` 或 `<cwd>/.claude/CLAUDE.md` | `settingSources` 包含 `"project"` |
-| 项目规则 | `<cwd>/.claude/rules/*.md` 和 `.claude/rules/*.md` 在每个父目录中 | `settingSources` 包含 `"project"` |
+| 项目规则 | `<cwd>/.claude/rules/*.md` 以及上方目录中的 `.claude/rules/*.md` | `settingSources` 包含 `"project"` |
 | 项目（父目录） | `cwd` 上方目录中的 `CLAUDE.md` 文件 | `settingSources` 包含 `"project"`，在会话开始时加载 |
 | 项目（子目录） | `cwd` 子目录中的 `CLAUDE.md` 文件 | `settingSources` 包含 `"project"`，[按需](https://code.claude.com/docs/zh-CN/memory.md#how-claude-md-files-load)加载 |
-| 本地 | `<cwd>/CLAUDE.local.md` 和 `CLAUDE.local.md` 在每个父目录中 | `settingSources` 包含 `"local"` |
+| 本地 | `<cwd>/CLAUDE.local.md` 以及上方目录中的 `CLAUDE.local.md` | `settingSources` 包含 `"local"` |
 | 用户 | `~/.claude/CLAUDE.md` | `settingSources` 包含 `"user"` |
 | 用户规则 | `~/.claude/rules/*.md` | `settingSources` 包含 `"user"` |
 
@@ -119,13 +127,13 @@ for await (const message of query({
 >
 > 您也可以通过 `systemPrompt` 直接注入上下文，而无需使用 CLAUDE.md 文件。请参阅 [修改系统提示](https://code.claude.com/docs/zh-CN/agent-sdk/modifying-system-prompts.md)。当您希望在交互式 Claude Code 会话和 SDK 代理之间共享相同的上下文时，使用 CLAUDE.md。
 
-有关如何构建和组织 CLAUDE.md 内容，请参阅 [管理 Claude 的内存](https://code.claude.com/docs/zh-CN/memory.md)。
+有关如何构建和组织 CLAUDE.md 内容，请参阅 [管理 Claude 的记忆](https://code.claude.com/docs/zh-CN/memory.md)。
 
 ## Skills
 
 Skills 是 markdown 文件，为您的代理提供专业知识和可调用的工作流。与 `CLAUDE.md`（每个会话都加载）不同，skills 按需加载。代理在启动时接收 skill 描述，并在相关时加载完整内容。
 
-Skills 通过 `settingSources` 从文件系统中发现。当 `query()` 上的 `skills` 选项被省略时，发现的用户和项目 skills 会被启用，Skill 工具可用，与 CLI 行为相匹配。要控制启用哪些 skills，请将 `skills` 作为 `"all"`、skill 名称列表或 `[]` 传递以禁用所有。当设置 `skills` 时，SDK 会自动将 Skill 工具添加到 `allowedTools`。如果您还传递了显式的 `tools` 列表，请在该列表中包含 `"Skill"`，以便 Claude 可以调用 skills。
+skill 通过 `settingSources` 从文件系统中发现。当 `query()` 上的 `skills` 选项被省略时，发现的用户和项目 skill 会被启用，Skill 工具可用，与 CLI 行为相匹配。要控制主 Agent 可以调用哪些 skill，请将 `skills` 传递为 `"all"`、skill 名称列表，或传递 `[]` 以禁用所有 skill。如果您还传递了 `tools` 列表，请在其中包含 `"Skill"`，以便 Claude 可以调用 skill。
 
 ```python Python theme={null}
 from claude_agent_sdk import query, ClaudeAgentOptions, ResultMessage
@@ -180,7 +188,7 @@ SDK 支持两种定义 hooks 的方式，它们并行运行：
 * **文件系统 hooks：** 在 `settings.json` 中定义的 shell 命令，当 `settingSources` 包含相关源时加载。这些与您为 [交互式 Claude Code 会话](https://code.claude.com/docs/zh-CN/hooks-guide.md) 配置的 hooks 相同。
 * **编程 hooks：** 直接传递给 `query()` 的回调函数。这些在您的应用程序进程中运行，可以返回结构化决策。请参阅 [使用 hooks 控制执行](https://code.claude.com/docs/zh-CN/agent-sdk/hooks.md)。
 
-Hook 回调接收工具输入并返回决策字典。返回 `{}` 意味着允许工具继续。要阻止执行，返回一个 `hookSpecificOutput` 对象，其中包含 `permissionDecision: "deny"` 和 `permissionDecisionReason`。原因会作为工具结果发送给 Claude。请参阅 [hooks 指南](https://code.claude.com/docs/zh-CN/agent-sdk/hooks.md) 了解完整的回调签名和返回类型。
+Hook 回调接收工具输入并返回决策字典。对于 `PreToolUse`，返回 `{}` 表示不做任何决策，此时将应用正常的 [权限流程](https://code.claude.com/docs/zh-CN/agent-sdk/permissions.md#how-permissions-are-evaluated)。要阻止执行，返回一个 `hookSpecificOutput` 对象，其中包含 `permissionDecision: "deny"` 和 `permissionDecisionReason`。原因会作为工具结果发送给 Claude。请参阅 [hook 指南](https://code.claude.com/docs/zh-CN/agent-sdk/hooks.md) 了解完整的回调签名和返回类型。
 
 ```python Python theme={null}
 from claude_agent_sdk import query, ClaudeAgentOptions, HookMatcher, ResultMessage
@@ -201,7 +209,7 @@ async def audit_bash(input_data, tool_use_id, context):
                 "permissionDecisionReason": "Destructive command blocked",
             }
         }
-    return {}  # Empty dict: allow the tool to proceed
+    return {}  # Empty dict: no decision, normal permissions apply
 
 
 # Filesystem hooks from .claude/settings.json run automatically
@@ -243,7 +251,7 @@ const auditBash = async (input: HookInput): Promise<HookJSONOutput> => {
       },
     };
   }
-  return {}; // Empty object: allow the tool to proceed
+  return {}; // Empty object: no decision, normal permissions apply
 };
 
 // Filesystem hooks from .claude/settings.json run automatically
@@ -290,7 +298,7 @@ Agent SDK 为您提供了多种方式来扩展代理的行为。如果您不确�
 | 在工具调用上运行确定性逻辑（审计、阻止、转换） | [Hooks](https://code.claude.com/docs/zh-CN/agent-sdk/hooks.md) | `hooks` 参数带回调，或通过 `settingSources` 加载的 shell 脚本 |
 | 为 Claude 提供对外部服务的结构化工具访问 | [MCP](https://code.claude.com/docs/zh-CN/agent-sdk/mcp.md) | `mcpServers` 参数 |
 
-您启用的每个功能都会增加代理的上下文窗口。有关每个功能的成本以及这些功能如何分层组合，请参阅 [扩展 Claude Code](https://code.claude.com/docs/zh-CN/features-overview.md#understand-context-costs)。
+您启用的每个功能都会占用 Agent 的上下文窗口。有关每个功能的成本以及这些功能如何分层组合，请参阅 [扩展 Claude Code](https://code.claude.com/docs/zh-CN/features-overview.md#understand-context-costs)。
 
 ## 相关资源
 

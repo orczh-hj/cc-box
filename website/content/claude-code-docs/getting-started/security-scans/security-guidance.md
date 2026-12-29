@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -6,9 +14,9 @@
 
 > 安装 security-guidance 插件，让 Claude 在编写代码时自动审查其代码更改中的漏洞，并在同一会话中修复这些问题。
 
-security-guidance 插件让 Claude 在工作时审查自己的代码更改中是否存在常见漏洞，并在同一会话中修复发现的问题。该插件可以捕获注入、不安全的反序列化和不安全的 DOM API 等问题，防止代码进入拉取请求，减少人工审查人员的工作量。
+security-guidance 插件让 Claude 在工作时审查自己的代码更改中是否存在常见漏洞，并在同一会话中修复发现的问题。该插件可以在代码进入拉取请求之前捕获注入、不安全的反序列化和不安全的 DOM API 等问题，减少下游人工审查人员需要承担的安全审查工作量。
 
-安装后，该插件会自动运行。无需调用任何内容，也无需记住单独的命令。
+安装后，该插件会自动运行。
 
 该插件是 [Code Review](https://code.claude.com/docs/zh-CN/code-review.md) 的会话内伴侣，Code Review 在拉取请求上运行。该插件减少了进入 PR 的内容。Code Review 捕获遗漏的内容。有关该插件如何与按需审查和 CI 扫描配合使用的信息，或者要扫描您已有的代码而不是 Claude 正在编写的更改，请参阅 [此插件如何与其他安全工具配合](#how-this-fits-with-other-security-tools)。
 
@@ -21,26 +29,20 @@ security-guidance 插件让 Claude 在工作时审查自己的代码更改中是
 
 ## 安装插件
 
-在终端 Claude Code 会话中，从[官方 Anthropic 市场](https://code.claude.com/docs/zh-CN/plugins/anthropic-marketplaces.md)安装：
+要从[官方 Anthropic 市场](https://code.claude.com/docs/zh-CN/plugins/anthropic-marketplaces.md)安装插件，请在终端中运行 `claude`，然后在 Claude Code 输入框中粘贴以下命令：
 
 ```text theme={null}
 /plugin install security-guidance@claude-plugins-official
 ```
 
-`/plugin` 在终端 CLI 中打开一个交互式面板。如果 Claude 回复说 `/plugin` 在此环境中不可用，请以其他方式安装：
+在打开的面板中，选择 **Install for you (user scope)**，这样插件会在您在此机器上启动的每个新本地会话中加载。看到 `Plugin is now active.` 即表示安装完成。要修复安装错误，请在[插件故障排除](https://code.claude.com/docs/zh-CN/plugins/troubleshooting.md)中搜索该错误消息。
 
-* **Claude 桌面应用、本地或 SSH 会话**：使用[安装插件](https://code.claude.com/docs/zh-CN/plugins/install.md#install-a-plugin)下的 **Desktop app** 选项卡
-* **VS Code 扩展**：从[**Manage plugins** 对话框](https://code.claude.com/docs/zh-CN/vs-code.md#manage-plugins)安装
-* **云会话**：云会话不会从您的用户设置或存储库的 `.claude/settings.json` 加载插件，如[您的设置中哪些内容会保留](https://code.claude.com/docs/zh-CN/cloud-environments.md#what-carries-over-from-your-setup)所解释。对于您的组织通过托管设置分发的插件，请参阅[为您的组织管理插件](https://code.claude.com/docs/zh-CN/plugins/org.md)
+在桌面应用、VS Code 扩展和云端会话中，安装方式有所不同：
 
-终端安装会提示输入范围。选择用户范围将插件写入您的用户设置，这样它会在您在此机器上启动的每个新本地会话中加载。
-
-如果安装失败，请匹配 Claude Code 报告的消息：
-
-* `Marketplace "claude-plugins-official" not found`：使用 `/plugin marketplace add anthropics/claude-plugins-official` 添加市场，然后重试安装。
-* `Plugin "<name>" not found in marketplace "claude-plugins-official"`：您本地的市场目录副本可能已过时。使用 `/plugin marketplace update claude-plugins-official` 刷新它，然后重试安装。如果重试后仍显示相同的消息，请参阅[插件在市场中未找到](https://code.claude.com/docs/zh-CN/plugins/troubleshooting.md#plugin-not-found-in-marketplace)。
-
-检查安装摘要。如果它报告 `Run /reload-plugins to apply.`，请参阅[在不重启的情况下应用插件更改](https://code.claude.com/docs/zh-CN/plugins/cli-reference.md#reload-plugins)以在当前会话中激活插件。
+* **Claude 桌面应用、本地会话**：使用[安装插件](https://code.claude.com/docs/zh-CN/plugins/install.md#install-a-plugin)下的**桌面应用**选项卡
+* **Claude 桌面应用、SSH 会话**：[在远程机器上安装插件](https://code.claude.com/docs/zh-CN/desktop-ssh-troubleshooting.md#install-a-plugin-on-the-remote-machine)，[前提条件](#prerequisites)适用于该远程机器。仅在您的计算机上有一份副本并不总是足够：该插件的审查是 hook，而 Desktop [并不总是将插件的 hook 发送](https://code.claude.com/docs/zh-CN/desktop-ssh-troubleshooting.md#plugin-hooks-that-dont-run-in-an-ssh-session)到远程机器。安装后，请启动一个新会话。要检查插件的审查是否在那里运行，请参阅[故障排除](#troubleshooting)：其中提到的日志位于远程机器上。
+* **VS Code 扩展**：从[**Manage plugins** 对话框](https://code.claude.com/docs/zh-CN/vs-code-guide.md#manage-plugins)安装
+* **云端会话**：云端会话不会从您的用户设置加载插件，如[您的设置中哪些内容会保留](https://code.claude.com/docs/zh-CN/cloud-environments.md#what-carries-over-from-your-setup)所解释。对于您的组织通过托管设置分发的插件，请参阅[为您的组织管理插件](https://code.claude.com/docs/zh-CN/plugins/org.md)
 
 ### 在本地会话中为您的团队启用
 
@@ -53,6 +55,8 @@ security-guidance 插件让 Claude 在工作时审查自己的代码更改中是
   }
 }
 ```
+
+每位团队成员还需要在每次克隆后[运行一次 `claude plugin install security-guidance@claude-plugins-official --scope project`](https://code.claude.com/docs/zh-CN/plugins/loading#enabled-in-project-settings-but-not-installed)。
 
 管理员可以通过在[托管设置](https://code.claude.com/docs/zh-CN/admin-setup.md)中设置 [`enabledPlugins`](https://code.claude.com/docs/zh-CN/settings-reference#enabledplugins) 来在整个组织范围内启用插件。
 
@@ -93,7 +97,7 @@ security-guidance 插件让 Claude 在工作时审查自己的代码更改中是
 * 服务器端请求伪造
 * 弱密码学
 
-您可以在会话中直接看到发现和 Claude 的解决方案。审查涵盖每个回合最多 30 个更改的文件，在最多连续三次后才会让步给您。
+您可以在会话中直接看到发现和 Claude 的解决方案。审查涵盖每个回合最多 30 个更改的文件，最多连续触发三次，之后便将控制权交还给您。
 
 ### Claude 每次提交或推送时的检查
 
@@ -135,11 +139,11 @@ security-guidance 插件让 Claude 在工作时审查自己的代码更改中是
 patterns:
   - rule_name: internal_api_key
     substrings: ["sk_live_", "AKIA"]
-    reminder: "硬编码的 API 密钥前缀。从密钥管理器加载凭证。"
+    reminder: "Hardcoded API key prefix. Load credentials from the secret manager."
   - rule_name: tenant_unfiltered_query
     regex: "\\.objects\\.all\\(\\)"
     paths: ["**/src/tenants/**"]
-    reminder: "多租户代码必须按 org_id 过滤。"
+    reminder: "Multi-tenant code must filter by org_id."
 ```
 
 | 字段 | 类型 | 描述 |
@@ -197,7 +201,7 @@ patterns:
 /plugin uninstall security-guidance@claude-plugins-official
 ```
 
-如果插件通过项目的 `.claude/settings.json` 启用，从 `/plugin` 卸载它会将覆盖写入您的 `.claude/settings.local.json`，而不是编辑已检入的文件，因此该插件对您保持关闭，而不影响队友。同一对话框还提供了通过从共享的 `.claude/settings.json` 中删除插件来为所有人卸载该插件的选项。如果它通过 [托管设置](https://code.claude.com/docs/zh-CN/admin-setup.md) 启用，只有管理员可以禁用它。
+如果插件通过项目的 `.claude/settings.json` 启用，从 `/plugin` 卸载它会将覆盖写入您的 `.claude/settings.local.json`，而不是编辑已检入的文件。该插件对您保持关闭，而队友不受影响。同一对话框还提供了通过从共享的 `.claude/settings.json` 中删除插件来为所有人卸载该插件的选项。如果它通过 [托管设置](https://code.claude.com/docs/zh-CN/admin-setup.md) 启用，`/plugin` 会拒绝 **Disable plugin** 和 **Uninstall** 操作。
 
 ## 插件如何与 Claude Code 集成
 
@@ -231,7 +235,7 @@ patterns:
 
 该插件将运行时诊断写入 `~/.claude/security/log.txt`。如果审查未出现，请先检查那里。
 
-审查层在对话中跳过而不显示消息的常见原因：
+审查层跳过的常见原因：
 
 * 目录不是 git 存储库：回合结束和提交审查需要 git 状态，在存储库外跳过
 * 会话没有 Anthropic 身份验证且没有配置第三方提供商：模型支持的审查跳过，仅每次编辑模式检查运行
@@ -242,5 +246,5 @@ patterns:
 要深入了解此页面涉及的部分：
 
 * [Code Review](https://code.claude.com/docs/zh-CN/code-review.md)：设置 PR 时间多代理审查
-* [使用 hooks 自动化工作流](https://code.claude.com/docs/zh-CN/hooks-guide.md)：在相同的生命周期点构建您自己的检查
+* [使用 hook 自动化操作](https://code.claude.com/docs/zh-CN/hooks-guide.md)：在相同的生命周期点构建您自己的检查
 * [在官方市场中查找插件](https://code.claude.com/docs/zh-CN/plugins/anthropic-marketplaces.md#find-plugins-in-the-official-marketplace)：浏览其他官方插件

@@ -1,10 +1,18 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
 
 # 测量插件成本和使用情况
 
-> 测量 Claude Code 插件的令牌成本，了解人们是否仍在使用它，并为组织范围的插件问题选择遥测事件。
+> 测量 Claude Code 插件的 token 成本，找到其使用情况显示的位置，并为组织范围的插件问题选择遥测事件。
 
 启用插件的每个会话都会在 Claude 的上下文中包含其 skills、agents 和 commands 的名称和描述，这些令牌会计入用户的使用情况，无论插件是否被使用。本页面展示了如何查看插件的这个数字、如果你维护插件如何减少它，以及使用情况在哪里显示，以便你可以判断插件是否仍在被使用。
 
@@ -41,6 +49,9 @@ Component inventory
   MCP servers (1)  formatter-tools  (tool schemas resolved at runtime; not counted)
   LSP servers (0)
 
+Permissions
+  Hook PostToolUse: ${CLAUDE_PLUGIN_ROOT}/scripts/format.sh
+
 Projected token cost
   Always-on:   ~146 tok   added to every session
 
@@ -55,7 +66,7 @@ Per-component (rounded)
   Token counts are estimates and may differ from actual usage.
 ```
 
-输出的每个部分回答了一个不同的问题：
+输出中的以下部分可帮助您测量成本：
 
 * **Component inventory**：Claude Code 在插件中找到的内容。Commands 与 skills 一起计数，所以 `format-all` 出现在 `Skills` 下。Hooks 和 MCP 服务器没有成本估计和每个组件行；要查看插件的 MCP 工具添加的内容，请在启用插件的会话中运行 `/context`，并阅读 `MCP tools` 类别。
 * **Always-on**：插件的 skills、agents 和 commands 的名称和描述添加到启用插件的每个会话中的令牌，无论是否有任何东西运行。这是每个用户携带的数字，也是要减少的数字。
@@ -65,12 +76,12 @@ Per-component (rounded)
 
 如果你维护插件，这些更改会减少它添加到每个会话的内容。如果你只是使用它，你的选择是禁用或卸载它；请参阅[管理已安装的插件](https://code.claude.com/docs/zh-CN/plugins/install.md#manage-installed-plugins)。
 
-always-on 数字计算每个组件的名称加上其 `description` 和 `when_to_use` frontmatter。要降低它：
+always-on 数字计算每个组件的名称加上其 `description` 和 `when_to_use` frontmatter。您可以通过以下方式降低它：
 
 * 缩短 skill 和 agent 描述。
 * 分割大型插件，以便用户只安装他们需要的组件。
 
-skill 的描述也是 Claude 匹配请求的内容，所以较短的描述可以阻止 skill 触发。修剪描述后，使用 eval 套件中的[`tool_used: Skill` grader](https://code.claude.com/docs/zh-CN/plugin-evals#create-your-first-eval-suite)检查触发。
+skill 的描述也是 Claude 用来匹配请求的内容，所以较短的描述可能导致 skill 无法触发。修剪描述后，使用 eval 套件中的 [`tool_used: Skill` 评分器](https://code.claude.com/docs/zh-CN/plugin-evals#write-a-case-manually)检查触发情况。
 
 有关每个组件类型的贡献，请参阅[插件组件](https://code.claude.com/docs/zh-CN/plugins/components.md)。
 
@@ -92,17 +103,18 @@ Claude Code 不会向其作者报告插件的使用情况。使用情况记录�
 
 ### `/plugin` 中最近未使用
 
-在 `/plugin` 的**Installed**选项卡上，用户从市场安装的插件在至少 14 天和 10 个会话未使用后，会移到**Not used recently**标题下。插件的详细信息也显示一个 `Last used:` 行。有关用户对该标题和行的处理，请参阅[查找你不再使用的插件](https://code.claude.com/docs/zh-CN/plugins/install.md#find-plugins-you-no-longer-use)。
+在 `/plugin` 的 **Installed** 选项卡上，用户安装的已启用市场插件在至少 14 天且 10 个会话未使用后，会移到 **Not used recently** 标题下。插件的详细信息中也会显示上次使用时间。
 
 **Not used recently**标题永远不会出现在：
 
 * 使用 `--plugin-dir` 加载或从 skills 目录加载的插件
 * 通过托管设置启用或从[种子目录](https://code.claude.com/docs/zh-CN/plugins/org.md#seed-containers-and-ci)挂载的插件
 * 包含主题、输出样式、监视器或工作流的插件，因为这些在没有跟踪调用的情况下使用
+* 用户标记为收藏的插件
 
 插件的[语言服务器](https://code.claude.com/docs/zh-CN/plugins/components.md#lsp-servers)在传递诊断或回答代码导航请求时计为已使用，所以一个 LSP 插件，其服务器在你的会话中处于活动状态，不会被列为未使用。
 
-当用户的组织设置[`strictKnownMarketplaces`](https://code.claude.com/docs/zh-CN/plugins/org#restrict-what-users-can-install)时，标题和 `Last used:` 行都不会出现。
+当用户的组织设置了 [`strictKnownMarketplaces`](https://code.claude.com/docs/zh-CN/plugins/org#restrict-what-users-can-install) 时，该标题和上次使用时间都不会出现。
 
 ### 查找永远不运行的 skills
 
@@ -112,7 +124,7 @@ Claude Code 不会向其作者报告插件的使用情况。使用情况记录�
 
 ### `/doctor` 中未使用的插件
 
-`/doctor` 检查列出每个用户安装的 skill、MCP 服务器和插件，并建议禁用未使用的插件。请参阅[命令参考中的 `/doctor`](https://code.claude.com/docs/zh-CN/commands#all-commands)。
+`/doctor` 检查列出每个用户安装的 skill、MCP 服务器和插件，并建议禁用其中未使用的项目。请参阅[命令参考中的 `/doctor`](https://code.claude.com/docs/zh-CN/commands#all-commands)。
 
 ### `/usage` 中的使用情况份额
 
@@ -137,9 +149,9 @@ Claude Code 不会向其作者报告插件的使用情况。使用情况记录�
 | 插件的 hooks 报告什么 | [`claude_code.hook_plugin_metrics`](https://code.claude.com/docs/zh-CN/monitoring-usage#hook-plugin-metrics-event)，仅为官方市场插件中的 hooks 发出 |
 | 插件在 API 支出中的成本 | [成本计数器](https://code.claude.com/docs/zh-CN/monitoring-usage.md#cost-counter)上的 `plugin.name` 和 `marketplace.name`，在活跃 skill 或 subagent 属于插件时设置 |
 
-### 后端中的编辑插件名称
+### 后端中的脱敏插件名称
 
-来自官方市场的插件将其插件名称和市场名称逐字报告到你的后端。所有其他插件的名称默认被编辑或省略，包括来自你组织自己市场的插件。插件的[信任等级](https://code.claude.com/docs/zh-CN/plugins/security.md#find-plugins-in-telemetry)决定了哪个。
+来自官方市场的插件将其插件名称和市场名称逐字报告到您的后端。在插件和 skill 事件上，所有其他插件的名称默认被脱敏或省略，包括来自您组织自己市场的插件。插件的[信任等级](https://code.claude.com/docs/zh-CN/plugins/security.md#find-plugins-in-telemetry)决定是哪一种。
 
 要在某些事件上获取真实名称，请在导出遥测的机器上将[`OTEL_LOG_TOOL_DETAILS`](https://code.claude.com/docs/zh-CN/monitoring-usage#common-configuration-variables)环境变量设置为 `1`，例如在配置导出器的同一[托管设置](https://code.claude.com/docs/zh-CN/monitoring-usage.md#administrator-configuration)的 `env` 块中：
 
@@ -147,7 +159,7 @@ Claude Code 不会向其作者报告插件的使用情况。使用情况记录�
 | :- | :- | :- |
 | `plugin_loaded` | `plugin.name` 和 `marketplace.name` 是字符串 `third-party` | 真实名称 |
 | `plugin_installed`、`skill_activated` | `plugin.name` 和 `marketplace.name` 被省略；在 `skill_activated` 上，`skill.name` 是 `custom_skill` | 真实名称 |
-| 成本计数器 | `plugin.name` 是 `third-party`；`marketplace.name` 不存在 | 真实 `plugin.name`；`marketplace.name` 仍然不存在 |
+| 成本计数器 | `plugin.name` 是 `third-party` 或[真实名称](https://code.claude.com/docs/zh-CN/monitoring-usage.md#cost-counter)；`marketplace.name` 不存在 | 真实 `plugin.name`；`marketplace.name` 仍然不存在 |
 
 在 `plugin_loaded` 上，`plugin_id_hash` 仍然默认识别每个插件，所以你可以计算不同的第三方插件。
 
@@ -165,5 +177,5 @@ Claude Code 不会向其作者报告插件的使用情况。使用情况记录�
 
 * [使用 evals 测试插件](https://code.claude.com/docs/zh-CN/plugin-evals.md)：测量插件引导 Claude 的可靠性，而不仅仅是它的成本
 * [降低 always-on 数字](#lower-the-always-on-figure)：在插件中更改什么以减少其每轮成本
-* [插件安全和信任](https://code.claude.com/docs/zh-CN/plugins/security.md#find-plugins-in-telemetry)：哪些遥测字段携带插件名称以及何时被编辑
+* [插件安全和信任](https://code.claude.com/docs/zh-CN/plugins/security.md#find-plugins-in-telemetry)：哪些遥测字段携带插件名称以及何时被脱敏
 * [监视使用情况](https://code.claude.com/docs/zh-CN/monitoring-usage.md)：完整的 OpenTelemetry 事件参考

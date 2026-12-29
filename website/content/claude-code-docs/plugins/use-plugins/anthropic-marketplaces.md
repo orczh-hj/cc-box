@@ -1,14 +1,20 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
 
 # Anthropic 的插件市场
 
-> Anthropic 为 Claude Code 提供的官方和社区插件市场：它们的名称、仓库、如何添加每个市场，以及在哪里浏览它们的插件。
+> 获取 Anthropic 为 Claude Code 提供的官方插件市场，浏览其中的插件，并从已弃用的市场迁移。
 
-Anthropic 为 Claude Code 发布了两个通用插件市场：[官方](https://github.com/anthropics/claude-plugins-official)和[社区](https://github.com/anthropics/claude-plugins-community)。每个都是其自己的 GitHub 仓库中的插件目录。当您在 Claude Code 会话中从其中一个安装插件时，需要在 `@` 后面输入市场的名称，如 `/plugin install commit-commands@claude-plugins-official`。
-
-使用此页面来区分这两个市场，并找到检查官方市场是否包含给定插件的位置。
+Anthropic 为 Claude Code 提供的官方插件市场是 [`anthropics/claude-plugins-official`](https://github.com/anthropics/claude-plugins-official) GitHub 仓库中的插件目录。当您在 Claude Code 会话中从该市场安装插件时，需要在 `@` 后面输入市场的名称，如 `/plugin install commit-commands@claude-plugins-official`。
 
 > [!NOTE]
 >
@@ -19,23 +25,26 @@ Anthropic 为 Claude Code 发布了两个通用插件市场：[官方](https://g
 
 转到你需要的页面部分：
 
-* 要按仓库、市场名称和获取方式来区分这两个市场，请参阅 [Anthropic 的插件市场](#anthropic’s-marketplaces)。
+* 要继续使用社区市场中的插件，请参阅[已弃用的 `claude-community` 市场](#add-the-community-marketplace)。
 * 要在官方市场中查找插件，请参阅[在官方市场中查找插件](#find-plugins-in-the-official-marketplace)。
 
 ## Anthropic 的插件市场
 
-市场是一个插件目录，由仓库在其 `.claude-plugin/marketplace.json` 文件中定义。官方市场和社区市场各自来自自己的 GitHub 仓库。Anthropic 还发布主题特定的市场，例如 `anthropics/skills` 和 `anthropics/knowledge-work-plugins`，您可以在 Claude Code 会话中使用 `/plugin marketplace add <owner>/<repo>` 添加。
+市场是一个插件目录，由仓库在其 `.claude-plugin/marketplace.json` 文件中定义。除官方的 `claude-plugins-official` 市场外，Anthropic 还发布主题特定的市场，例如 `anthropics/skills` 和 `anthropics/knowledge-work-plugins`，您可以在 Claude Code 会话中使用 `/plugin marketplace add <owner>/<repo>` 添加。
 
-此表给出了每个市场的存储库和市场名称，这是你从该市场安装插件时在 `@` 后面输入的内容。社区市场的名称是 `claude-community`，而不是其存储库名称。
+Claude Code 会在您首次启动交互式终端会话时添加官方市场，除非[托管策略](https://code.claude.com/docs/zh-CN/plugins/org.md#allow-the-official-marketplace-and-your-own)或 `CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL` 变量阻止了它。如果缺少官方市场，请参阅[市场 `claude-plugins-official` 未找到](https://code.claude.com/docs/zh-CN/plugins/troubleshooting#marketplace-claude-plugins-official-not-found)。
 
-| | 官方 | 社区 |
-| :- | :- | :- |
-| 仓库 | [`anthropics/claude-plugins-official`](https://github.com/anthropics/claude-plugins-official) | [`anthropics/claude-plugins-community`](https://github.com/anthropics/claude-plugins-community) |
-| 市场名称 | `claude-plugins-official` | `claude-community` |
-| 其中包含的内容 | Anthropic 维护的插件，加上来自合作伙伴和其他作者的插件 | 第三方插件，由其作者提交给 Anthropic |
-| 获取方式 | Claude Code 在您首次启动交互式终端会话时添加它，除非[托管策略](https://code.claude.com/docs/zh-CN/plugins/org.md#allow-the-official-marketplace-and-your-own)或 `CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL` 阻止它。如果缺少，请参阅[市场 `claude-plugins-official` 未找到](https://code.claude.com/docs/zh-CN/plugins/troubleshooting#marketplace-claude-plugins-official-not-found) | 您在 Claude Code 会话中使用 `/plugin marketplace add anthropics/claude-plugins-community` 添加它 |
+### 已弃用的 `claude-community` 市场
 
-如果你编写了插件并希望其他人安装它，请参阅[发布插件](https://code.claude.com/docs/zh-CN/plugins/publish.md)，其中涵盖了你自己的市场和提交到 Anthropic 的目录。
+社区市场，即 [`anthropics/claude-plugins-community`](https://github.com/anthropics/claude-plugins-community) 中的 `claude-community`，已弃用，您从中安装的插件可能会停止加载。
+
+如果您[使用 claude.ai 账户登录 Claude Code](https://code.claude.com/docs/zh-CN/plugins/loading.md#sign-in-requirements-for-terminal-sync)，请切换到该插件在 claude.ai 上的副本以继续使用它：
+
+1. 在 [claude.ai/plugins](https://claude.ai/plugins) 将该插件添加到您的账户，然后重新启动 Claude Code，它会[在后台下载该插件](https://code.claude.com/docs/zh-CN/plugins/loading.md#sync-timing-in-terminal-sessions)。
+2. 要确认下载，请在 shell 中运行 `claude plugin list`，并在 `Synced from claude.ai` 下查找 `<plugin>@synced`。在您禁用社区副本之前，它可能显示为未加载。
+3. 在 shell 中运行 `claude plugin disable <plugin>@claude-community`，以便您的下一个会话[加载 claude.ai 副本](https://code.claude.com/docs/zh-CN/plugins/loading.md#name-conflicts)。对于在项目作用域安装的插件，请在该项目中使用 `--scope local` 运行该命令，以便仅为您自己禁用它。
+
+如果您使用其他方式登录，或者该插件不在 claude.ai 上或未同步，请在[官方市场](#find-plugins-in-the-official-marketplace)或[其作者的市场](#third-party-marketplaces)中查找它。安装后，使用第 3 步中的命令禁用社区副本。
 
 ### 已弃用的 `claude-code-plugins` 市场
 
@@ -61,21 +70,13 @@ Anthropic 为 Claude Code 发布了两个通用插件市场：[官方](https://g
 你可以在 Claude Code、网络或 GitHub 上搜索 Anthropic 的市场中的插件：
 
 * **在 Claude Code 中，通过浏览**：在交互式会话中运行 `/plugin`。其 **Discover** 选项卡列出了你的市场中的插件。
-* **在 Claude Code 中，按名称**：在会话中运行 `/plugin install <name>`，它会在你的市场中查找该名称。如果插件在其中一个中，其详细信息会在 `/plugin` 面板中打开，在你选择[安装范围](https://code.claude.com/docs/zh-CN/plugins/install.md#install-a-plugin)并在那里确认之前，不会安装任何内容。如果不在，你会看到 `Plugin "<name>" not found in any marketplace`。
+* **在 Claude Code 中，按名称**：在会话中运行 `/plugin install <name>`，它会在您的市场中查找该名称。如果插件在其中某个市场中，则会在 `/plugin` 面板中[打开其详细信息](https://code.claude.com/docs/zh-CN/plugins/install.md#install-a-plugin)。如果不在，您会看到 `Plugin "<name>" not found in any marketplace`。
 * **在网络上**：在 [Claude Marketplace](https://claude.com/marketplace/plugins) 上搜索完整目录，它显示安装计数并标记一些插件为 **Anthropic verified**。
 * **在 GitHub 上**：打开市场存储库中的 `.claude-plugin/marketplace.json`，例如 [`anthropics/claude-plugins-official`](https://github.com/anthropics/claude-plugins-official)。该文件就是目录本身。
 
 Anthropic 的目录与这些市场分开。该目录是 claude.ai 上的目录。你从 claude.ai 上的目录添加的插件通过[账户同步](https://code.claude.com/docs/zh-CN/plugins/loading.md#synced-plugins)到达 Claude Code。要在那里列出你自己的插件，请参阅[提交到 Anthropic 的目录](https://code.claude.com/docs/zh-CN/plugins/publish.md#submit-to-anthropics-directory)。
 
 要从桌面应用或脚本安装，或查看云会话加载的内容，请参阅[安装插件](https://code.claude.com/docs/zh-CN/plugins/install.md)。
-
-### 添加社区市场
-
-社区市场在您添加之前不会注册。在 Claude Code 会话中运行 `/plugin marketplace add anthropics/claude-plugins-community`，然后使用 `@claude-community` 后缀安装。
-
-如果 `claude-plugins-official` 不在 `/plugin` 的 **Marketplaces** 选项卡上，用 `/plugin marketplace add anthropics/claude-plugins-official` 以相同的方式添加它。
-
-对于 `not found` 错误和无法添加的市场，请参阅[插件故障排除](https://code.claude.com/docs/zh-CN/plugins/troubleshooting.md#install-a-plugin)。
 
 ## 第三方市场
 

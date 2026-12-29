@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -8,7 +16,7 @@
 
 mod 通过元素来绘制界面：文本、框、按钮、输入框，以及几个可为您格式化内容的元素。本页的示例展示了绘制各元素的代码，其中大多数还附有结果在终端窗格中的截图，方便您根据外观来挑选元素。
 
-要了解绘制的工作原理，请从[在界面中绘制](https://code.claude.com/docs/zh-CN/plugins/mods/interface.md)开始。有关主要 props 以及哪些应用会绘制各个元素，请参阅[元素参考](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md#elements)。[类型声明](https://code.claude.com/docs/zh-CN/plugins/mods/create.md#get-the-types-for-your-build)列出了所有 props。
+要了解绘制的工作原理，请从[在界面中绘制](https://code.claude.com/docs/zh-CN/plugins/mods/interface.md)开始。有关哪些应用会绘制各个元素，请参阅[用元素构建树](https://code.claude.com/docs/zh-CN/plugins/mods/interface.md#build-a-tree-from-elements)。[类型声明](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md#look-up)列出了所有 prop。
 
 ## 试用示例
 
@@ -86,7 +94,7 @@ claude --plugin-dir ./gallery
 
 **3. 替换为示例**
 
-从本页复制一个示例。在 `register.js` 中，将其粘贴以替换 `Text({ children: ['Plain text'] })`，使其位于 `return` 之后，然后保存文件。每次保存时 Claude Code 都会重新加载该模块，因此再次运行 `/gallery` 即可查看新示例。
+从本页复制一个示例。在 `register.js` 中，将其粘贴以替换 `Text({ children: ['Plain text'] })`，使其位于 `return` 关键字之后，然后保存文件。再次运行 `/gallery` 即可查看新示例。
 
 ## 选择元素
 
@@ -285,7 +293,7 @@ Input({
 
 终端和桌面应用会绘制多行。在 VS Code 扩展中，输入框只容纳一行。`rows` 需要 Claude Code v2.1.301 或更高版本。在更早的版本中，输入框只容纳一行。
 
-即使输入框为空，它也会占据您设置的行数，最多不超过其所在窗格或区域的高度。输入框获得焦点时，更长的文本会在输入框内滚动。
+输入框会占据您设置的行数，最多不超过其所在窗格或区域的高度。输入框获得焦点时，更长的文本会在输入框内滚动。
 
 * 在终端中，Enter 仍然用于提交。在终端中，用户可以先键入反斜杠再按 Enter 来换行，或者在[终端模拟器支持的情况下](https://code.claude.com/docs/zh-CN/terminal-config.md#enter-multiline-prompts)按 Shift+Enter。这些按键与提示词输入框中的按键相同。
 * 在终端中，上方向键和下方向键用于在输入框的各行之间移动。在第一行和最后一行时，它们会移动到前一个或后一个控件。
@@ -363,7 +371,7 @@ Svg({
 
 ### `Image` 和 `Client`
 
-另有两个元素在此没有示例。`Image` 在终端中绘制 PNG 或原始像素。`Client` 是由您的另一个文件负责绘制的区域，用于动画和指针输入。[元素参考](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md#elements)列出了它们的 props。
+`Image` 在终端和 Desktop 应用中绘制 PNG 或原始像素。`Client` 是由您的另一个文件负责绘制的区域，用于动画和指针输入。[类型声明](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md#look-up)列出了它们的 prop。
 
 在以下终端中，`Image` 会绘制为图片：
 
@@ -377,7 +385,7 @@ Svg({
 * **tmux**：运行于 tmux 内、但未满足某项[在 tmux 中绘制的要求](#draw-an-image-inside-tmux)的会话。
 * **后台会话**：每个[后台会话](https://code.claude.com/docs/zh-CN/agent-view.md)，无论从哪个终端连接。
 * **iTerm2 未使用全屏渲染**：在 iTerm2 中，图片仅在[全屏渲染](https://code.claude.com/docs/zh-CN/fullscreen.md)下绘制，并且在 [`CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT`](https://code.claude.com/docs/zh-CN/env-vars) 设置为 `1` 时不会绘制。要看到图片，请在 Claude Code 输入框中运行 `/tui fullscreen`，并保持该变量未设置。
-* **iTerm2 或 tmux 中的文件路径来源**：在 iTerm2 中以及在 tmux 内，`source` 指定 `file` 的 `Image` 会显示 `alt` 文本而不是图片。如果您的 mod 有 iTerm2 或 tmux 用户，请在 `source.png` 或 `source.rgba` 中以 base64 形式传递图片，而不是在 `source.file` 中以路径形式传递。
+* **iTerm2、tmux 或 Desktop 应用中的文件路径来源**：在 `source.file` 中指定路径的 `Image` 会显示 `alt` 文本。要在这些环境中显示图片，请在 `source.png` 或 `source.rgba` 中以 base64 形式传递图片。
 
 如果您的 mod 的用户在能够绘制使用 Unicode 占位符的 kitty 图形协议图像的终端中看到了暗色文本，可以将 [`CLAUDE_CODE_FORCE_TERMINAL_IMAGES`](https://code.claude.com/docs/zh-CN/env-vars) 设置为 `1`。不应在以下情况下设置该变量：在 GNU screen 内、在低于 3.3 版本的 tmux 内、在 tmux 弹出窗口中，或在 tmux 的 `allow-passthrough` 关闭时。在这些情况下，用户看不到图片，并且 `alt` 文本的位置会显示一个方框。
 
@@ -416,4 +424,4 @@ tmux set -g focus-events on
 
 * [在界面中绘制](https://code.claude.com/docs/zh-CN/plugins/mods/interface.md)：逐步构建一个带标签页的窗格
 * [测试绘制结果](https://code.claude.com/docs/zh-CN/plugins/mods/test.md#test-a-drawing)：在测试中按下您的按钮
-* [元素参考](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md#elements)：每个元素的主要 props 以及绘制它的应用
+* [元素参考](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md#elements)：边框样式以及 VS Code 扩展会忽略的 prop

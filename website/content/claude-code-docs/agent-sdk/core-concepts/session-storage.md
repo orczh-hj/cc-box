@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -93,7 +101,7 @@ class SessionSummaryEntry(TypedDict):
 | 方法 | 必需 | 调用时机 |
 | :- | :- | :- |
 | `append` | 是 | 在每批记录条目本地写入后。条目是 JSON 安全的对象，本地 JSONL 中每行一个。 |
-| `load` | 是 | 在子进程生成之前，当设置 `resume` 时，以及在列表从 `listSessionSummaries` 回退时每个会话一次。如果会话未知，返回 `null`。 |
+| `load` | 是 | 在子进程生成之前，当设置 `resume` 或 `continue: true` 解析到最新的存储会话时，以及在列表从 `listSessionSummaries` 回退时每个会话一次。如果会话未知，返回 `null`。 |
 | `listSessions` | 否 | 由 `listSessions({ sessionStore })` 和 `query()`/`startup()` 与 `continue: true` 调用。如果未定义，`continue: true` 会抛出异常，`listSessions({ sessionStore })` 会抛出异常，除非实现了 `listSessionSummaries`。 |
 | `listSessionSummaries` | 否 | 由 `listSessions({ sessionStore })` 在一次调用中读取所有会话的元数据。在 `append` 中维护摘要。如果未定义，列表会回退到 `listSessions` 加上每个会话的 `load`。 |
 | `delete` | 否 | 由 `deleteSession({ sessionStore })` 调用。删除主键（无 `subpath`）必须级联到该会话的所有子键，并且还要删除会话的摘要条目，以便删除的会话停止出现在 `listSessionSummaries` 中。如果未定义，删除是无操作的，这适合仅追加的后端。 |
@@ -206,8 +214,15 @@ import { query } from "@anthropic-ai/claude-agent-sdk";
 import { S3Client } from "@aws-sdk/client-s3";
 import { S3SessionStore } from "./S3SessionStore"; // copied from examples/session-stores/s3
 
+const bucket = process.env.TRANSCRIPT_BUCKET;
+if (!bucket) {
+  throw new Error(
+    "Set the TRANSCRIPT_BUCKET environment variable to the name of an S3 bucket your AWS account owns"
+  );
+}
+
 const store = new S3SessionStore({
-  bucket: "my-claude-sessions",
+  bucket,
   prefix: "transcripts",
   client: new S3Client({ region: "us-east-1" }),
 });
@@ -221,7 +236,7 @@ for await (const message of query({
   }
 }
 
-// Later, possibly on a different host:
+// 稍后，可能在另一台主机上：
 for await (const message of query({
   prompt: "Continue where we left off",
   options: { sessionStore: store, resume: "previous-session-id" },
@@ -234,7 +249,9 @@ for await (const message of query({
 
 两个 SDK 都附带一个一致性套件，该套件断言 `append`、`load` 和可选方法必须满足的行为契约。当未实现这些方法时，可选方法的测试会自动跳过。
 
-在 TypeScript 中，从示例目录将 [`shared/conformance.ts`](https://github.com/anthropics/claude-agent-sdk-typescript/blob/main/examples/session-stores/shared/conformance.ts) 复制到您的测试套件中。在 Python 中，该套件在包中提供。要使用 pytest 运行它（pytest 不是 SDK 依赖项），请先安装 pytest：
+要运行 TypeScript 套件，请从 `@anthropic-ai/claude-agent-sdk/testing` 导入 `runSessionStoreConformance` 函数。在测试文件中以 `runSessionStoreConformance(() => new MyStore(), { test })` 的形式调用它。第一个参数返回一个空存储，`test` 函数来自您的测试运行器。需要 Agent SDK v0.3.345 或更高版本。
+
+要使用 pytest 运行 Python 套件，请先安装 pytest：
 
 ```bash theme={null}
 pip install pytest
@@ -267,7 +284,7 @@ Claude Code 子进程始终首先将每批会话记录条目写入本地磁盘�
 
 如果您将 `CLAUDE_CONFIG_DIR` 设置为临时目录，并通过 [claude.ai 登录](https://code.claude.com/docs/zh-CN/authentication.md#credential-management)或用户 `settings.json` 中的 [`apiKeyHelper`](https://code.claude.com/docs/zh-CN/settings-reference#apikeyhelper) 进行登录，运行将失败并显示 `Not logged in`。要对运行进行身份验证，请设置长期令牌、设置 API 密钥或复制您的配置文件：
 
-* **长期令牌**：如果您使用自己的 Claude 订阅亲自运行 Agent，请在 `env` 中将 `CLAUDE_CODE_OAUTH_TOKEN` 设置为通过 [`claude setup-token`](https://code.claude.com/docs/zh-CN/authentication#generate-a-long-lived-token) 获取的令牌。该令牌只能用于发出模型请求，因此您的 [claude.ai 连接器](https://code.claude.com/docs/zh-CN/mcp.md#use-mcp-servers-from-claude-ai)在该运行中不可用。
+* **长期令牌**：如果您使用自己的 Claude 订阅亲自运行 Agent，请在 `env` 中将 `CLAUDE_CODE_OAUTH_TOKEN` 设置为通过 [`claude setup-token`](https://code.claude.com/docs/zh-CN/authentication#generate-a-long-lived-token) 获取的令牌。
 * **API 密钥**：在 `env` 中设置 `ANTHROPIC_API_KEY`。
 * **配置文件**：如果您通过常用配置目录中的文件登录，例如 OAuth 凭据或用户 `settings.json` 中的 `apiKeyHelper`，请将这些文件复制到临时目录中。
 
@@ -298,9 +315,9 @@ SDK 还使用来自您真实配置目录的文件为临时目录提供种子。�
 
 ### 镜像写入是尽力而为的
 
-如果 `append()` 拒绝，SDK 会以短退避重试该批次最多两次，总共最多三次尝试。超时的调用不会重试，因为原始调用可能仍然会成功。如果批次仍然失败，SDK 记录错误，向迭代器发出 `{ type: "system", subtype: "mirror_error" }` 消息，丢弃批次，并继续查询。因为重试的批次可以重新传递已经成功的条目，请在您的 `append()` 实现中按 `entry.uuid` 进行去重。
+如果 `append()` 拒绝，SDK 会以短退避重试该批次最多两次，总共最多三次尝试。超时的调用不会重试，因为原始调用可能仍然会成功。因为重试的批次可以重新传递已经成功的条目，请在您的 `append()` 实现中按 `entry.uuid` 进行去重，并保留所有没有 `uuid` 的条目。
 
-存储中断不会中断 Agent，因为子进程首先在本地写入。如果您需要检测存储数据丢失，请监视 `mirror_error`。在[从存储恢复](#resume-from-the-store)的运行上，丢弃的批次在运行结束后没有幸存的副本。
+如果批次仍然失败，SDK 记录错误，向迭代器发出 `{ type: "system", subtype: "mirror_error" }` 消息，丢弃批次，并继续查询。存储中断不会中断 Agent，因为子进程首先在本地写入。请监视 `mirror_error` 以检测存储数据丢失。在[从存储恢复](#resume-from-the-store)的运行上，丢弃的批次在运行结束后没有幸存的副本。
 
 ### `getSessionMessages` 返回后压缩链
 

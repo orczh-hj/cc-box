@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -8,7 +16,7 @@
 
 > [!NOTE]
 >
-> 自托管环境在 Team 和 Enterprise 计划上处于公开测试阶段；[可用性和限制](https://code.claude.com/docs/zh-CN/self-hosted-environments#availability-and-limitations)涵盖了启用路径。本页面让您的第一个会话运行；有关它们是什么，请参阅[自托管环境](https://code.claude.com/docs/zh-CN/self-hosted-environments)，有关强化和部队配方，请参阅[部署到生产环境](https://code.claude.com/docs/zh-CN/self-hosted-environments-deploy.md)。
+> 自托管环境在 Team 和 Enterprise 计划上处于公开测试阶段；[可用性和限制](https://code.claude.com/docs/zh-CN/self-hosted-environments#availability-and-limitations)涵盖了启用路径。本页面让您的第一个会话运行；有关它们是什么，请参阅[自托管环境](https://code.claude.com/docs/zh-CN/self-hosted-environments)，有关强化和机群部署方案，请参阅[部署到生产环境](https://code.claude.com/docs/zh-CN/self-hosted-environments-deploy.md)。
 
 [自托管环境](https://code.claude.com/docs/zh-CN/self-hosted-environments)在您的组织运营的基础设施上运行 Claude Code [云会话](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md)，由您部署的运行器进程执行。本快速入门建立您的第一个环境，这是最小的可行配置：一个主机上的一个运行器，运行一个测试会话。有两个步骤：[创建环境、启动运行器并将会话路由到该环境](#set-up-an-environment-and-runner)，然后[从您的终端向该会话发送后续消息](#send-a-follow-up-message-to-a-running-session)。您将在两个界面之间切换：claude.ai 用于创建环境、检查其状态和路由会话，以及主机上的终端用于运行器执行的所有操作。
 
@@ -20,8 +28,8 @@
 
 claude.ai 端需要：
 
-* **Allow self-hosted environments** 由[所有者](https://code.claude.com/docs/zh-CN/cloud-environments.md#organization-shared-environments)在[**Cloud environments** 管理页面](https://claude.ai/admin-settings/cloud-environments)上启用；在启用之前，**New** 按钮不会出现。如果您不拥有该角色，拥有该角色的人可以创建环境并将其密钥交给您；本页面上的运行器和终端步骤不需要 claude.ai 角色，当步骤在管理 UI 中检查状态时，运行器自己的日志行会给您相同的信号。
-* 由所有者启用的 [GitHub 连接器](https://claude.ai/admin-settings/connectors)，以及每位开发人员自己的 [GitHub 连接](https://code.claude.com/docs/zh-CN/web-quickstart.md#connect-github)，以便他们在启动会话时可以选择 github.com 仓库。
+* **Allow self-hosted environments** 由 [Owner](https://code.claude.com/docs/zh-CN/cloud-environments.md#organization-shared-environments) 在[**Cloud environments** 管理页面](https://claude.ai/admin-settings/cloud-environments)上启用；在启用之前，**New** 按钮不会出现。如果您不拥有该角色，拥有该角色的人可以创建环境并将其密钥交给您；本页面上的运行器和终端步骤不需要 claude.ai 角色，当步骤在管理 UI 中检查状态时，运行器自己的日志行会给您相同的信号。
+* 由 Owner 启用的 [GitHub 连接器](https://claude.ai/admin-settings/connectors)，以及每位开发人员自己的 [GitHub 连接](https://code.claude.com/docs/zh-CN/web-quickstart.md#connect-github)，以便他们在启动会话时可以选择 github.com 仓库。
 
 ### 主机和网络
 
@@ -35,7 +43,9 @@ claude.ai 端需要：
 
 在启动之前在主机上安装：
 
-* **Claude Code v2.1.224 或更高版本**，使用任何[标准安装方法](https://code.claude.com/docs/zh-CN/setup.md)。运行器是标准 `claude` 二进制文件的一部分，较早的版本不识别 `self-hosted-runner` 子命令。为 Claude Tag 会话提供服务的运行器需要 v2.1.229 或更高版本，并且其 `PATH` 上需要有 `python3`，因为[控制平面提供的 hook](https://code.claude.com/docs/zh-CN/self-hosted-environments-configuration.md#how-each-session’s-config-is-assembled) 会为这些会话运行 `python3`。要固定您的主机集群运行的确切版本，请参阅[安装特定版本](https://code.claude.com/docs/zh-CN/setup.md#install-a-specific-version)。对于容器镜像，请参阅[部署到生产环境](https://code.claude.com/docs/zh-CN/self-hosted-environments-deploy.md#build-the-runner-image)中的 Dockerfile。
+* **Claude Code v2.1.224 或更高版本**，使用任何[标准安装方法](https://code.claude.com/docs/zh-CN/setup.md)。运行器是标准 `claude` 二进制文件的一部分，较早的版本不识别 `self-hosted-runner` 子命令。为 Claude Tag 会话提供服务的运行器需要 v2.1.229 或更高版本，并且其 `PATH` 上需要有 `python3`，因为[控制平面提供的 hook](https://code.claude.com/docs/zh-CN/self-hosted-environments-configuration.md#how-each-session’s-config-is-assembled) 会为这些会话运行 `python3`。
+
+  要固定您的主机集群运行的确切版本，请参阅[固定版本](https://code.claude.com/docs/zh-CN/self-hosted-environments-deploy.md#pin-the-version)。对于容器镜像，请参阅[部署到生产环境](https://code.claude.com/docs/zh-CN/self-hosted-environments-deploy.md#build-the-runner-image)中的 Dockerfile。
 * **Git 2.24 或更高版本**。部署页面上的某些 git 选项需要更高版本；[配置 git](https://code.claude.com/docs/zh-CN/self-hosted-environments-deploy.md#configure-git)说明了每个下限。
 
 确认主机已准备好：
@@ -48,13 +58,13 @@ claude self-hosted-runner --help
 
 ## 设置环境和运行器
 
-使用[引导式设置](#run-the-guided-setup)或[手动步骤](#set-up-manually)。引导式设置只需一条命令，它会启动一个交互式 Claude Code 会话，并引导您完成其余步骤。在无法进行交互式会话的主机上，请改用手动步骤。如果拥有所有者角色的人员已创建环境并将其密钥交给您，也请使用手动步骤，因为引导式设置需要以所有者身份登录。
+使用[引导式设置](#run-the-guided-setup)或[手动步骤](#set-up-manually)。引导式设置只需一条命令，它会启动一个交互式 Claude Code 会话，并引导您完成其余步骤。在无法进行交互式会话的主机上，请改用手动步骤。如果拥有 Owner 角色的人员已创建环境并将其密钥交给您，也请使用手动步骤，因为引导式设置需要以 Owner 身份登录。
 
 ### 运行引导式设置
 
-引导式设置会引导您在管理 UI 中创建环境、使用您保存的密钥文件启动本地运行器、确认运行器已注册，并将速查表写入 `./runner-setup/CHEAT-SHEET.md`。运行之前，请确认您的登录状态和版本：
+引导式设置会引导您在管理 UI 中创建环境、启动本地运行器、确认运行器已注册，并将速查表写入 `./runner-setup/CHEAT-SHEET.md`。运行之前，请确认您的登录状态和版本：
 
-* **登录**：在您已使用拥有所有者角色的帐户通过 `claude auth login` 登录的机器上运行它。如果仅使用 API 密钥或第三方模型提供商，会话虽然会启动，但其组织检查会失败。
+* **登录**：在您已使用拥有 Owner 角色的账户通过 `claude auth login` 登录的机器上运行它。如果仅使用 API 密钥或第三方模型提供商，会话虽然会启动，但其组织检查会失败。
 * **版本**：确认[版本检查](#software-on-the-runner-host)已通过。在 2.1.224 之前的版本上，此设置命令会启动一个 Claude 会话，并将这些词作为提示词，而不是启动引导式设置。
 
 要启动引导式设置，请在 shell 中运行设置子命令并按照提示进行操作：
@@ -63,17 +73,17 @@ claude self-hosted-runner --help
 claude self-hosted-runner setup
 ```
 
-设置本身不会启动测试会话：它会提示您在 claude.ai/code 启动一个。设置的最后一步会停止它所启动的运行器。如果您在该步骤之前退出设置，运行器将继续运行。要在最后一步之后继续，请在 shell 中使用 `./runner-setup/CHEAT-SHEET.md` 中的命令再次启动运行器，然后[将会话路由到环境](#route-a-session)。
+设置的最后一步可能会停止它所启动的运行器。如果您在该步骤之前退出设置，运行器将继续运行。如果设置结束时运行器已停止，请接受设置提出的再次启动运行器的选项。此选项需要 Claude Code v2.1.341 或更高版本。在更早的版本上，请按照 `./runner-setup/CHEAT-SHEET.md` 启动运行器。运行器运行后，请[将会话路由到环境](#route-a-session)。
 
 ### 手动设置
 
-在 claude.ai 上创建环境，从主机上的终端启动运行器，然后返回 claude.ai 确认运行器出现并将会话路由到它。如果拥有所有者角色的人员已创建环境并将其密钥交给您，请从第 2 步开始。
+在 claude.ai 上创建环境，从主机上的终端启动运行器，然后返回 claude.ai 确认运行器出现并将会话路由到它。如果拥有 Owner 角色的人员已创建环境并将其密钥交给您，请从第 2 步开始。
 
 **1. 创建环境**
 
-转到管理设置中的[**Cloud environments** 页面](https://claude.ai/admin-settings/cloud-environments)。在 **Self-hosted environments** 下，选择 **New**，命名环境，然后选择 **Create**。在向导的第二步，选择 **Copy environment key** 以复制环境密钥，管理 UI 将其标记为环境密钥。claude.ai 仅显示一次密钥，您之后无法检索它；它在创建后 365 天过期。环境的 `ccpool_...` ID 在其详细信息对话框中保持可见；您需要它用于[令牌验证](https://code.claude.com/docs/zh-CN/self-hosted-environments-identity.md)中的 `aud` 检查，以及用于从 CI [分派测试会话](https://code.claude.com/docs/zh-CN/self-hosted-environments-testing.md#run-the-test-loop)。
+转到管理设置中的[**Cloud environments** 页面](https://claude.ai/admin-settings/cloud-environments)。在 **Self-hosted environments** 下，选择 **New**，命名环境，然后选择 **Create**。
 
-如果您丢失了密钥或需要轮换它，请从环境的 **Configuration** 选项卡创建新密钥，将新密钥推出到您的运行器，然后撤销旧密钥。持有已撤销密钥的运行器在其下一次经过身份验证的轮询时失败并退出，记录 `poll auth failed`，您的编排器使用新密钥重新启动它们。
+在向导的第二步，选择 **Copy environment key** 以复制环境密钥，管理 UI 将其标记为 environment key。claude.ai 仅显示一次密钥，它在创建后 365 天过期。如果您丢失了密钥，请[替换密钥](#replace-the-environment-secret)。
 
 **2. 启动运行器**
 
@@ -103,11 +113,11 @@ mkdir -p /etc/claude
 claude self-hosted-runner --environment-secret-file '/etc/claude/environment-secret' --base-dir '<writable-dir>'
 ```
 
-运行器向您的环境注册后会记录 `Registered: runner_id=<runner-id>`，然后开始轮询工作。使用此命令启动时，运行器按设计会在服务完一个会话后退出，而不是在每个轮次之后退出。要服务更多会话，请在每次运行器退出时再次启动它。有关何时会发生这种情况以及运行器会记录什么，请参阅[如果运行器退出](#if-the-runner-exits)。
+运行器向您的环境注册后会记录 `Registered: runner_id=<runner-id>`，然后开始轮询工作。使用此命令启动时，运行器会在服务完一个会话后退出，而不是在每个轮次之后退出。要服务更多会话，请在每次运行器退出时再次启动它。有关何时会发生这种情况以及运行器会记录什么，请参阅[如果运行器退出](#if-the-runner-exits)。
 
 **3. 验证运行器出现**
 
-返回[**Cloud environments** 页面](https://claude.ai/admin-settings/cloud-environments)。您的环境状态在运行器启动后几秒内从 **No runners deployed** 更改为 **Healthy**；打开环境并选择 **Activity** 以查看运行器本身。如果您无权访问管理页面，上一步运行器日志中的 `Registered: runner_id=<runner-id>` 行可提供相同的信号。
+返回[**Cloud environments** 页面](https://claude.ai/admin-settings/cloud-environments)。您的环境状态在运行器启动后几秒内从 **No runners deployed** 更改为 **Healthy**。要查看运行器本身，请打开环境的 **Activity** 选项卡并选择 **Runners** 视图。如果您无权访问管理页面，上一步运行器日志中的 `Registered: runner_id=<runner-id>` 行可提供相同的信号。
 
 **4. 将会话路由到环境**
 
@@ -124,6 +134,15 @@ claude self-hosted-runner --environment-secret-file '/etc/claude/environment-sec
   * **完成任一修复后**：再次启动运行器并观察失败的会话，而不是启动新会话。如果该会话已失败多次，请等待几分钟，直到运行器记录 `Picked up session`。
   * **改为使用其他仓库**：[归档](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md#archive-sessions)或[删除](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md#delete-sessions)失败的会话，然后再次启动运行器并启动新会话。否则，运行器可能会拾取失败的会话而不是新会话。
 
+### 替换环境密钥
+
+如果您怀疑环境密钥已泄露、在您丢失该密钥后，或者需要轮换该密钥，请替换它：
+
+* **密钥可能已泄露**：请按照[部署页面中针对疑似泄露的步骤](https://code.claude.com/docs/zh-CN/self-hosted-environments-deploy.md#after-a-suspected-compromise)操作。
+* **您丢失了密钥或计划轮换它**：请让 [Owner](https://code.claude.com/docs/zh-CN/cloud-environments.md#organization-shared-environments) 转到[**Cloud environments** 页面](https://claude.ai/admin-settings/cloud-environments)，打开环境的 **Configuration** 选项卡，然后选择 **Issue new key**。将新密钥推出到您的运行器，然后让 Owner 在同一选项卡上撤销旧密钥。
+
+旧密钥被撤销后，使用旧密钥启动的运行器会在其下一次经过身份验证的轮询时失败并退出，记录 `poll auth failed`。请使用新密钥再次启动它们，或让您的编排器重新启动它们。
+
 ### 如果运行器退出
 
 如果运行器在本快速入门期间退出，请再次启动它。运行器可能会自行退出：
@@ -133,7 +152,7 @@ claude self-hosted-runner --environment-secret-file '/etc/claude/environment-sec
   * **会话启动失败**：[修复原因](#session-doesnt-start)，然后再次启动运行器
 * **失去联系**：日志显示一行包含 `runner record gone server-side` 或 `poll auth failed` 的 `[runner:fatal]`。如果运行器与 Anthropic 失去联系一段时间（例如因为主机休眠），它可能会在下次连接到 Anthropic 时退出。
 
-一个轮次结束并不会结束您的测试会话。第一轮之后，会话仍处于连接状态，运行器也仍在运行，因此您可以[向会话发送后续消息](#send-a-follow-up-message-to-a-running-session)，而无需先重新启动运行器。
+第一轮之后，会话仍处于连接状态，运行器也仍在运行，因此您可以[向会话发送后续消息](#send-a-follow-up-message-to-a-running-session)，而无需先重新启动运行器。
 
 对于生产，在编排器下部署运行器，该编排器在退出时重新启动它，并在运行器启动后立即继续退出时等待更长的时间再重新启动。请参阅[部署到生产环境](https://code.claude.com/docs/zh-CN/self-hosted-environments-deploy.md)和[当运行器退出时](https://code.claude.com/docs/zh-CN/self-hosted-environments-deploy.md#when-the-runner-exits)。
 
@@ -149,6 +168,6 @@ claude -p "your message" --cloud <session-id>
 
 ## 接下来的步骤
 
-* [部署到生产环境](https://code.claude.com/docs/zh-CN/self-hosted-environments-deploy.md)：强化部署、控制出口、配置 git 凭证，并在 Kubernetes 或 Compose 下运行部队
+* [部署到生产环境](https://code.claude.com/docs/zh-CN/self-hosted-environments-deploy.md)：强化部署、控制出口、配置 git 凭证，并在 Kubernetes 或 Compose 下运行机群
 * [自定义会话](https://code.claude.com/docs/zh-CN/self-hosted-environments-configuration.md)：包装脚本、生命周期钩子、按需运行器、MCP 服务器和权限
 * [端到端测试](https://code.claude.com/docs/zh-CN/self-hosted-environments-testing.md)：一个 CI 烟雾测试，分派会话并读取 Claude 的回复

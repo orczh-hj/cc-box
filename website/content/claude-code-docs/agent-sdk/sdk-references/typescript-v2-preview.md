@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -10,9 +18,9 @@
 >
 > V2 session API 不再受支持。TypeScript Agent SDK 0.3.142 移除了 `unstable_v2_createSession`、`unstable_v2_resumeSession`、`unstable_v2_prompt` 以及 `SDKSession` 和 `SDKSessionOptions` 类型。
 >
-> 要迁移，请使用 [`query()` API](https://code.claude.com/docs/zh-CN/agent-sdk/typescript) 和它接受的 [session 选项](https://code.claude.com/docs/zh-CN/agent-sdk/sessions.md)。为多轮对话传递 `AsyncIterable<SDKUserMessage>`，或使用 `options.resume` 继续已保存的会话。如果您在 Agent SDK 0.2.x 或更早版本上维护代码，此页面保留供参考。
+> 要迁移，请使用 [`query()` API](https://code.claude.com/docs/zh-CN/agent-sdk/typescript#query) 和它接受的 [session 选项](https://code.claude.com/docs/zh-CN/agent-sdk/sessions.md)。为多轮对话传递 `AsyncIterable<SDKUserMessage>`，或使用 `options.resume` 继续已保存的会话。如果您在 Agent SDK 0.2.x 或更早版本上维护代码，此页面保留供参考。
 
-V2 是一个实验性的 session API，消除了对异步生成器和 yield 协调的需求。与其在各轮之间管理生成器状态，每一轮都是一个单独的 `send()`/`stream()` 周期。API 表面简化为三个概念：
+V2 曾是一个实验性的 session API，消除了对异步生成器和 yield 协调的需求。与其在各轮之间管理生成器状态，每一轮都是一个单独的 `send()`/`stream()` 周期。API 表面简化为创建会话、发送消息和流式传输响应：
 
 * `createSession()` / `resumeSession()`：启动或继续对话
 * `session.send()`：发送消息
@@ -371,7 +379,7 @@ function unstable_v2_prompt(
 ): Promise<SDKResultMessage>;
 ```
 
-### SDKSession interface
+### SDKSession 接口
 
 ```typescript theme={null}
 interface SDKSession {

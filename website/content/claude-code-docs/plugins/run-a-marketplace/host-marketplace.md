@@ -1,8 +1,16 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
 
-# 托管和维护一个 marketplace
+# 托管和维护市场
 
 > 发布一个插件 marketplace，让用户可以通过它来访问，授予对私有 marketplace 的访问权限，并在推送更新和重命名后不会破坏安装。
 
@@ -14,8 +22,8 @@
 >
 > 这些情况在其他页面上有介绍：
 >
-> * **你还没有编写目录文件**：从 [创建 marketplace](https://code.claude.com/docs/zh-CN/plugins/create-marketplace.md) 开始
-> * **你是一个管理员，需要在你的组织机器上要求、限制或预安装 marketplace**：阅读 [为你的组织管理插件](https://code.claude.com/docs/zh-CN/plugins/org.md)
+> * **您尚未编写目录文件**：请从[创建市场](https://code.claude.com/docs/zh-CN/plugins/create-marketplace.md)开始
+> * **您希望在组织内的各台机器上强制要求、限制或预安装市场**：请阅读[为您的组织管理插件](https://code.claude.com/docs/zh-CN/plugins/org.md)
 
 从 [托管你的 marketplace](#host-your-marketplace) 开始选择一个主机和你的用户运行的命令。在你的第一次发布之前阅读 [保持用户更新](#keep-users-up-to-date)。在你更改插件的 `name` 之前阅读 [重命名或删除插件](#rename-or-remove-a-plugin)。
 
@@ -32,9 +40,7 @@
 
 要固定 GitHub 或 git-URL marketplace 的分支或标签，告诉用户追加 `#<ref>`，如 `your-org/your-marketplace#stable`。[插件命令参考](https://code.claude.com/docs/zh-CN/plugins/cli-reference.md#plugin-marketplace-add) 列出了命令接受的每种形式。
 
-成功添加会打印 `Successfully added marketplace: your-marketplace`。Claude Code 从你的 `marketplace.json` 中的 `name` 字段获取该名称，而不是从仓库名称。
-
-用户随后通过其条目的 `name` 和 marketplace 的 `name` 安装插件，如 `/plugin install code-formatter@your-marketplace`。
+用户通过条目的 `name` 和您的 `marketplace.json` 中的顶层 `name` 安装插件，如 `/plugin install code-formatter@your-marketplace`。
 
 ### 为仓库中的每个人注册 marketplace
 
@@ -42,7 +48,7 @@
 
 ### 避免在 URL 托管的 marketplace 中使用相对路径条目
 
-当用户将你的 marketplace 添加为裸 `marketplace.json` URL 时，Claude Code 仅下载该文件。你的 `plugins` 数组中的条目，其 `source` 是相对路径（如 `./plugins/formatter`），则在安装时会失败，出现 [`其 marketplace 条目路径不会停留在 marketplace 目录内`](https://code.claude.com/docs/zh-CN/plugins/troubleshooting#plugins-with-relative-paths-fail-in-url-based-marketplaces)。给每个条目一个可以独立获取的源，如 `github` 仓库或 `archive` URL，或在 git 仓库中托管 marketplace，以便 Claude Code 克隆整个树。
+当用户将你的 marketplace 添加为裸 `marketplace.json` URL 时，Claude Code 仅下载该文件。你的 `plugins` 数组中的条目，其 `source` 是相对路径（如 `./plugins/formatter`），则在安装时会失败，出现 [`its marketplace entry path does not stay inside the marketplace directory`](https://code.claude.com/docs/zh-CN/plugins/troubleshooting#plugins-with-relative-paths-fail-in-url-based-marketplaces)。给每个条目一个可以独立获取的源，如 `github` 仓库或 `archive` URL，或在 git 仓库中托管 marketplace，以便 Claude Code 克隆整个树。
 
 ### 保持托管文件的下载限制内
 
@@ -88,7 +94,7 @@ ln -s ../../shared-plugin/skills/foo ./skills/foo
 
 ## 通过组织设置分发
 
-在 Team 或 Enterprise 计划上，你也可以通过 claude.ai 上的 [**组织设置 > 插件和技能**](https://claude.ai/admin-settings/skills?tab=inventory) 分发 marketplace，而不是在用户自己添加的地方托管它。组织同步通过你的组织在 claude.ai 上的 GitHub 或 GitLab 连接读取仓库，因此你的用户的 git 凭证不涉及。
+在 Team 或 Enterprise 计划上，您也可以通过 [**Organization settings** 中的 **Marketplaces** 选项卡或页面](https://claude.ai/admin-settings/skills?tab=marketplaces)分发市场。组织同步通过您的组织在 claude.ai 上的 GitHub 或 GitLab 连接读取仓库，因此不涉及您的用户的 git 凭据。
 
 组织同步对仓库的要求比 `/plugin marketplace add` 更严格：
 
@@ -100,11 +106,11 @@ ln -s ../../shared-plugin/skills/foo ./skills/foo
 
 ## 授予对私有 marketplace 的访问权限
 
-当用户添加、从或更新你的 marketplace 时，Claude Code 在他们的机器上运行 `git`，交互式提示关闭，并依赖该机器已经持有的任何凭证。Claude Code 没有自己的 git 令牌，`marketplace.json` 也没有字段来存储一个。
+当用户添加你的 marketplace、从中安装或更新它时，Claude Code 在他们的机器上运行 `git`，交互式提示关闭，并依赖该机器已经持有的任何凭证。Claude Code 没有自己的 git 令牌，`marketplace.json` 也没有字段来存储一个。
 
 你通过发送给用户的添加命令的形式选择克隆是通过 SSH 还是 HTTPS 运行：
 
-* **GitHub `owner/repo`**：Claude Code 探测 `ssh -T git@github.com`，当探测成功时通过 SSH 克隆。如果探测失败，或 SSH 克隆本身失败，它通过 HTTPS 克隆。没有 GitHub SSH 密钥的机器上的用户可以设置 `CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1` 来跳过探测并通过 HTTPS 克隆。
+* **GitHub `owner/repo`**：Claude Code 会探测 `ssh -T git@github.com`，探测成功时通过 SSH 克隆。如果探测失败，或 SSH 克隆本身失败，它通常会通过 HTTPS 克隆。机器上没有 GitHub SSH 密钥的用户可以设置 `CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1` 来跳过探测并通过 HTTPS 克隆。
 * **`git@host:path.git`**：SSH。
 * **`https://example.com/repo.git`**：HTTPS。
 
@@ -115,7 +121,7 @@ ln -s ../../shared-plugin/skills/foo ./skills/foo
 
 对于 GitHub Enterprise Server 主机，用户需要从他们的机器访问该主机的 git 访问权限。有关每个 Claude Code 表面需要到达 GHES 托管的 marketplace 的内容，请参阅 [GHES 上的插件 marketplace](https://code.claude.com/docs/zh-CN/github-enterprise-server.md#plugin-marketplaces-on-ghes)。
 
-如果你改为通过 claude.ai 上的 **组织设置 > 插件和技能** 分发，你的用户的 git 凭证不涉及。请参阅 [通过组织设置分发](#distribute-through-organization-settings)。
+如果您改为在 claude.ai 上[通过组织设置分发](#distribute-through-organization-settings)，则不涉及用户的 git 凭据。
 
 ### 为没有 git 主机账户的用户提供服务
 
@@ -123,14 +129,14 @@ ln -s ../../shared-plugin/skills/foo ./skills/foo
 
 这些条目源不需要 git 账户：
 
-* **`archive`**：通过 HTTPS 下载的 zip。用户既不需要 `git` 也不需要账户，只需要对 URL 的网络访问。需要 Claude Code v2.1.224 或更高版本。用 `sha256` 固定每个存档，以便 Claude Code 拒绝更改的下载。要随下载发送凭证，请参阅 [认证存档下载](#authenticate-archive-downloads)。
+* **`archive`**：通过 HTTPS 下载的 zip。用户既不需要 `git` 也不需要账户，只需能够通过网络访问该 URL。请使用 `sha256` 固定每个存档，以便 Claude Code 拒绝被更改的下载内容。要在下载时发送凭据，请参阅[对存档下载进行身份验证](#authenticate-archive-downloads)。
 * **公共 git 仓库**：当条目给出 `https://` URL 时，Claude Code 会通过 HTTPS 克隆公共 `url` 或 `git-subdir` 源，无需凭据。对于 `github` 源，或写成 `owner/repo` 形式的 `git-subdir` 源，请告知没有 GitHub SSH 密钥的用户设置 `CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1`。
 
-即使在没有 SSH 密钥的机器上从 shell 运行 `claude plugin install` 不设置该变量也能成功，也请在您的说明中保留 `CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1`。对于 `github` 源，该命令可能会自行回退到 HTTPS，并输出 `SSH not configured, cloning via HTTPS`。在会话内通过 `/plugin` 进行的安装以及插件更新不会回退，因此如果不设置该变量，没有 GitHub SSH 密钥的用户会遇到失败。
+即使在没有 SSH 密钥的机器上从 shell 运行 `claude plugin install` 不设置该变量也能成功，也请在您的说明中保留 `CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1`。对于 `github` 源，该命令可能会自行回退到 HTTPS，并输出 `SSH not configured, cloning via HTTPS`。在会话内通过 `/plugin` 进行的安装和更新不会回退，因此如果不设置该变量，没有 GitHub SSH 密钥的用户会遇到失败。
 
 对于一个网络上的团队，共享文件系统上的 `directory` marketplace 也可以在没有 git 账户的情况下工作。用户只需要对路径的读取访问权限。
 
-### 后台自动更新对凭证的处理
+### 后台自动更新对凭据的处理
 
 后台自动更新是 Claude Code 在会话启动后对 marketplace 和已安装插件的无人值守刷新。对于你的 marketplace，它默认关闭，直到用户或管理员打开它，如 [保持用户最新](#keep-users-up-to-date) 中所述。
 
@@ -138,7 +144,7 @@ ln -s ../../shared-plugin/skills/foo ./skills/foo
 
 * **SSH 远程**：加载到 `ssh-agent` 中的密钥认证检查。
 * **具有存储凭证的 HTTPS 远程**：可以在不提示的情况下提供存储凭证的助手认证检查。Git Credential Manager、macOS Keychain 助手和 `git-credential-store` 一旦为主机持有凭证就以这种方式工作。
-* **具有需要提示的助手的 HTTPS 远程**：助手无法在后台回答。更新失静地失败，现有检出保持原位，因此用户的插件继续从最后同步的状态工作。
+* **具有需要提示的助手的 HTTPS 远程**：助手无法在后台回答。更新静默失败，现有检出保持原位，因此用户的插件继续从最后同步的状态工作。
 
 检查后，Claude Code 执行以下操作之一：
 
@@ -156,13 +162,13 @@ ln -s ../../shared-plugin/skills/foo ./skills/foo
 
 向公司推出插件涉及你作为 marketplace 所有者、控制托管设置的管理员和使用 Claude Code 的每个人。你可以在没有管理员的情况下运行推出，在这种情况下每个人自己添加 marketplace 并安装插件。
 
-| 谁 | 他们做什么 | 它在哪里被覆盖 |
+| 谁 | 他们做什么 | 在哪里介绍 |
 | :- | :- | :- |
 | 你，marketplace 所有者 | 将目录保留在只有公司可以读取的仓库中，发送你的主机的添加命令，并说明每个人的机器上需要什么 | [托管你的 marketplace](#host-your-marketplace) 和 [授予对私有 marketplace 的访问权限](#grant-access-to-a-private-marketplace) |
 | 管理员 | 使用托管设置中的 `extraKnownMarketplaces` 和 `enabledPlugins` 为每个人注册 marketplace 并打开其插件，并在那里设置 `autoUpdate` | [要求一个 marketplace 及其插件](https://code.claude.com/docs/zh-CN/plugins/org.md#require-a-marketplace-and-its-plugins) 和 [设置更新策略](https://code.claude.com/docs/zh-CN/plugins/org.md#set-update-policy) |
-| 每个人 | 需要对私有 git 仓库的读取访问权限，凭证已经存储在他们的机器上。没有管理员，他们也运行添加和安装命令 | [添加私有 marketplace](https://code.claude.com/docs/zh-CN/plugins/install.md#add-a-private-marketplace) |
+| 每个人 | 需要对私有 git 仓库的读取访问权限，凭证已经存储在他们的机器上。没有管理员，他们也运行添加和安装命令 | [添加私有市场](https://code.claude.com/docs/zh-CN/plugins/install.md#add-a-private-marketplace) |
 
-对于没有 git 主机账户的人，这些部分各覆盖一种到达他们的方式：
+对于没有 git 主机账户的用户，以下各部分分别介绍一种触达他们的方式：
 
 * **不需要 git 账户的条目源**：[为没有 git 主机账户的用户提供服务](#serve-users-who-have-no-git-host-account)
 * **预填充的插件目录**：[为容器和 CI 播种](https://code.claude.com/docs/zh-CN/plugins/org.md#seed-containers-and-ci)，也为没有 git 主机账户的用户提供服务
@@ -176,12 +182,12 @@ ln -s ../../shared-plugin/skills/foo ./skills/foo
 
 后台自动更新默认对你的 marketplace 关闭，`marketplace.json` 没有字段来打开它。用户或管理员打开它：
 
-* **告诉用户打开它**：每个用户进入 `/plugin` 中的 **Marketplaces**，选择你的 marketplace，并选择 **启用自动更新**。
+* **告诉用户打开它**：每个用户进入 `/plugin` 中的 **Marketplaces**，选择您的市场，并打开自动更新。
 * **要求管理员设置它**：如果管理员在托管设置中的你的 marketplace 的 `extraKnownMarketplaces` 条目上设置 `"autoUpdate": true`，它对接收这些设置的每个人都打开。请参阅 [设置更新策略](https://code.claude.com/docs/zh-CN/plugins/org.md#set-update-policy)。
 
 没有自动更新，用户在会话中运行 `/plugin marketplace update <name>` 或在 shell 中运行 `claude plugin update <plugin>@<name>` 时接收你的更改。
 
-对于用户在更新到达他们时看到的内容，请参阅 [自动更新何时运行](https://code.claude.com/docs/zh-CN/plugins/loading.md#when-auto-update-runs)。
+有关自动更新的运行时机，请参阅 [自动更新何时运行](https://code.claude.com/docs/zh-CN/plugins/loading.md#when-auto-update-runs)。
 
 ### 发布新版本
 
@@ -198,9 +204,9 @@ ln -s ../../shared-plugin/skills/foo ./skills/foo
 
 ### 将用户保持在一个版本上
 
-一个 marketplace 一次为每个插件提供一个版本，所以你通过选择每个条目指向什么来将用户保持在一个版本上：
+要将用户保持在某一版本，请选择他们获取的 ref、提交或标签：
 
-* **插件条目上的 `ref` 和 `sha`**：`ref` 命名分支或标签，`sha` 为 `github`、`url` 或 `git-subdir` 源命名提交。请参阅 [插件源](https://code.claude.com/docs/zh-CN/plugins/marketplace-reference.md#plugin-sources)。
+* **插件条目上的 `ref` 和 `sha`**：`ref` 指定分支或标签，`sha` 为 `github`、`url` 或 `git-subdir` 源指定提交。请参阅 [插件源](https://code.claude.com/docs/zh-CN/plugins/marketplace-reference.md#plugin-sources)。
 * **添加命令上的 `#<ref>`**：添加 `your-org/your-marketplace#stable` 的用户获得该目录的分支或标签。对于两条发布线同时进行，请参阅 [运行发布渠道](#run-release-channels)。
 * **`<plugin>--v<version>` 标签**：依赖的版本范围针对这些标签解析。请参阅 [发布其他人依赖的插件](https://code.claude.com/docs/zh-CN/plugins/dependencies.md#tag-plugin-releases-for-version-resolution)。
 
@@ -208,18 +214,18 @@ ln -s ../../shared-plugin/skills/foo ./skills/foo
 
 ### 更改命令源的命令
 
-如果你更改 [`command` 源](https://code.claude.com/docs/zh-CN/plugins/marketplace-reference#command-plugin-source) 的 `command`，或切换其 `mode`，每个用户必须在 Claude Code 运行它之前接受新命令。Claude Code 仅运行用户在安装或最后更新插件时接受的确切命令。
+如果您更改 [`command` 源](https://code.claude.com/docs/zh-CN/plugins/marketplace-reference#command-plugin-source) 的 `command`，或切换其 `mode`，Claude Code 只有在用户重新安装或更新插件之后才会运行新命令。
 
 在用户的 marketplace 副本获取更改后，该用户看到以下内容：
 
 * **不再有后台运行**：该用户的命令的 [每会话一次运行](https://code.claude.com/docs/zh-CN/plugins/loading.md#when-a-command-source-re-runs) 停止，因此工具的新输出不会到达他们。
-* **`/plugin` 错误选项卡中的条目**：条目显示新命令和要运行的 `claude plugin update` 命令。
+* **`/plugin` Errors 选项卡中的条目**：条目显示新命令和要运行的 `claude plugin update` 命令。
 
 告诉用户在终端中运行该条目显示的 `claude plugin update` 命令。Claude Code 向他们显示新命令并要求他们接受它。
 
 ## 运行发布渠道
 
-要提供稳定和早期访问轨道，托管两个 marketplace，其条目指向同一插件的不同 ref，并让每个用户添加他们想要的。Claude Code 没有发布渠道概念，一个 marketplace 一次为每个插件提供一个版本。
+要提供稳定和早期访问轨道，请托管两个市场，其条目指向同一插件的不同 ref，并让每个用户添加他们想要的那个。
 
 给两个 `marketplace.json` 文件不同的 `name` 值。Claude Code 通过其 `name` 识别 marketplace，所以用户一次不能有两个具有相同名称的 marketplace 注册。
 
@@ -281,7 +287,7 @@ ln -s ../../shared-plugin/skills/foo ./skills/foo
 * **`null` 条目**：旧键从这些范围中删除，用户看到 `Removed from the "your-marketplace" marketplace`。
 * **在托管设置中启用**：插件仍然在其新名称下加载，但 Claude Code 无法重写托管设置，所以通知重复出现，直到管理员在那里更新 `enabledPlugins`。
 
-对于用户从 git 仓库或 URL 添加的 marketplace，重命名的插件报告 [`Plugin "<name>" not cached at <path>`](https://code.claude.com/docs/zh-CN/plugins/troubleshooting#plugin-not-cached-at)，直到用户在会话中运行 `/plugin install code-formatter@your-marketplace` 一次。
+如果用户看到重命名的插件报告 [`Plugin "<name>" not cached at <path>`](https://code.claude.com/docs/zh-CN/plugins/troubleshooting#plugin-not-cached-at)，请让他们在 Claude Code 会话中运行 `/reload-plugins`。
 
 将 `renames` 视为仅追加历史。在每个人迁移后保持旧条目。当你再次重命名时，添加第二个条目而不是编辑第一个，因为 Claude Code 遵循从最旧名称的链。
 
@@ -289,11 +295,13 @@ ln -s ../../shared-plugin/skills/foo ./skills/foo
 
 ### 从用户机器卸载已删除的插件
 
-要从用户机器卸载已删除的插件而不是留下副本，在 `marketplace.json` 的顶级设置 `"forceRemoveDeletedPlugins": true`。没有该字段，已删除的插件保持安装并在会话加载它时报告 `Plugin "<name>" not found in marketplace`。有了它，Claude Code 在每次会话启动时执行以下操作：
+要从用户机器卸载已删除的插件而不是留下副本，在 `marketplace.json` 的顶级设置 `"forceRemoveDeletedPlugins": true`。在用户的市场副本[获取您的更改](#turn-on-auto-update)后，Claude Code 在该用户机器上启动会话时执行以下操作：
 
 1. 比较用户从你的 marketplace 安装的内容与条目和 `renames` 映射，并将既不列出也不重命名的任何插件视为已删除。
-2. 从用户、项目和本地范围卸载每个已删除的插件。仅托管设置安装的插件保持原位。
-3. 在 `/plugin` 中的 **Flagged** 标题下列出每个已删除的插件，状态为 `Removed from marketplace`。
+2. 在用户作用域卸载新删除的插件，并针对会话启动所在的文件夹，在项目和本地作用域卸载这些插件。仅通过托管设置安装的插件保持原位。
+3. 在 `/plugin` 的 **Installed** 标签页中的 **Needs attention** 下列出每个已卸载的插件。
+
+在 v2.1.348 或更高版本中，如果用户的 `github` 或 `git` 市场源的 [`path` 字段](https://code.claude.com/docs/zh-CN/plugins/marketplace-reference#fields-by-type)不是 `.claude-plugin/marketplace.json`，则已删除的插件在这些用户处会保持安装状态。
 
 ## 认证存档下载
 
@@ -302,7 +310,7 @@ ln -s ../../shared-plugin/skills/foo ./skills/foo
 * **Marketplace 的 `url` 源**：你注册 marketplace 的 `url` 源，如 [`extraKnownMarketplaces`](https://code.claude.com/docs/zh-CN/settings-reference#extraknownmarketplaces) 条目。
 * **插件的条目**：在 Claude Code v2.1.238 或更高版本上，你可以改为在插件的 `marketplace.json` 条目上设置它，在 `source` 旁边。
 
-在任一位置，当值是短期的（如你的注册表生成的令牌）时，设置 `headersHelper` 命令而不是 `headers`。Claude Code 运行命令并将其打印的 JSON 对象作为该位置的标头发送。需要 Claude Code v2.1.238 或更高版本。
+在任一位置，当值是短期的（如你的注册表按请求生成的令牌）时，设置 `headersHelper` 命令而不是 `headers`。Claude Code 运行命令并将其输出的 JSON 对象作为该位置的标头发送。需要 Claude Code v2.1.238 或更高版本。
 
 [marketplace 参考](https://code.claude.com/docs/zh-CN/plugins/marketplace-reference.md#plugin-entries) 列出 `headers` 和 `headersHelper` 条目字段。
 
@@ -311,13 +319,13 @@ ln -s ../../shared-plugin/skills/foo ./skills/foo
 | 位置 | 获得标头的下载 | Claude Code 何时运行那里设置的 `headersHelper` |
 | :- | :- | :- |
 | Marketplace `url` 源 | 在 marketplace URL 的源上的存档下载，意味着相同的方案、主机和端口 | 在 marketplace 的 `marketplace.json` 的每次获取之前和在该源上的每次存档下载之前。Claude Code 重用一次运行的输出长达 60 秒 |
-| 插件条目 | 该条目的下载仅 | 仅当用户自己安装或更新该一个插件并 [接受命令](#how-users-accept-a-headershelper-command) 时 |
+| 插件条目 | 仅该条目的下载 | 仅当用户[单独安装或更新该插件](#how-users-accept-a-headershelper-command)时 |
 
-当两个位置都设置相同名称的标头时，Claude Code 发送条目的值。在一个位置内，命令打印的标头覆盖相同名称列出的标头。
+当两个位置都设置了同名标头时，Claude Code 发送条目中的值。在同一位置内，命令打印的标头会覆盖 `headers` 中列出的同名标头。
 
 ### 向插件条目添加 headersHelper
 
-此条目在 `source` 旁边设置 `headersHelper`。它也设置 [`"strict": false`](https://code.claude.com/docs/zh-CN/plugins/marketplace-reference#strict-mode)，Claude Code 要求设置 `headersHelper` 的 `marketplace.json` 条目：
+此条目在 `source` 旁边设置 `headersHelper`。它也设置 [`"strict": false`](https://code.claude.com/docs/zh-CN/plugins/marketplace-reference#strict-mode)，这是 Claude Code 对设置 `headersHelper` 的 `marketplace.json` 条目的要求：
 
 ```json theme={null}
 {
@@ -338,7 +346,7 @@ ln -s ../../shared-plugin/skills/foo ./skills/foo
 
 无论你在 marketplace 的 `url` 源还是插件条目上设置 `headersHelper`，编写命令以满足这些要求：
 
-* **命令文本**：最多 500 个可打印 ASCII 字符，没有四个或更多空格的运行。
+* **命令文本**：最多 500 个可打印 ASCII 字符，不含四个或更多连续空格。
 * **输出**：在 stdout 上打印一个标头名称和字符串值的 JSON 对象，然后在 10 秒内退出 0。
 * **Shell 和工作目录**：Claude Code 通过 `sh` 运行命令，或在 Windows 上通过 `cmd.exe`。工作目录是配置目录，即 `~/.claude` 或 [`CLAUDE_CONFIG_DIR`](https://code.claude.com/docs/zh-CN/env-vars#variables)。给出绝对路径或 `PATH` 上的命令，因为相对路径针对该目录解析，而不是用户的项目。
 * **Claude Code 删除的变量**：当命令在 `marketplace.json` 条目中设置，或在项目的 `.claude/settings.json` 或 `.claude/settings.local.json` 中设置时，Claude Code 从环境中删除每个名称看起来像凭证的变量，通过 [它应用于 MCP `headersHelper` 的相同规则](https://code.claude.com/docs/zh-CN/mcp#which-variables-a-helper-can-read)。`ANTHROPIC_API_KEY` 和 `MY_REGISTRY_TOKEN` 都被删除，所以让命令从文件或凭证存储读取其凭证。此删除不适用于在用户设置、`--settings` 文件或托管设置中设置的命令。
@@ -354,33 +362,36 @@ ln -s ../../shared-plugin/skills/foo ./skills/foo
 
 当以下任一情况适用时，`headersHelper` 命令不运行，或来自 `headers` 或命令输出的标头被删除：
 
-* **命令失败**：如果命令退出非零、运行超过 10 秒或打印除 JSON 对象的字符串值以外的任何内容，命令运行的获取或下载不会发生。
+* **命令失败**：如果命令退出非零、运行超过 10 秒或打印除值均为字符串的 JSON 对象以外的任何内容，该命令所服务的那次获取或下载不会发生。
 * **Marketplace URL 不以 `https://` 开头**：该 `url` 源的命令不运行，请求仅携带其 `headers` 字段中列出的标头。
 * **重定向离开源**：当下载被重定向离开存档 URL 的源时，重定向的请求不携带来自 marketplace `url` 源或插件条目的 `headers` 值或命令输出。
 * **条目设置路由或身份标头**：Claude Code 从条目的 `headers` 和命令输出中删除请求路由和客户端身份名称，如 `Host`、`Cookie` 和 `X-Forwarded-*`，并保持认证名称，如 `Authorization`。每个 `marketplace.json` 条目都以这种方式过滤。对于设置中的内联插件条目，请参阅 [`extraKnownMarketplaces`](https://code.claude.com/docs/zh-CN/settings-reference#extraknownmarketplaces)。
 * **命令在 `--add-dir` 目录的设置中设置**：命令被忽略，在 `url` 源和 [内联插件条目](https://code.claude.com/docs/zh-CN/settings-reference.md#extraknownmarketplaces) 上，仅该文件的 `headers` 被发送。
-* **托管设置阻止命令**：将 [`disableCommandPluginSources`](https://code.claude.com/docs/zh-CN/settings-reference#disablecommandpluginsources) 设置为 `true` 阻止 `headersHelper` 命令，[`allowManagedHooksOnly`](https://code.claude.com/docs/zh-CN/settings-reference#allowmanagedhooksonly) 也阻止它们，除非 `disableCommandPluginSources` 明确为 `false`。在任一块下，Claude Code 仍然为托管设置本身声明的 marketplace 运行命令。
+* **托管设置阻止命令**：将 [`disableCommandPluginSources`](https://code.claude.com/docs/zh-CN/settings-reference#disablecommandpluginsources) 设置为 `true` 阻止 `headersHelper` 命令，[`allowManagedHooksOnly`](https://code.claude.com/docs/zh-CN/settings-reference#allowmanagedhooksonly) 也阻止它们，除非 `disableCommandPluginSources` 明确为 `false`。在任一阻止下，Claude Code 仍然为托管设置本身声明的 marketplace 运行命令。
 
 ### 用户如何接受 headersHelper 命令
 
-用户每次单独安装或更新该插件时，都需要接受插件条目的命令。Claude Code 会显示命令和存档 URL，并仅在用户接受后运行命令。
-
-用户可以在终端中的 Claude Code 会话内、在未运行会话的 shell 中，或在 VS Code 扩展中安装或更新插件：
+用户每次在以下位置单独安装或更新某个插件时，都会看到该条目的 `headersHelper` 命令和存档 URL，并且命令仅在用户接受后运行：
 
 * **终端会话**：从 `/plugin` 中该插件自己的视图。
 * **Shell**：使用 `claude plugin install` 或 `claude plugin update`。
-* **VS Code 扩展**：从 [**Manage plugins** 对话框](https://code.claude.com/docs/zh-CN/vs-code.md#manage-plugins)，需要扩展版本 2.1.290 或更高版本。
+* **VS Code 扩展**：从 [**Manage plugins** 对话框](https://code.claude.com/docs/zh-CN/vs-code-guide.md#manage-plugins)，需要扩展版本 2.1.290 或更高版本。
 
 在非交互式 shell 中，传递 [`--yes`](https://code.claude.com/docs/zh-CN/plugins/cli-reference#plugin-install) 以接受命令。要仅接受之前 `--json` 运行显示的命令，传递 [`--accept-command`](https://code.claude.com/docs/zh-CN/plugins/cli-reference#plugin-install) 与运行报告的 `sha256`。
 
-Claude Code 仅针对它显示的存档 URL 运行它显示的命令。如果条目的命令或存档 URL 在此期间发生了变化，Claude Code 会拒绝安装或更新。仅查询字符串的更改不计在内，但在 VS Code 扩展中或使用 `--accept-command` 时除外。
+在这些位置，Claude Code 仅针对它显示的存档 URL 运行它显示的命令。如果条目的命令或存档 URL 在此期间发生了变化，Claude Code 会拒绝安装或更新。仅查询字符串的更改不计在内，但在 VS Code 扩展中或使用 `--accept-command` 时除外。
+
+如果 v2.1.339 或更高版本的用户以下列形式[输入 `/plugin install`](https://code.claude.com/docs/zh-CN/plugins/install#install-a-plugin)，`headersHelper` 命令或 [`command` 源](https://code.claude.com/docs/zh-CN/plugins/marketplace-reference#command-plugin-source)会在不提示的情况下运行，用户会在之后看到它：
+
+* `<plugin>@<marketplace>`，手动输入或从该命令的建议列表中选取，适用于官方市场，或在[用户设置](https://code.claude.com/docs/zh-CN/plugins/loading.md#check-which-stage-a-plugin-reached)、`--settings` 文件或托管设置中声明的市场
+* [git 地址](https://code.claude.com/docs/zh-CN/plugins/install.md#install-from-a-git-address)，例如 `owner/repo`，单独使用或跟在 [`--marketplace`](https://code.claude.com/docs/zh-CN/plugins/install#add-a-marketplace-and-install-in-one-command) 之后
 
 ### 拒绝命令而不是询问的安装和更新
 
 在除单个插件安装或更新之外的任何操作上，Claude Code 既不运行条目的命令也不下载其存档。插件保持在其安装版本或保持未安装，用户看到以下结果之一：
 
 * **一次安装多个插件、来自插件建议或作为另一个插件的依赖**：Claude Code 拒绝具有命令的插件并将用户指向 `/plugin` 中的该插件自己的视图。批量安装中的其他插件仍然安装。依赖于被拒绝插件的插件无法安装，直到用户自己安装被拒绝的插件。
-* **后台自动更新，或会话启动以获取其存档从未下载的插件**：Claude Code 在 `/plugin` 错误选项卡中列出插件，以便用户知道自己安装或更新它。
+* **后台自动更新，或会话启动以获取其存档从未下载的插件**：Claude Code 在 `/plugin` Errors 选项卡中列出插件，以便用户知道自己安装或更新它。
 
 ### 当 marketplace `url` 源的命令运行时
 
@@ -390,18 +401,13 @@ Claude Code 仅针对它显示的存档 URL 运行它显示的命令。如果条
 | :- | :- |
 | 用户设置、`--settings` 文件或机器上的托管设置文件 | 不询问，包括在后台 marketplace 刷新期间 |
 | 项目的 `.claude/settings.json` 或 `.claude/settings.local.json` | 仅在用户接受该文件夹本身的 [工作区信任对话](https://code.claude.com/docs/zh-CN/permissions.md#what-runs-before-you-trust-a-folder) 后。`-p` 或 SDK 会话不计为接受它，对父文件夹授予的信任也不计 |
-| 服务器托管设置 | 在交互式会话中，仅在用户在 [安全批准对话](https://code.claude.com/docs/zh-CN/server-managed-settings.md#security-approval-dialogs) 中批准交付的设置后 |
+| 服务器托管设置 | 在 Claude Code [请求批准](https://code.claude.com/docs/zh-CN/server-managed-settings.md#security-approval-dialogs)的交互式会话中，仅在用户批准下发的设置后运行。在 Claude Code 跳过该对话框的会话中，不询问直接运行 |
 
-对于这些文件中的 [内联插件条目](https://code.claude.com/docs/zh-CN/settings-reference.md#extraknownmarketplaces)，Claude Code 要求与该文件中 marketplace 级别命令相同的文件夹信任或设置批准，用户也在每次安装或更新时接受条目的命令。
+对于这些文件中的[内联插件条目](https://code.claude.com/docs/zh-CN/settings-reference.md#extraknownmarketplaces)，Claude Code 要求与该文件中市场级别命令相同的文件夹信任或设置批准。每次安装或更新还会遵循[用户如何接受 headersHelper 命令](#how-users-accept-a-headershelper-command)。
 
 ## 依赖和推荐其他插件
 
-条目可以声明对其他插件的依赖。
-
-* **版本范围**：依赖可以携带 semver 范围。
-* **跨 marketplace 依赖**：来自另一个 marketplace 的依赖仅在你的 marketplace 在 `allowCrossMarketplaceDependenciesOn` 中列出该 marketplace 时安装。
-
-对于版本范围、它们解析的 `<plugin>--v<version>` git 标签约定和跨 marketplace 信任，请参阅 [插件依赖](https://code.claude.com/docs/zh-CN/plugins/dependencies.md)。
+条目可以声明对其他插件的依赖。有关版本范围、它们解析所依据的 `<plugin>--v<version>` git 标签约定，以及对另一个市场中插件的依赖，请参阅[插件依赖](https://code.claude.com/docs/zh-CN/plugins/dependencies.md)。
 
 要在项目匹配时让 Claude Code 建议某个插件，请向条目添加 `relevance` 块，其中包含用于识别该项目的信号。仅当管理员在 `pluginSuggestionMarketplaces` 中列出您的市场时，用户才会看到这些建议。有关信号和启用步骤，请参阅[插件相关性](https://code.claude.com/docs/zh-CN/plugins/relevance.md)。
 
@@ -410,7 +416,7 @@ Claude Code 仅针对它显示的存档 URL 运行它显示的命令。如果条
 一些所有者要求的东西在 `marketplace.json` 中没有字段。以下是每个的最接近选项：
 
 * **限制用户安装的其他内容**：marketplace 允许列表是托管设置 `strictKnownMarketplaces`。请参阅 [限制用户可以安装的内容](https://code.claude.com/docs/zh-CN/plugins/org.md#restrict-what-users-can-install)。
-* **在用户询问之前安装或启用插件**：没有条目字段安装插件。托管 `enabledPlugins` 为一个舰队执行此操作；请参阅 [预安装和要求插件](https://code.claude.com/docs/zh-CN/plugins/org.md#pre-install-and-require-plugins)。
+* **在用户询问之前安装或启用插件**：没有条目字段安装插件。托管 `enabledPlugins` 为一个设备群执行此操作；请参阅 [预安装和要求插件](https://code.claude.com/docs/zh-CN/plugins/org.md#pre-install-and-require-plugins)。
 * **向不同用户显示不同的条目**：条目不携带受众字段，添加 marketplace 的每个用户看到整个目录。为不同的受众托管单独的 marketplace。
 * **标记插件已弃用**：没有弃用状态。选项是删除条目，在 `renames` 中将其名称映射到 `null`，并可选地设置 `forceRemoveDeletedPlugins`。
 * **为你的用户打开自动更新**：每个用户在 `/plugin` 中的 **Marketplaces** 下打开它，或管理员在托管设置中设置 `autoUpdate`。请参阅 [打开自动更新](#turn-on-auto-update)。

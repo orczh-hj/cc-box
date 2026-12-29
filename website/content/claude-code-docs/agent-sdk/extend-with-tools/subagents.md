@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -23,7 +31,7 @@
 
 由于子代理是独立的代理实例，将工作委托给它们可以为您带来四个好处：
 
-* **上下文隔离**：每个子代理在自己的对话中运行，除非子代理是[fork](https://code.claude.com/docs/zh-CN/sub-agents.md#fork-the-current-conversation)，否则会从头开始。无论哪种方式，中间工具调用和结果都保留在子代理内部；只有其最终消息返回到父代理。`research-assistant` 子代理可以探索数十个文件，而不会有任何内容在主对话中累积。父代理收到的是简洁的摘要，而不是子代理读取的每个文件。有关子代理上下文中的确切内容，请参阅[子代理继承的内容](#what-subagents-inherit)。
+* **上下文隔离**：每个子代理在自己的对话中运行，除非子代理是[分叉](https://code.claude.com/docs/zh-CN/sub-agents.md#fork-the-current-conversation)，否则会从头开始。无论哪种方式，中间工具调用和结果都保留在子代理内部；只有其最终消息返回到父代理。`research-assistant` 子代理可以探索数十个文件，而不会有任何内容在主对话中累积。父代理收到的是简洁的摘要，而不是子代理读取的每个文件。有关子代理上下文中的确切内容，请参阅[子代理继承的内容](#what-subagents-inherit)。
 * **并行化**：多个子代理可以并发运行，因此独立的子任务在最慢的一个的时间内完成，而不是所有任务的总和。在代码审查期间，您可以同时运行 `style-checker`、`security-scanner` 和 `test-coverage` 子代理，而不是按顺序运行。
 * **专门的指令和知识**：每个子代理可以有一个定制的系统提示，具有特定的专业知识、最佳实践和约束。`database-migration` 子代理可以拥有关于 SQL 最佳实践、回滚策略和数据完整性检查的详细知识，这些在主代理的指令中会是不必要的噪音。
 * **工具限制**：子代理可以限制为特定工具，降低意外操作的风险。`doc-reviewer` 子代理可能只能访问 Read 和 Grep 工具，确保它可以分析但永远不会意外修改您的文档文件。
@@ -48,7 +56,7 @@ async def main():
         prompt="Review the authentication module for security issues",
         options=ClaudeAgentOptions(
             # Auto-approve these tools
-            allowed_tools=["Read", "Grep", "Glob", "Agent"],
+            allowed_tools=["Read", "Grep", "Glob", "Agent", "Bash(npm test *)"],
             agents={
                 "code-reviewer": AgentDefinition(
                     # description tells Claude when to use this subagent
@@ -97,7 +105,7 @@ for await (const message of query({
   prompt: "Review the authentication module for security issues",
   options: {
     // Auto-approve these tools
-    allowedTools: ["Read", "Grep", "Glob", "Agent"],
+    allowedTools: ["Read", "Grep", "Glob", "Agent", "Bash(npm test *)"],
     agents: {
       "code-reviewer": {
         // description tells Claude when to use this subagent
@@ -144,15 +152,15 @@ Focus on:
 | :- | :- | :- | :- |
 | `description` | `string` | 是 | 何时使用此代理的自然语言描述 |
 | `prompt` | `string` | 是 | 代理的系统提示，定义其角色和行为 |
-| `tools` | `string[]` | 否 | 允许的工具名称数组。如果省略，继承[子代理可用的每个工具](https://code.claude.com/docs/zh-CN/sub-agents.md#available-tools) |
+| `tools` | `string[]` | 否 | 此 Agent 可用的工具名称数组；列出某个工具并不会[预先批准](https://code.claude.com/docs/zh-CN/agent-sdk/permissions.md#allow-and-deny-rules)该工具。如果省略，继承[子代理可用的每个工具](https://code.claude.com/docs/zh-CN/sub-agents.md#available-tools) |
 | `disallowedTools` | `string[]` | 否 | 要从代理工具集中移除的工具名称数组。也接受 MCP 服务器级别的模式：`mcp__server` 或 `mcp__server__*` 移除该服务器的每个工具，`mcp__*` 移除任何服务器的每个 MCP 工具 |
-| `model` | `string` | 否 | 此代理的模型覆盖。接受别名如 `'fable'`、`'opus'`、`'sonnet'`、`'haiku'`、`'inherit'` 或完整模型 ID。`'inherit'` 使用主模型。省略时，Claude Code 选择[子代理模型顺序](https://code.claude.com/docs/zh-CN/sub-agents.md#choose-a-model)中的模型 |
+| `model` | `string` | 否 | 此 Agent 的模型覆盖。接受别名如 `'fable'`、`'opus'`、`'sonnet'`、`'haiku'`、`'inherit'` 或完整模型 ID。`'inherit'` 使用生成此 Agent 的那个 Agent 的模型。省略 `model` 时，Claude Code 选择[子代理模型顺序](https://code.claude.com/docs/zh-CN/sub-agents.md#choose-a-model)中的模型 |
 | `skills` | `string[]` | 否 | 启动时预加载到 Agent 上下文中的 skill 名称列表。最多预加载列表中的[前 32 个不同名称](https://code.claude.com/docs/zh-CN/sub-agents.md#preload-skills-into-subagents)。未列出的 skill 仍可通过 Skill 工具调用 |
 | `memory` | `'user' \| 'project' \| 'local'` | 否 | 此代理的内存源 |
-| `mcpServers` | `(string \| object)[]` | 否 | 此代理可用的 MCP 服务器，按名称或内联配置 |
+| `mcpServers` | `(string \| object)[]` | 否 | 在此 Agent 继承的 MCP 服务器之外额外添加的 MCP 服务器，按名称或内联配置指定 |
 | `initialPrompt` | `string` | 否 | 当此代理作为主线程代理运行时自动提交为第一个用户轮次。当代理作为子代理调用时忽略 |
 | `maxTurns` | `number` | 否 | 代理停止前的最大代理轮次数。当代理达到限制时，Claude Code 返回其输出标记为部分，您可以[恢复代理](#resume-subagents)以继续。部分标记需要 Claude Code v2.1.246 或更高版本 |
-| `autoCompactWindow` | `number` | 否 | 当此 Agent 作为子代理运行时，将其[自动压缩窗口](https://code.claude.com/docs/zh-CN/sub-agents.md#subagent-auto-compact-window)降低到 `100000` 至 `1000000` 之间的 token 数。需要 TypeScript Agent SDK v0.3.296 或更高版本。Python SDK 的 [`AgentDefinition`](https://code.claude.com/docs/zh-CN/agent-sdk/python#agentdefinition) 没有此字段 |
+| `autoCompactWindow` | `number` | 否 | 当此 Agent 作为子代理运行时，将其[自动压缩窗口](https://code.claude.com/docs/zh-CN/sub-agents.md#subagent-auto-compact-window)降低到 `100000` 或更多的 token 数。需要 TypeScript Agent SDK v0.3.296 或更高版本。Python SDK 的 [`AgentDefinition`](https://code.claude.com/docs/zh-CN/agent-sdk/python#agentdefinition) 没有此字段 |
 | `background` | `boolean` | 否 | 调用时将此代理作为非阻塞后台任务运行 |
 | `omitClaudeMd` | `boolean` | 否 | 将用户、项目和本地 CLAUDE.md 文件排除在此 Agent 的初始上下文之外；托管策略文件仍会加载。当该 Agent 作为主线程 Agent 运行时忽略。需要 TypeScript Agent SDK v0.3.271 或更高版本。Python SDK 的 [`AgentDefinition`](https://code.claude.com/docs/zh-CN/agent-sdk/python#agentdefinition) 没有此字段 |
 | `effort` | `'low' \| 'medium' \| 'high' \| 'xhigh' \| 'max' \| number` | 否 | 此代理的推理工作量级别 |
@@ -164,7 +172,7 @@ Focus on:
 
 默认情况下，主 Agent 生成的子代理[在后台运行](https://code.claude.com/docs/zh-CN/sub-agents.md#run-subagents-in-foreground-or-background)。Agent 工具结果包含 `status: "async_launched"`，报告会在之后的轮次中送达。
 
-当 Claude 的下一步操作需要该报告时，它会等待：调用会阻塞并返回 `status: "completed"`。要自行做出此选择：
+当 Claude 的下一步操作需要该报告时，它会等待：调用会阻塞并返回 `status: "completed"`。您可以在提示词中要求 Claude 等待，也可以在定义中让某个 Agent 保持在后台运行：
 
 * **在提示词中**：要求 Claude 等待，例如"run the test-runner agent and wait for it"
 * **在定义中**：将 `background` 设置为 `true`，使该 Agent 保持在后台运行
@@ -179,31 +187,22 @@ Focus on:
 
 ## 子代理继承的内容
 
-除非子代理是[分叉](https://code.claude.com/docs/zh-CN/sub-agents.md#fork-the-current-conversation)，否则其上下文窗口会重新开始，没有父对话，但也不是空的。从父代理传递给子代理的唯一内容是 Agent 工具的提示字符串，因此请直接在该提示中包含子代理需要的任何文件路径、错误消息或决策。
-
-具有 [`SendMessage`](https://code.claude.com/docs/zh-CN/tools-reference) 工具的子代理会从会话中运行的其他命名代理列表开始，因此它知道可以向哪些名称发送消息。Claude Code 会在子代理的第一轮自动将列表添加到其中。[分叉](https://code.claude.com/docs/zh-CN/sub-agents.md#fork-the-current-conversation)不会获得该列表，因为它继承的是父对话。
-
-子代理还继承主会话的扩展思考配置。
+[fork](https://code.claude.com/docs/zh-CN/sub-agents.md#fork-the-current-conversation) 会继承父对话。对于其他任何子代理，请将其所需的文件路径、错误消息或决策包含在 Agent 工具的提示词字符串中。
 
 下表列出了非分叉子代理的上下文包含的内容以及它遗漏的内容。
 
 | 子代理接收 | 子代理不接收 |
 | :- | :- |
-| 其自身的系统提示（`AgentDefinition.prompt`）和 Agent 工具的提示 | 父代理的对话历史或工具结果 |
+| 其自身的系统提示词（`AgentDefinition.prompt`）和 Agent 工具的提示词 | 父级的完整对话历史 |
 | 项目 CLAUDE.md（通过 [`settingSources`](https://code.claude.com/docs/zh-CN/agent-sdk/claude-code-features#control-filesystem-settings-with-settingsources) 加载）。设置了 [`omitClaudeMd`](#agentdefinition-configuration) 的 Agent 启动时不包含它 | 预加载的 skill 内容，除非在 `AgentDefinition.skills` 中列出 |
 | 工具定义（从父代理继承或 `tools` 中的子集，[为后台运行过滤](https://code.claude.com/docs/zh-CN/sub-agents.md#available-tools)） | 父代理的系统提示 |
+| 主会话的扩展思考配置 | |
 
-> [!NOTE]
->
-> 父 Agent 接收子代理的最终报告，但可能在其自己的回复中对其进行总结。要在面向用户的回复中逐字保留子代理输出，请在传递给主 `query()` 调用的提示词或 `systemPrompt` 选项中包含执行此操作的指令。
->
-> 在 v2.1.210 及更高版本中，Claude Code [在父代理读取最终消息之前扫描它以查找指令形状的模式](https://code.claude.com/docs/zh-CN/sub-agents.md#subagent-output-scanning)。扫描以三种不同的方式处理三种模式：
->
-> * **控制标签模仿**：Claude Code 就地中和仅由工具发出的标签，例如 `<system-reminder>` 块。它在开始角括号后插入反斜杠，不删除任何内容。
-> * **权限配置提及**：Claude Code 保持对权限配置的引用，例如 `.claude/settings.json`、`bypassPermissions` 或 `--dangerously-skip-permissions`，按原样写入。
-> * **轮次标记**：以 `Human:` 或 `Assistant:` 开头的行在冒号前获得反斜杠，因此消息无法模仿对话轮次边界。
->
-> 对于控制标签或权限配置匹配，Claude Code 在前面加上 `[harness: ...]` 标记行，命名匹配的模式；轮次标记匹配不添加标记行。这些是扫描所做的唯一修改：它从不删除或改写子代理的文本。
+## 子代理报告
+
+父 Agent 会收到子代理的最终报告，但可能会在自己的回复中对其进行总结。若要在面向用户的回复中逐字保留该报告，请在传递给主 `query()` 调用的 `prompt` 参数或 `systemPrompt` 选项中提出此要求。
+
+在 v2.1.210 及更高版本中，Claude Code 会在父 Agent 读取最终报告之前[扫描其中类似指令的模式](https://code.claude.com/docs/zh-CN/sub-agents.md#subagent-output-scanning)。
 
 提前结束子代理的 API 错误（例如速率限制）永远不会作为其结果传递。有关前台和后台行为，请参阅[子代理中的 API 错误](https://code.claude.com/docs/zh-CN/sub-agents.md#api-errors-in-subagents)。
 
@@ -211,19 +210,17 @@ Focus on:
 
 ### 自动调用
 
-Claude 根据任务和每个子代理的 `description` 自动决定何时调用子代理。例如，如果你定义了一个 `performance-optimizer` 子代理，其描述为"用于查询调优的性能优化专家"，当你的提示中提到优化查询时，Claude 将调用它。
+Claude 根据任务和每个子代理的 `description` 自动决定何时调用子代理。例如，描述为"用于查询调优的性能优化专家"的 `performance-optimizer` 子代理适合处理有关优化查询的提示词。
 
 编写清晰、具体的描述，以便 Claude 能够将任务与正确的子代理匹配。
 
 ### 显式调用
 
-要保证 Claude 使用特定的子代理，请在你的提示中按名称提及它：
+要请求使用特定的子代理，请在提示词中按名称提及它：
 
 ```text theme={null}
 "Use the code-reviewer agent to check the authentication module"
 ```
-
-这会绕过自动匹配，直接调用指定的子代理。
 
 ### 分叉子代理
 
@@ -421,7 +418,9 @@ for await (const message of query({
 
 当子代理在其 [`maxTurns`](#agentdefinition-configuration) 限制处停止时，Claude Code 会在 Agent 工具结果中将输出标记为部分，以便 Claude 知道运行未完成。
 
-当子代理完成时，Agent 工具结果包含一个包含 `agentId: <id>` 的文本块。内置的 [`Explore` 和 `Plan` 代理](https://code.claude.com/docs/zh-CN/sub-agents#built-in-subagents) 是一次性的，不返回 `agentId`，因此当您需要恢复时，请使用自定义代理或 `general-purpose`。要以编程方式恢复子代理：
+### 从代码中恢复子代理
+
+当子代理完成时，Agent 工具结果包含一个包含 `agentId: <id>` 的文本块。内置的 [`Explore` 和 `Plan` Agent](https://code.claude.com/docs/zh-CN/sub-agents#built-in-subagents) 可能会在该文本中省略 ID，因此当您需要恢复时，请使用自定义 Agent 或 `general-purpose`。要以编程方式恢复子代理：
 
 1. **捕获会话 ID**：从第一个查询期间的消息中提取 `session_id`
 2. **提取代理 ID**：从 Agent 工具结果文本中解析 `agentId`
@@ -560,9 +559,7 @@ if (agentId && sessionId) {
 使用 `tools` 字段来限制子代理可以执行的操作：
 
 * **省略 `tools`**：子代理获得[可用于子代理的每个工具](https://code.claude.com/docs/zh-CN/sub-agents.md#available-tools)
-* **列出工具**：子代理仅获得这些工具。例如，不应该编辑文件的代码审查员会获得 `["Read", "Grep", "Glob"]`
-
-你省略的工具根本不会出现在子代理的会话中：Claude 可以在没有它的情况下工作，不会出现权限提示或错误。
+* **列出工具**：子代理获得这些工具。启用 [`memory`](https://code.claude.com/docs/zh-CN/sub-agents#enable-persistent-memory) 后，它还会获得 Read、Write 和 Edit。对于不应编辑文件的代码审查员，请列出 `["Read", "Grep", "Glob"]`
 
 此示例创建了一个只读分析代理，可以检查代码但无法修改文件或运行命令。
 
@@ -638,8 +635,8 @@ Claude 会自行决定何时生成子代理以及生成多少个子代理。每�
 | 限制 | 设置方式 | 默认值 | Claude Code 在达到限制时的行为 |
 | :- | :- | :- | :- |
 | 深度 | [`CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`](https://code.claude.com/docs/zh-CN/env-vars) | 主代理下方的`3`层子代理。`1`会阻止您的子代理生成任何自己的子代理 | 使底层的子代理无法生成，因此它会自己完成委派的工作。请参阅[嵌套子代理](https://code.claude.com/docs/zh-CN/sub-agents.md#let-subagents-spawn-their-own-subagents) |
-| 并发 | [`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`](https://code.claude.com/docs/zh-CN/env-vars) | `20`个子代理同时运行，计算 Claude 使用 Agent 工具生成的每个子代理 | 拒绝生成另一个子代理，返回 `Concurrent subagent limit reached`，直到运行计数降至限制以下。启用了[ultracode](https://code.claude.com/docs/zh-CN/model-config.md#adjust-effort-level)的会话永远不会被拒绝。请参阅[并发子代理限制](https://code.claude.com/docs/zh-CN/sub-agents.md#concurrent-subagent-limit) |
-| 支出 | TypeScript 中的 `maxBudgetUsd`，Python 中的 `max_budget_usd` | 无限制。计算调用自身的支出，包括子代理请求 | 通过三种方式强制执行上限：拒绝生成更多子代理，返回 `Budget limit reached`，停止仍在运行的后台子代理，并以 `error_max_budget_usd` 结果子类型结束查询。关于上限在会话中的行为方式，请参阅[轮次和预算](https://code.claude.com/docs/zh-CN/agent-sdk/agent-loop.md#turns-and-budget) |
+| 并发 | [`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`](https://code.claude.com/docs/zh-CN/env-vars) | 最多`64`个子代理同时运行 | 拒绝生成另一个子代理，返回 `Concurrent subagent limit reached`。请参阅[默认值和例外情况](https://code.claude.com/docs/zh-CN/sub-agents.md#concurrent-subagent-limit) |
+| 支出 | TypeScript 中的 `maxBudgetUsd`，Python 中的 `max_budget_usd` | 无限制。计算调用自身的支出，包括子代理请求 | 拒绝生成更多子代理，返回 `Budget limit reached`，并停止仍在运行的后台子代理。达到上限的轮次以 `error_max_budget_usd` 结果子类型结束。关于上限在会话中的行为方式，请参阅[轮次和预算](https://code.claude.com/docs/zh-CN/agent-sdk/agent-loop.md#turns-and-budget) |
 
 两个 SDK 对 `env` 选项的处理方式不同：TypeScript SDK 用它替换子进程环境，因此将 `process.env` 展开到其中以保留 `PATH` 等变量，而 Python SDK 将其合并到继承的环境中。此示例关闭嵌套，最多允许五个子代理同时运行，并在估计支出达到 \$5 时停止查询：
 
@@ -654,7 +651,7 @@ async def main():
             prompt="Audit every service in this repo for unhandled promise rejections",
             options=ClaudeAgentOptions(
                 allowed_tools=["Read", "Grep", "Glob", "Agent"],
-                # env is merged on top of the inherited environment
+                # env 会合并到继承的环境之上
                 env={
                     "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "1",
                     "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS": "5",
@@ -665,8 +662,8 @@ async def main():
             if isinstance(message, ResultMessage):
                 print(f"{message.subtype}: ${message.total_cost_usd}")
     except Exception as error:
-        # A single-shot query() raises after yielding an error result,
-        # so the budget-capped result has already been printed above.
+        # 单次 query() 在产出错误结果后会引发异常，
+        # 因此受预算限制的结果已在上方打印。
         print(f"Session ended with an error: {error}")
 
 
@@ -681,7 +678,7 @@ try {
     prompt: "Audit every service in this repo for unhandled promise rejections",
     options: {
       allowedTools: ["Read", "Grep", "Glob", "Agent"],
-      // env replaces the subprocess environment, so spread process.env to keep PATH
+      // env 会替换子进程环境，因此展开 process.env 以保留 PATH
       env: {
         ...process.env,
         CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "1",
@@ -695,8 +692,8 @@ try {
     }
   }
 } catch (error) {
-  // A single-shot query() throws after yielding an error result,
-  // so the budget-capped result has already been logged above.
+  // 单次 query() 在产出错误结果后会抛出异常，
+  // 因此受预算限制的结果已在上方记录。
   console.error(`Session ended with an error: ${error}`);
 }
 ```
@@ -704,8 +701,8 @@ try {
 您看到的内容取决于查询达到的限制（如果有的话）：
 
 * **在支出上限以下**：您会看到 `success` 和估计成本。
-* **在支出上限处**：您会看到 `error_max_budget_usd`，成本为 `5` 或以上，然后您的错误处理程序运行。
-* **在并发限制处**：您会在消息流中看到一个 `tool_result` 块，其中包含 `Concurrent subagent limit reached`。Claude 收到与 Agent 工具结果相同的块。
+* **当某个轮次达到支出上限时**：您会看到 `error_max_budget_usd`，成本为 `5` 或以上，然后您的错误处理程序运行。
+* **在并发限制处**：您会在消息流中看到一个 `tool_result` 块，其中包含 `Concurrent subagent limit reached`。Claude 收到同一个块，作为 Agent 工具的结果。
 
 ### 使用子代理运行 Opus 5
 
@@ -714,11 +711,11 @@ Claude Opus 5 比早期模型更容易委派给子代理，因此[深度、并�
 * **`claude_code` 预设**：当模型是 Opus 5 时，Claude Code 会在其系统提示中添加一行，告诉 Claude 除非被要求，否则不要调用 Agent 工具。Agent 工具保持可用。
 * **自定义提示或无 `systemPrompt`**：Claude Code 不构建其系统提示，因此该行不存在。将提示指南的委派指令添加到您自己的提示中。
 
-任一指令只会引导 Claude，因此也要设置限制。Claude Code 会根据 Claude 决定的委派方式强制执行它们。
+这两种指令都只是引导 Claude，因此还需要设置这些限制。无论 Claude 决定如何委派，Claude Code 都会强制执行这些限制。
 
 ## 使用动态工作流进行扩展
 
-子代理适用于每轮委派的几个任务。对于协调数十到数百个代理的运行，请使用 `Workflow` 工具，它将编排移到运行时在对话上下文外执行的脚本中。请参阅[动态工作流](https://code.claude.com/docs/zh-CN/workflows.md)以了解工作流与逐轮子代理委派的区别。
+子代理适用于每轮委派的几个任务。对于协调数十到数百个 Agent 的运行，请使用 `Workflow` 工具，它将编排移到运行时在对话上下文外执行的脚本中。请参阅[动态工作流](https://code.claude.com/docs/zh-CN/workflows.md#when-to-use-a-workflow)以了解工作流与逐轮子代理委派的区别。
 
 `Workflow` 工具在 TypeScript Agent SDK v0.3.149 及更高版本中可用。在 `allowedTools` 中包含 `Workflow` 以自动批准工作流运行。工具输入和输出架构列在 [TypeScript 参考](https://code.claude.com/docs/zh-CN/agent-sdk/typescript.md#workflow)中。
 
@@ -728,14 +725,14 @@ Claude Opus 5 比早期模型更容易委派给子代理，因此[深度、并�
 
 如果 Claude 直接完成任务而不是委派给您的子代理：
 
-* **使用显式提示**：在您的提示词中按名称提及子代理，例如"使用代码审查员代理来检查身份验证模块"
+* **使用显式提示**：在您的提示词中按名称提及子代理，例如"使用 code-reviewer Agent 来检查身份验证模块"
 * **编写清晰的描述**：准确解释何时应使用子代理，以便 Claude 可以适当地匹配任务
 
 ### 基于文件系统的代理未加载
 
 Claude Code 监视 `~/.claude/agents/` 和 `.claude/agents/`，并在几秒内拾取新的或编辑的代理文件，无需重启。如果定义从未出现，请排查这些原因：
 
-* **新的 `agents` 目录**：监视程序仅覆盖会话启动时存在的目录，因此新目录中的第一个文件需要会话重启。这是最常见的原因。
+* **新的 `agents` 目录**：在 Claude Code v2.1.329 之前，如果您在会话中途创建了 `agents` 目录，请重启会话。
 * **无效的 frontmatter 或重复的 `name`**：检查文件的 YAML，以及现有代理是否已使用该 `name`。
 * **`--disable-slash-commands`**：使用此标志启动的会话不监视这些目录，始终需要重启以加载新文件。
 * **添加的目录下的文件**：Claude Code 从使用 `add_dirs`（Python）或 `additionalDirectories`（TypeScript）选项或 CLI 的 `--add-dir` 或 `/add-dir` 添加的目录加载 `.claude/agents/`，但不监视它们，因此那里的新文件或编辑文件需要会话重启。
@@ -746,5 +743,5 @@ Claude Code 监视 `~/.claude/agents/` 和 `.claude/agents/`，并在几秒内�
 ## 相关文档
 
 * [Claude Code 子代理](https://code.claude.com/docs/zh-CN/sub-agents.md)：子代理文档，包括基于文件系统的定义
-* [动态工作流](https://code.claude.com/docs/zh-CN/workflows.md)：从脚本编排许多子代理，用于对话过大的工作
+* [动态工作流](https://code.claude.com/docs/zh-CN/workflows.md)：从脚本编排许多子代理，用于对单个对话而言过大的工作
 * [SDK 概述](https://code.claude.com/docs/zh-CN/agent-sdk/overview.md)：Claude Agent SDK 入门

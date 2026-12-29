@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -10,14 +18,11 @@
 
 提示词已填充但在您按 Enter 之前不会发送。要让链接能够在某台机器上打开，请先在该机器上的交互式 Claude Code 会话中发送一条提示词，以便 Claude Code [注册其 `claude-cli://` 处理程序](#registration-and-supported-platforms)。
 
-因为深链接是一个 URL，你可以在任何可以放置链接的地方放置它：
+您可以将深链接放在任何允许自定义 URL 协议的地方，例如：
 
 * 一个事件运行手册步骤，打开受影响服务的仓库并带有诊断提示
 * 一个监控警报或仪表板，链接到特定指标的调查提示
-* 一个 README 或 wiki 页面，打开项目并带有入职提示
 * 一个 CI 失败通知，预填充失败作业的名称
-
-本页面涵盖如何[构建链接](#build-a-link)、[在运行手册中嵌入链接或从 shell 触发](#examples)，以及[在每个平台上管理或禁用处理程序注册](#registration-and-supported-platforms)。
 
 ## 深链接的工作原理
 
@@ -34,9 +39,9 @@
 
 ### 启动的会话显示什么
 
-深链接本身永远不会执行任何操作。链接只选择一个目录并填充提示框。如果你从你不信任的页面点击链接，提示仍然是惯性的：在你阅读填充的内容并按 Enter 之前，没有任何东西到达模型。
+当会话打开时，输入框下方的警告行显示 `Prompt from an external link`，并在您发送或清除提示词之前保持可见。
 
-当会话打开时，输入框下方的警告行显示 `来自外部链接的提示`，并在你发送或清除提示之前保持可见。对于超过 1,000 个字符的提示，警告包括字符计数，并告诉你在按 Enter 之前滚动并查看完整文本，因为长提示可能会将指令推出屏幕。权限规则、`CLAUDE.md` 和所选目录的信任提示的应用方式与任何其他会话相同。
+所选目录的权限规则和 `CLAUDE.md` 的应用方式与任何其他会话相同。Claude Code 可能会先要求您信任该目录。
 
 ## 构建链接
 
@@ -82,7 +87,7 @@ Check recent commits to main and the last successful build.
 * `repo` 打开你最近运行 `claude` 的链接仓库的克隆或 worktree。每次你在 Git 仓库中运行 `claude` 时，Claude Code 都会针对仓库的 GitHub `owner/name` slug 记录该目录的路径。Claude Code 单独跟踪克隆和 worktrees。
 * 链接不改变检出的分支。会话在该目录当前所处的任何状态下打开。
 
-启动的会话显示它选择了哪个路径，所以你可以确认正确的克隆已打开。
+欢迎标题显示它选择了哪个路径，所以你可以确认正确的克隆已打开。
 
 ## 示例
 
@@ -104,7 +109,7 @@ Check recent commits to main and the last successful build.
 3. Post initial findings in #incident.
 ```
 
-要在您自己的运行手册中使用这个，将 `acme/web-gateway` 替换为您的服务的仓库 slug。在工程师点击第 2 步之前，他们必须已在自己的机器上[在交互式 Claude Code 会话中发送过提示词](#registration-and-supported-platforms)，并且已在其本地克隆中打开过 Claude Code。
+要在您自己的运行手册中使用这个，将 `acme/web-gateway` 替换为您的服务的仓库 slug。在工程师点击第 2 步之前，他们的机器上必须已[注册 `claude-cli://` 处理程序](#registration-and-supported-platforms)，并且他们必须已在本地克隆或 worktree 中运行过 `claude`。
 
 ### 从 shell 打开链接
 
@@ -153,7 +158,7 @@ Check recent commits to main and the last successful build.
 * 向交互式 `claude` 会话发送任何内容，例如一条消息或 `/help`。仅启动会话而不发送任何内容不会注册处理程序。
 * 在您已[信任](https://code.claude.com/docs/zh-CN/permissions.md#project-allow-rules-and-workspace-trust)的文件夹中以 [Agent 视图](https://code.claude.com/docs/zh-CN/agent-view.md)启动 Claude Code，例如使用 `claude agents`
 
-您不需要运行单独的安装命令。注册仅写入用户级位置：
+注册仅写入用户级位置：
 
 | 平台 | 处理程序位置 |
 | - | - |
@@ -167,11 +172,15 @@ Check recent commits to main and the last successful build.
 
 ## 打开 VS Code 标签页而不是终端
 
-VS Code 扩展在 `vscode://anthropic.claude-code/open` 注册自己的处理程序，它打开一个 Claude Code 编辑器标签页而不是终端窗口。请参阅[从其他工具启动 VS Code 标签页](https://code.claude.com/docs/zh-CN/vs-code.md#launch-a-vs-code-tab-from-other-tools)了解该 URL 的参数。
+VS Code 扩展在 `vscode://anthropic.claude-code/open` 注册自己的处理程序，它打开一个 Claude Code 编辑器标签页而不是终端窗口。请参阅[从其他工具打开 Claude Code 标签页](https://code.claude.com/docs/zh-CN/vs-code-settings.md#launch-a-vs-code-tab-from-other-tools)了解该 URL 的参数。
 
 ## 在 SSH 连接上打开 Claude Desktop 会话
 
-Claude Desktop 会自行处理其 `claude://` 链接。要通过 SSH 在远程机器上打开 Desktop 会话，请参阅[通过链接打开 SSH 会话](https://code.claude.com/docs/zh-CN/desktop.md#open-an-ssh-session-from-a-link)。
+Claude Desktop 会自行处理其 `claude://` 链接。要通过 SSH 在远程机器上打开 Desktop 会话，请参阅[分享可打开 SSH 会话的链接](https://code.claude.com/docs/zh-CN/desktop-ssh-admin.md#open-an-ssh-session-from-a-link)。
+
+## 在 Claude 移动应用中打开会话
+
+要在 iOS 或 Android 上的 Claude 应用中打开新会话页面，请参阅[通过链接启动会话](https://code.claude.com/docs/zh-CN/mobile.md#start-a-session-from-a-link)。
 
 ## 故障排除
 
@@ -200,4 +209,4 @@ Claude Desktop 会自行处理其 `claude://` 链接。要通过 SSH 在远程�
 这些页面涵盖了启动或扩展 Claude Code 会话的相关方式：
 
 * [Skills](https://code.claude.com/docs/zh-CN/skills.md)：将长运行手册提示存储为仓库中的 `/skill`，以便深链接的 `q` 参数只需命名它
-* [Non-interactive mode](https://code.claude.com/docs/zh-CN/headless.md)：从脚本运行 Claude 并捕获输出而不打开终端
+* [非交互模式](https://code.claude.com/docs/zh-CN/headless.md)：从脚本运行 Claude 并捕获输出而不打开终端

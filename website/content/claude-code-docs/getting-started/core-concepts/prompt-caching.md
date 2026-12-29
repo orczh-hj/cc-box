@@ -1,10 +1,18 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
 
-# Claude Code 如何使用 prompt caching
+# Claude Code 如何使用提示缓存
 
-> Claude Code 自动管理 prompt caching。了解为什么模型切换会触发缓慢的未缓存回合、`/compact` 的成本、为什么 CLAUDE.md 编辑在会话中期不适用，以及如何检查缓存命中率。
+> 了解为什么在 Claude Code 中切换模型会触发一个缓慢的未缓存轮次、`/compact` 的成本，以及如何检查提示缓存命中率。
 
 Prompt caching 使 Claude Code 更快、更经济高效。没有缓存，API 会在每个回合重新处理您的完整历史记录。有了缓存，它会重用已经处理过的内容，按照[缓存令牌费率](https://platform.claude.com/docs/en/about-claude/pricing)对重新读取进行计费，并仅完全处理已更改的内容。
 
@@ -16,7 +24,7 @@ Claude Code 为您处理 prompt caching，除非您[禁用它](#disable-prompt-c
 
 API 通过将每个请求的开始部分（称为前缀）与最近处理的内容进行匹配来进行缓存。在正常的轮次中，前缀是整个前一个请求，只有最新的交互是新的。匹配是精确的，因此前缀中任何地方的更改都会重新计算其后的所有内容。没有按文件或按段的缓存。有关底层机制，请参阅 API 参考中的[提示缓存的工作原理](https://platform.claude.com/docs/en/build-with-claude/prompt-caching#how-prompt-caching-works)。
 
-![四个轮次显示为逐渐增长的水平条。每个轮次的请求包含上一轮次的所有内容，并在末尾附加最新的交互。在第二轮和第三轮中，未更改的前缀从缓存中读取，只有新的交互被处理。在第四轮中，系统提示词发生了更改，因此前缀不再匹配，整个请求被重新处理并写入。](https://mintcdn.com/claude-code/VbDJw--l6T9a9Wvm/images/prompt-caching-prefix.svg?fit=max\&auto=format\&n=VbDJw--l6T9a9Wvm\&q=85\&s=f2e8f0b8298a50305fe428ca3f1d1594)
+![四个轮次显示为逐渐增长的水平条。每个轮次的请求包含上一轮次的所有内容，并在末尾附加最新的交互。在第二轮和第三轮中，未更改的前缀从缓存中读取，只有新的交互被处理。在第四轮中，系统提示词发生了更改，因此前缀不再匹配，整个请求被重新处理并写入。](https://mintcdn.com/claude-code/YB7cfQ3GGHWloF2k/images/prompt-caching-prefix.svg?fit=max\&auto=format\&n=YB7cfQ3GGHWloF2k\&q=85\&s=b7de545451b03b61b1164dc1f8749e81)
 
 为了充分利用前缀匹配，Claude Code 对每个请求进行排序，使得在轮次之间很少更改的内容首先出现：
 
@@ -26,14 +34,14 @@ API 通过将每个请求的开始部分（称为前缀）与最近处理的内�
 | 项目上下文 | CLAUDE.md、自动记忆、无作用域的规则 | 会话开始时，或在 `/clear` 或 `/compact` 之后 |
 | 对话 | 您的消息、Claude 的回复、工具结果 | 每个轮次 |
 
-对对话层的更改会使系统提示词和项目上下文保持缓存。对系统提示词的更改会使所有内容失效，因为所有后续内容现在位于不同的前缀后面。第三列给出了常见的触发条件，而不是详尽的列表，下面的部分涵盖了完整的集合。
+向对话层添加内容会使系统提示词和项目上下文保持缓存。对系统提示词的更改会使所有内容失效，因为所有后续内容现在位于不同的前缀后面。第三列给出了常见的触发条件，而不是详尽的列表，下面的部分涵盖了完整的集合。
 
-前缀匹配规则解释了本页上的大多数行为。例如，[计划模式](https://code.claude.com/docs/zh-CN/permission-modes.md#analyze-before-you-edit-with-plan-mode)和 [skill 加载](https://code.claude.com/docs/zh-CN/skills.md)将其指令作为对话消息附加，因此缓存的前缀保持完整。
+前缀匹配规则解释了本页上的大多数行为。例如，[计划模式](https://code.claude.com/docs/zh-CN/permission-modes.md#analyze-before-you-edit-with-plan-mode)和 [skill 加载](https://code.claude.com/docs/zh-CN/skills.md#skill-content-lifecycle)将其指令作为对话消息附加，因此缓存的前缀保持完整。
 
 有两个设置不在层表中出现，但仍然影响缓存的内容：
 
 * **模型**：每个模型都有自己的缓存。切换模型会重新计算整个请求，即使内容相同。请参阅下面的[切换模型](#switching-models)。
-* **effort 级别**：在大多数模型上，每个 effort 级别都有自己的缓存，因此在会话中途更改 effort 级别会重新计算整个请求。在使用 API 密钥或 Claude 订阅的 Opus 5.5、Sonnet 5.5、Haiku 5.5 和 Fable 5.1 上，缓存默认保持完整。请参阅下面的[更改 effort 级别](#changing-effort-level)。
+* **effort 级别**：在大多数模型上，每个 effort 级别都有自己的缓存，因此在会话中途更改 effort 会重新计算整个请求。有关能保持缓存的模型，请参阅[更改 effort 级别](#changing-effort-level)。
 
 > [!TIP]
 >
@@ -80,30 +88,35 @@ Claude Code 还会在对话中途附加系统上下文，例如文件更改通�
 
 当您在终端运行 `/model` 时，Claude Code 会要求您确认切换，但仅限于缓存仍然温暖且新模型不是产生最后一个回复的模型时。缓存在 Claude Code 在此对话中最后一次发送请求或 Claude 最后一次回复后的一个[缓存 TTL](#cache-lifetime) 内保持温暖。一旦该时间过去，缓存就会过期，因此 Claude Code 会在不询问的情况下进行切换。
 
-在 v2.1.238 之前，Claude Code 不检查缓存 TTL，即使在缓存过期后也会询问。
-
 您也可以通过 [PreModelSwitch hook](https://code.claude.com/docs/zh-CN/hooks.md#premodelswitch-decision-control) 要求此确认或跳过它。
 
-[`opusplan` 模型设置](https://code.claude.com/docs/zh-CN/model-config#opusplan-model-setting)在计划模式下解析为 Opus，在执行期间解析为 Sonnet，因此每次切换计划模式都是一次模型切换并启动新的缓存。
+以下功能也会切换模型，因此下一个请求会启动新的缓存：
 
-Fable 模型、Opus 5.5、Sonnet 5.5 和 Opus 5 上的[自动模型回退](https://code.claude.com/docs/zh-CN/model-config.md#automatic-model-fallback)也是一次模型切换。当安全分类器将某个请求标记为属于具有备用模型的类别时，Claude Code 会在该模型上重新运行请求，会话也会在该模型上继续。
+* **[`opusplan`](https://code.claude.com/docs/zh-CN/model-config#opusplan-model-setting)**：每次您切换计划模式时，在 Opus 和 Sonnet 之间切换
+* **[自动模型回退](https://code.claude.com/docs/zh-CN/model-config.md#automatic-model-fallback)**：在某个请求被标记后，将您的会话转移到备用模型
 
-当 skill 或命令的 frontmatter 指定的 [`model`](https://code.claude.com/docs/zh-CN/skills#frontmatter-reference) 不同于会话当前模型时，该轮次也是一次模型切换：下一个请求读取整个对话历史记录而没有缓存命中。会话模型在您的下一个提示词时恢复。`context: fork` skill 则设置的是[分叉子代理的模型](https://code.claude.com/docs/zh-CN/skills.md#run-skills-in-a-subagent)。
+#### 设置模型的 skill 和命令
+
+当 skill 或命令的 [`model` 值生效](https://code.claude.com/docs/zh-CN/skills#frontmatter-reference)且不同于会话当前模型时，该轮次就是一次模型切换。下一个请求会读取整个对话历史记录而没有缓存命中。会话模型在您的下一个提示词时恢复。使用 `context: fork` 时，该值会改为应用于一个拥有[自己的缓存](#subagents-and-the-cache)的[子代理](https://code.claude.com/docs/zh-CN/skills.md#run-skills-in-a-subagent)。
 
 ### 更改 effort 级别
 
 在大多数模型上，在会话中途更改 [effort 级别](https://code.claude.com/docs/zh-CN/model-config.md#adjust-effort-level)意味着下一个请求会读取整个对话历史记录而没有缓存命中。当缓存仍然温暖时，Claude Code 会要求您先确认更改。
 
-在 Opus 5.5、Sonnet 5.5、Haiku 5.5 和 Fable 5.1 上使用 API 密钥或 Claude 订阅时，更改 effort 会保持缓存。Claude Code 会在不询问的情况下[应用新级别](https://code.claude.com/docs/zh-CN/model-config.md#when-a-new-effort-level-starts)。在 Amazon Bedrock、Google Cloud 的 Agent Platform 或 [Claude 应用网关](https://code.claude.com/docs/zh-CN/claude-apps-gateway)上，或者当您设置了 [`CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`](https://code.claude.com/docs/zh-CN/llm-gateway-protocol#disable-pre-release-capabilities) 或您的组织具有 HIPAA 配置时，其行为与大多数模型相同。
+#### 更改 effort 时保留已缓存上下文的模型
 
-在 v2.1.260 之前，在 Fable 5.1 上使用 API 密钥或 Claude 订阅更改 effort 也会使缓存失效。
+在 Fable 5.1 及更高版本、Opus 5.5 及更高版本、Sonnet 5.5 及更高版本以及 Haiku 5.5 上，您的设置方式决定了更改 effort 是否会保留缓存：
+
+* **API 密钥或 Claude 订阅**：默认情况下，缓存保持完整，Claude Code 会在不询问的情况下[应用新级别](https://code.claude.com/docs/zh-CN/model-config.md#when-a-new-effort-level-starts)
+* **Amazon Bedrock、Google Cloud 的 Agent Platform 或 [Claude 应用网关](https://code.claude.com/docs/zh-CN/claude-apps-gateway)**：保留缓存需要 Claude Code v2.1.347 或更高版本
+* **您设置了 [`CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`](https://code.claude.com/docs/zh-CN/llm-gateway-protocol#disable-pre-release-capabilities)，或您的组织具有 HIPAA 配置**：下一个请求没有缓存命中
 
 ### 启用快速模式
 
-[快速模式](https://code.claude.com/docs/zh-CN/fast-mode.md)和标准速度各自保留独立的缓存，因此在您启用或关闭快速模式后，下一个请求无法使用另一种速度所缓存的内容。在一个对话中第一次启用快速模式时，下一个请求会以未缓存的方式读取到目前为止的整个对话，并按[快速模式费率](https://code.claude.com/docs/zh-CN/fast-mode.md#understand-the-cost-tradeoff)计费。为了使该成本保持较小，请在会话开始时启用它。
+[快速模式](https://code.claude.com/docs/zh-CN/fast-mode.md)和标准速度各自保留独立的缓存，因此在您启用或关闭快速模式后，下一个请求无法使用另一种速度所缓存的内容。在一个对话中第一次启用快速模式时，到目前为止的整个对话会按[快速模式定价](https://code.claude.com/docs/zh-CN/fast-mode.md#understand-the-cost-tradeoff)作为[缓存写入](https://platform.claude.com/docs/en/about-claude/pricing#prompt-caching)计费。为了使该成本保持较小，请在会话开始时启用它。
 
-* 如果您在 Claude 工作时启用它，该轮次会以标准速度完成，任何未缓存读取的费用会在您下一轮次的第一个请求上产生。
-* 如果您当前的模型不支持快速模式，启用快速模式也会[将您切换到 Opus](https://code.claude.com/docs/zh-CN/fast-mode.md#toggle-fast-mode)。该[模型切换](#switching-models)本身会从当前运行轮次中的下一个请求开始启动新的缓存。
+* 如果您在 Claude 工作时启用它，该轮次会以标准速度完成，该费用会在您下一轮次的第一个请求上产生。
+* 如果运行 `/fast` 也会[切换您的模型](https://code.claude.com/docs/zh-CN/fast-mode.md#toggle-fast-mode)，该[模型切换](#switching-models)本身会从当前运行轮次中的下一个请求开始启动新的缓存。
 
 之后的每次切换都会以未缓存的方式读取您所切换到的速度尚未缓存的内容。Claude Code 自行进行的速度更改，例如[速率限制后回退到标准速度](https://code.claude.com/docs/zh-CN/fast-mode.md#handle-rate-limits)以及稍后返回快速模式，也算作切换。
 
@@ -112,22 +125,18 @@ Fable 模型、Opus 5.5、Sonnet 5.5 和 Opus 5 上的[自动模型回退](https
 工具定义位于系统提示词层，因此当请求中的工具定义集在轮次之间发生变化时，缓存会失效。切换[顾问工具](https://code.claude.com/docs/zh-CN/advisor.md)是一个例外：其定义位于缓存断点之后，因此启用或禁用 `/advisor` 会保持缓存的前缀完整。[MCP 服务器](https://code.claude.com/docs/zh-CN/mcp.md)的更改是否会导致缓存失效，取决于[工具搜索](https://code.claude.com/docs/zh-CN/mcp.md#scale-with-mcp-tool-search)是否延迟加载会话的 MCP 工具，这是受支持模型上的默认行为：
 
 * **工具延迟加载**：Claude Code 在整个对话中保持对话第一个请求中的工具列表，因此服务器在会话中途连接或断开连接不会干扰任何已缓存的内容。在第一个请求之后才完成连接的服务器会将其工具作为延迟定义提供，由 Claude 按需加载。
-* **工具预先加载**：添加定义会使缓存失效，有意移除定义也会。这适用于[工具搜索被关闭或不可用](https://code.claude.com/docs/zh-CN/mcp.md#configure-tool-search)的情况，例如：
-  * Google Cloud 的 Agent Platform 上早于 Opus 4.5、Sonnet 4.5 和 Haiku 4.5 的模型
-  * Microsoft Foundry [托管于 Azure 的部署](https://platform.claude.com/docs/en/build-with-claude/claude-in-microsoft-foundry#hosting-options)，且 Claude Code 检测到该部署拒绝工具搜索时
+* **工具预先加载**：添加定义会使缓存失效，有意移除定义也会。这适用于[工具搜索被关闭或不可用](https://code.claude.com/docs/zh-CN/mcp.md#configure-tool-search)的情况，例如 Google Cloud 的 Agent Platform 上早于 Opus 4.5、Sonnet 4.5 和 Haiku 4.5 的模型。
 
 没有工具搜索时，会话中途的服务器更改是否使缓存失效取决于更改的内容。对于每种更改，下表给出缓存是否保持以及下一个请求中工具定义的变化情况。
 
 | 会话中途的更改 | 缓存 | 下一个请求中的工具定义 |
 | - | - | - |
 | 服务器连接，或[动态工具更新](https://code.claude.com/docs/zh-CN/mcp.md#dynamic-tool-updates)添加工具 | 失效 | 添加新定义 |
-| 服务器在您未执行任何操作的情况下断开，例如 stdio 服务器的进程退出 | 保持 | 服务器的定义保持不变。对其工具的调用会返回错误而不是运行，除非 Claude Code 为该调用[重新启动服务器](https://code.claude.com/docs/zh-CN/mcp.md#stdio-servers-that-exit-or-fail-to-start) |
+| 服务器在您未执行任何操作的情况下断开，例如 stdio 服务器的进程退出 | 保持 | 服务器的定义保持不变 |
 | 远程服务器在连接断开后[自动重新连接](https://code.claude.com/docs/zh-CN/mcp.md#automatic-reconnection) | 保持，除非在服务器重新连接期间发送的请求添加了 `WaitForMcpServers` 工具，这会使缓存失效一次 | 服务器的定义保持不变。如果对话尚未列出 `WaitForMcpServers`，在服务器重新连接期间发送的请求可能会添加它，之后该工具会在对话的其余部分保持列出 |
 | 您有意移除工具，例如使用[拒绝规则](#denying-an-entire-tool)或在 `/mcp` 中禁用其服务器 | 失效 | 定义被移除 |
 
 当您恢复一个工具加载到前缀中的对话时，在第一个请求发出时，其中某个 MCP 服务器可能仍在连接中。如果会话记录中记录了该服务器的工具定义，该请求会按记录包含它们，因此当服务器以相同的工具完成连接时，请求不会发生变化。
-
-编辑您的 MCP 配置本身不会改变缓存。新配置仅在重启后生效，届时服务器才会连接或断开连接。
 
 ### 启用或禁用插件
 
@@ -147,18 +156,16 @@ Claude Code 永远不会因插件的 skill、命令、Agent、hook、监视器�
 
 #### 插件更改何时应用
 
-您在 `/plugin` 菜单中所做的更改会通过 [`/reload-plugins`](https://code.claude.com/docs/zh-CN/plugins/cli-reference#reload-plugins) 应用，Claude Code 会在您关闭菜单时为您运行它。无论是附加公告还是完整重新读取，您都会在更改应用后的第一个轮次中支付该成本。Claude Code 也可以自行应用更改：
+您在 `/plugin` 菜单中所做的更改会通过 [`/reload-plugins`](https://code.claude.com/docs/zh-CN/plugins/cli-reference#reload-plugins) 应用，Claude Code 会在您关闭菜单时为您运行它。任何成本都会在更改应用后的第一个轮次中产生。Claude Code 也可以自行应用更改：
 
 * 对于具有 `command` 源的插件，Claude Code [可以自行重新加载插件](https://code.claude.com/docs/zh-CN/plugins/loading.md#when-a-command-source-re-runs)。
 * 当您[从 `/plugin` 界面安装插件](https://code.claude.com/docs/zh-CN/plugins/install#install-a-plugin)时，Claude Code 可以在安装期间激活它。安装摘要会告诉您是否已激活。
-* 当您在 v2.1.246 或更高版本上[使用 `/cd` 移动会话](https://code.claude.com/docs/zh-CN/permissions#move-the-session-to-another-directory)时，Claude Code 会在移动过程中应用新目录的设置所启用的插件，而不会出现会搁置 `/reload-plugins` 的完整重新读取警告。
+* 当您在 v2.1.246 或更高版本上[使用 `/cd` 移动会话](https://code.claude.com/docs/zh-CN/permissions#move-the-session-to-another-directory)时，Claude Code 会应用新目录的设置所启用的插件，[需要安装的插件](https://code.claude.com/docs/zh-CN/plugins/loading.md#enabled-in-project-settings-but-not-installed)除外。该更改是移动过程的一部分，不会出现会搁置 `/reload-plugins` 的完整重新读取警告。
 * 在交互式会话中，当您在使用 `--plugin-dir` 传入的[插件文件夹](https://code.claude.com/docs/zh-CN/plugins/create.md#load-a-directory-or-archive-for-one-session)中添加或移除插件时，更改会立即应用。如果应用它会触发完整重新读取，Claude Code 会搁置该更改，并显示一条通知提示运行 `/reload-plugins`。需要 Claude Code v2.1.265 或更高版本。
 
 当 `/reload-plugins` 运行且重新加载会触发完整重新读取时，Claude Code 会显示警告且不应用重新加载。运行 `/reload-plugins --force` 可强制应用。
 
-当您直接在会话中输入 `/reload-plugins` 时，它也可以在没有交互式终端的会话中运行，例如桌面应用、Agent SDK 以及使用 `-p` 的[非交互模式](https://code.claude.com/docs/zh-CN/headless.md)。需要 Claude Code v2.1.260 或更高版本。
-
-在这些会话中，重新加载会应用除插件 MCP 服务器更改之外的所有内容，插件 MCP 服务器更改会[在您的下一个会话中生效](https://code.claude.com/docs/zh-CN/plugins/cli-reference.md#reload-plugins)，因此永远不会在会话中途导致完整重新读取的成本。
+当您直接在会话中输入 `/reload-plugins` 时，它也可以在没有交互式终端的会话中运行，例如桌面应用、Agent SDK 以及使用 `-p` 的[非交互模式](https://code.claude.com/docs/zh-CN/headless.md)。需要 Claude Code v2.1.260 或更高版本。在这些会话中，重新加载会应用除[插件 MCP 服务器更改](https://code.claude.com/docs/zh-CN/plugins/cli-reference.md#reload-plugins)之外的所有内容。
 
 #### 您在一个会话中启用然后禁用的插件
 
@@ -174,14 +181,14 @@ Claude Code 永远不会因插件的 skill、命令、Agent、hook、监视器�
 
 ### 压缩对话
 
-[压缩](https://code.claude.com/docs/zh-CN/context-window.md#what-survives-compaction)会用摘要替换您的消息历史记录。按照设计，这会使对话层失效：下一个请求拥有一个新的、更短的历史记录，与旧的历史记录不共享前缀。系统提示词层和项目上下文层可以保持缓存：
+[压缩](https://code.claude.com/docs/zh-CN/context-window.md#what-survives-compaction)会用摘要替换您的消息历史记录。这会使对话层失效：下一个请求拥有一个新的、更短的历史记录，与旧的历史记录不共享前缀。
 
-* **系统提示词**：下一个请求会从缓存中读取此层，除非某个[恢复的对话](#resuming-a-session)保留了现已过时的系统提示词。该对话第一次被压缩时，Claude Code 会将其切换为当前的提示词，下一个请求会重建此层的缓存一次。
-* **项目上下文**：Claude Code 会从磁盘重新加载此层。仅当 CLAUDE.md 和记忆自会话开始以来未改变时，下一个请求才会从缓存中读取它。
+* **系统提示词**：当对话的提示词是最新的时，下一个请求会从缓存中读取此层。如果该提示词已过时，例如在您[恢复对话](#resuming-a-session)之后，Claude Code 会切换为当前的提示词，下一个请求会重建此层的缓存一次。
+* **项目上下文**：Claude Code 会从磁盘重新加载此层。它与对话一起缓存，因此在 `/compact` 或自动压缩之后，即使其文件未改变，其缓存也会被重建。
 
 为了生成摘要，Claude Code 会发送一个单独的请求。该请求会重复您对话的系统提示词、工具以及正在被摘要的历史记录，并以一条摘要指令结尾。当缓存温暖时，该请求会从缓存中读取您的前缀。因此，会话中途的 `/compact` 成本只是上下文大小所暗示成本的一小部分，其大部分时间都花在生成摘要上。
 
-在超过[缓存生命周期](#cache-lifetime)的中断之后，已没有缓存可读，因此摘要请求会将该历史记录作为未缓存的输入重新处理。这就是为什么在您[恢复旧会话](https://code.claude.com/docs/zh-CN/sessions.md#resume-a-session)时 `/compact` 的成本最高。无论缓存温暖还是已冷，压缩后的轮次都只需为短得多的摘要重建对话缓存，因此该轮次并不是耗时的部分。
+在超过[缓存生命周期](#cache-lifetime)的中断之后，已没有缓存可读，因此摘要请求会将该历史记录作为未缓存的输入重新处理。这就是为什么在您[恢复旧会话](https://code.claude.com/docs/zh-CN/sessions.md#resume-a-session)时 `/compact` 的成本最高。无论缓存温暖还是已冷，压缩后的轮次都只需为短得多的历史记录重建对话缓存，因此该轮次并不是耗时的部分。
 
 > [!TIP]
 >
@@ -193,7 +200,7 @@ Claude Code 永远不会因插件的 skill、命令、Agent、hook、监视器�
 
 API 限制每个请求可以携带的图像和 PDF 数量。有关当前数值，请参阅 API 文档中的[请求限制](https://platform.claude.com/docs/en/build-with-claude/vision#request-limits)。Claude Code 还会限制请求中图像和 PDF 的总大小，因此大型屏幕截图会比小型屏幕截图以更少的数量达到限制。
 
-当下一个请求会超过任一限制时，Claude Code 会从其发送的内容中移除一批最旧的图像和 PDF，从而为更多内容腾出空间，之后才需要再次移除。Claude 将无法再看到被移除的图像。如果 Claude 再次需要其中某张，请重新分享它。
+当下一个请求会超过任一限制时，Claude Code 会从其发送的内容中移除一批较旧的图像和 PDF。Claude 将无法再看到被移除的图像。如果 Claude 需要其中某张，请重新分享它。
 
 移除图像会改变包含它们的消息，因此下一个请求会从这些消息中最早的一条开始重新处理对话。由于 Claude Code 每次移除一批，您会看到每批一个较慢的轮次，而不是每张新屏幕截图一个。
 
@@ -207,7 +214,7 @@ API 限制每个请求可以携带的图像和 PDF 数量。有关当前数值�
 
 ## 保持缓存的操作
 
-这些操作要么追加到对话的末尾，要么根本不触及请求。其中一些操作（例如编辑 CLAUDE.md）保持缓存的原因与该更改在运行会话中不会生效直到 `/clear`、`/compact` 或重启的原因相同。
+这些操作要么追加到对话的末尾，要么根本不触及请求。
 
 * [编辑仓库中的文件](#editing-files-in-your-repository)
 * [在会话中编辑 CLAUDE.md](#editing-claude-md-mid-session)
@@ -220,13 +227,13 @@ API 限制每个请求可以携带的图像和 PDF 数量。有关当前数值�
 
 ### 编辑仓库中的文件
 
-文件内容仅在 Claude 读取文件时进入上下文，而读取操作会追加到对话中。编辑 Claude 之前读过的文件不会追溯性地改变历史记录中的早期读取。相反，Claude Code 会追加一条 [`<system-reminder>`](https://code.claude.com/docs/zh-CN/glossary#system-reminder) 注明文件已更改，Claude 会在需要时重新读取该文件。
+当您编辑 Claude 已经读取过的源文件时，缓存的前缀保持完整，因为您的编辑不会改变对话中已有的副本。
 
 ### 在会话中编辑 CLAUDE.md
 
-您的项目根目录和用户级 CLAUDE.md 文件在会话开始时读取一次并保存在内存中。在会话中编辑它们不会使缓存失效，但编辑也不会应用。Claude 继续使用在会话开始时加载的版本。新内容在下一次 `/clear`、`/compact` 或重启时加载。
+当您在会话中编辑项目根目录或用户级 CLAUDE.md 时，缓存的前缀保持完整。Claude Code 在会话开始时读取这些文件并将其保存在内存中。要重新加载它们，请运行 `/clear` 或 `/compact`，或重启 Claude Code。
 
-[子目录中的嵌套 CLAUDE.md 文件](https://code.claude.com/docs/zh-CN/memory.md)和[带有 `paths:` frontmatter 的规则](https://code.claude.com/docs/zh-CN/memory#path-specific-rules)稍后按需加载。在其加载前自行编辑确实会生效。加载后，内容成为对话历史的一部分，所以中途编辑不会追溯性地改变它。
+[子目录中的嵌套 CLAUDE.md 文件](https://code.claude.com/docs/zh-CN/memory.md#how-claude-md-files-load)和[带有 `paths:` frontmatter 的规则](https://code.claude.com/docs/zh-CN/memory#path-specific-rules)会在稍后按需加载。在其加载之前自行编辑，修改会生效。加载之后，其内容已成为对话历史的一部分，因此会话中途的编辑不会追溯性地更改它。
 
 ### 更改权限模式
 
@@ -236,11 +243,9 @@ API 限制每个请求可以携带的图像和 PDF 数量。有关当前数值�
 
 当您在会话中使用 [`/output-style`](https://code.claude.com/docs/zh-CN/output-styles#change-your-output-style)、`/config` 或 `outputStyle` 设置切换[输出样式](https://code.claude.com/docs/zh-CN/output-styles.md)时，Claude 从您的下一条消息开始使用新样式。Claude Code 将新样式的指令作为对话中的消息传递，所以该请求仍然从缓存中读取系统提示词和早期对话。
 
-在 v2.1.251 之前，中途样式切换保持缓存但直到您运行 `/clear` 或启动新会话时才应用。
-
 ### 调用 skill 和命令
 
-[Skills](https://code.claude.com/docs/zh-CN/skills.md) 和[命令](https://code.claude.com/docs/zh-CN/commands.md)在调用点将其指令作为用户消息注入。对话中早期的任何内容都不会改变。frontmatter 中命名 `model` 的 skill 或命令可以是该轮的[模型切换](#switching-models)。
+[Skills](https://code.claude.com/docs/zh-CN/skills.md) 和[命令](https://code.claude.com/docs/zh-CN/commands.md)在调用点将其指令作为用户消息注入。对话中早期的任何内容都不会改变。[`model` 值生效](https://code.claude.com/docs/zh-CN/skills#frontmatter-reference)的 skill 或命令可能构成该轮次的[模型切换](#switching-models)。
 
 ### 运行 `/recap`
 
@@ -250,19 +255,19 @@ API 限制每个请求可以携带的图像和 PDF 数量。有关当前数值�
 
 [`/rewind`](https://code.claude.com/docs/zh-CN/checkpointing) 将您的对话截断回到较早的轮次。剩余的历史是缓存在该点构建时的相同内容，系统提示词和项目上下文层保持不变，所以下一个请求会命中较早的缓存条目。从那时起的每一轮都读过该前缀，即使原始轮次比 TTL 更久远，也保持了该条目的活跃。
 
-恢复文件检查点与对话一起对缓存没有单独的影响。文件内容仅在 Claude 读取文件时进入上下文，与[编辑仓库中的文件](#editing-files-in-your-repository)相同。
+恢复文件检查点与对话一起对缓存没有单独的影响。
 
 ## 恢复会话
 
-当你[恢复会话](https://code.claude.com/docs/zh-CN/sessions.md#resume-a-session)时，Claude Code 会重新发送整个对话，请求会从缓存中读取其前缀中未更改且仍在[缓存生命周期](#cache-lifetime)内的任何部分。本页顶部的层表说明了每一层的变化。
+当您[恢复会话](https://code.claude.com/docs/zh-CN/sessions.md#resume-a-session)时，下一个请求会从缓存中读取其前缀中未更改且仍在[缓存生命周期](#cache-lifetime)内的任何部分。本页顶部的层表说明了哪些因素会改变每一层。
 
-系统提示词会在[Claude Code 升级](#upgrading-claude-code)后或在恢复时使用不同的[`--append-system-prompt`](https://code.claude.com/docs/zh-CN/cli-reference#system-prompt-flags)文本时发生变化。默认情况下，恢复的对话会保持其启动时的系统提示词，因此其历史记录仍然位于相同的提示词后面，更改会在对话被压缩或在新对话中生效。[恢复的对话中的系统提示词标志](https://code.claude.com/docs/zh-CN/cli-reference.md#system-prompt-flags-in-resumed-conversations)涵盖了系统提示词标志在恢复的对话中的情况。
+系统提示词会在[Claude Code 升级](#upgrading-claude-code)后或在恢复时使用不同的[`--append-system-prompt`](https://code.claude.com/docs/zh-CN/cli-reference#system-prompt-flags)文本时发生变化。默认情况下，恢复的对话会保持其启动时的系统提示词，因此其历史记录仍然位于相同的提示词后面，更改会在对话被压缩或在新对话中生效。[恢复的对话中的系统提示词标志](https://code.claude.com/docs/zh-CN/cli-reference.md#system-prompt-flags-in-resumed-conversations)涵盖了 Claude Code 改为在每个请求上重新构建系统提示词的情况。
 
 ## 缓存生命周期
 
-缓存的前缀在不活动期间后过期。每个命中缓存的请求都会重置计时器，所以只要您继续工作，缓存就保持温暖。在足够长的间隙之后，下一个请求重新计算完整输入并重新建立缓存，这就是为什么步开后的第一个回合可能明显更慢。
+缓存的前缀在不活动期间后过期。每个命中缓存的请求都会重置计时器，所以只要您继续工作，缓存就保持温暖。在足够长的间隙之后，下一个请求重新计算完整输入并重新建立缓存，这就是为什么离开后回来的第一个回合可能明显更慢。
 
-生存时间 (TTL) 控制缓存存活的间隙有多长。API 提供两个：五分钟 TTL 和[一小时 TTL](https://platform.claude.com/docs/en/build-with-claude/prompt-caching#1-hour-cache-duration)，它通过更长的中断保持缓存温暖，但[以更高的速率计费缓存写入](https://platform.claude.com/docs/en/build-with-claude/prompt-caching#pricing)。较长的 TTL 在您让会话空闲并返回到它时很有帮助，因为您跳过了过期前缀成本的重新处理。对于从不空闲超过五分钟的短工作突发，它成本更高，其中更高的写入速率适用，较长的缓存生命周期未被使用。
+生存时间 (TTL) 控制缓存存活的间隙有多长。API 提供两个：五分钟 TTL 和[一小时 TTL](https://platform.claude.com/docs/en/build-with-claude/prompt-caching#1-hour-cache-duration)，它通过更长的中断保持缓存温暖，但[以更高的费率计费缓存写入](https://platform.claude.com/docs/en/build-with-claude/prompt-caching#pricing)。较长的 TTL 在您让会话空闲并返回到它时很有帮助，因为您跳过了过期前缀成本的重新处理。对于从不空闲超过五分钟的短工作突发，它成本更高，其中更高的写入费率适用，较长的缓存生命周期未被使用。
 
 ### 每个请求获得哪个 TTL
 
@@ -273,7 +278,7 @@ Claude Code 按请求决定 TTL，每个请求都属于以下两个固定桶之�
 
 除非您自己选择 TTL，否则 Claude Code 仅在您计划包含的使用范围内的 Claude 订阅上请求一小时 TTL。在那里，它为主对话请求一小时，加上 Anthropic 在服务器端控制的一小组助手请求。此表给出了两种计费方式下每个桶的默认 TTL。
 
-| 请求桶 | Claude 订阅，在计划使用范围内 | 使用额度、API 密钥或云提供商 |
+| 请求桶 | Claude 订阅，在计划使用范围内 | 超出套餐限制后的使用额度、API 密钥或云提供商 |
 | - | - | - |
 | 主对话 | 一小时 | 五分钟 |
 | 其他所有内容 | 五分钟，除了服务器控制的助手请求获得一小时 | 五分钟 |
@@ -325,8 +330,8 @@ Claude Code 按请求决定 TTL，每个请求都属于以下两个固定桶之�
 
 | 字段 | 含义 |
 | - | - |
-| `cache_creation_input_tokens` | 在此回合写入缓存的令牌，按缓存写入速率计费 |
-| `cache_read_input_tokens` | 在此回合从缓存提供的令牌，按模型的[缓存令牌速率](https://platform.claude.com/docs/en/about-claude/pricing)计费，低于标准输入速率 |
+| `cache_creation_input_tokens` | 在此回合写入缓存的令牌，按缓存写入费率计费 |
+| `cache_read_input_tokens` | 在此回合从缓存提供的令牌，按模型的[缓存令牌费率](https://platform.claude.com/docs/en/about-claude/pricing)计费，低于标准输入费率 |
 
 高读取与创建比率意味着缓存工作良好。如果创建在回合之间保持高位，您的前缀中有什么在改变。[使缓存失效的操作](#actions-that-invalidate-the-cache)部分列出了常见原因。
 
@@ -335,6 +340,19 @@ Claude Code 按请求决定 TTL，每个请求都属于以下两个固定桶之�
 当 Claude Code 能够识别时，`Prompt cache (main)` 行还会命名最后一次未命中的可能原因，例如 `likely cause: tool definitions changed`。可能原因文本需要 Claude Code v2.1.260 或更高版本。
 
 为了在整个组织中获得可见性，OpenTelemetry 导出器报告每个用户和会话的缓存读取和创建令牌。有关指标和事件属性参考，请参阅[监控使用](https://code.claude.com/docs/zh-CN/monitoring-usage.md)。
+
+### 在 VS Code 中检查提示词缓存
+
+在 [VS Code 扩展](https://code.claude.com/docs/zh-CN/vs-code.md)中，聊天面板的输入框会跟踪提示词缓存的剩余时间。
+
+**提示词缓存时钟**：输入框中的时钟图标会估算对话的[提示词缓存](#how-the-cache-is-organized)在过期前还剩多少时间。它从缓存的五分钟或一小时[生命周期](#cache-lifetime)开始倒计时，每个使用缓存的回复都会重新开始倒计时。除压缩外，[使缓存失效的操作](#actions-that-invalidate-the-cache)不会重置时钟。
+
+在何处查看倒计时的剩余分钟数取决于 **New Look** 设置：
+
+* 关闭 [**New Look** 设置](https://code.claude.com/docs/zh-CN/vs-code-settings.md#turn-the-new-look-on-or-off)时，图标会在倒计时期间显示剩余分钟数，例如 **12m**。
+* 开启 **New Look** 设置时，图标在倒计时期间保持隐藏，因此请将鼠标悬停在输入框中的模型名称上以查看剩余分钟数。在您更改模型、effort 级别、思考或快速模式后，倒计时会继续，但在下一个回复之前您不会看到分钟数。
+
+当倒计时结束时，或者在对话刚被[压缩](#compacting-the-conversation)之后，您会看到不带分钟数的图标，直到下一个回复。倒计时结束后，缓存很可能已过期，因此在缓存重建期间，对您下一条消息的回复可能会更慢且成本更高。如果五分钟的生命周期总是在您发送消息的间隔中耗尽，请参阅[自行选择 TTL](#choose-the-ttl-yourself)。
 
 ## 子代理和缓存
 
@@ -349,7 +367,7 @@ Claude Code 按请求决定 TTL，每个请求都属于以下两个固定桶之�
 * **会话副本**：你[使用 `/fork` 复制的会话](https://code.claude.com/docs/zh-CN/agent-view#copy-the-session-with-%2Ffork)在复制的对话末尾作为消息接收其隔离指令，所以原始对话构建的缓存保持完整。
 * **压缩**：[压缩对话](#compacting-the-conversation)中描述的摘要调用使用相同的前缀共享方法。
 * **恢复的子代理**：当 Claude [恢复子代理](https://code.claude.com/docs/zh-CN/sub-agents.md#resume-subagents)时，恢复运行的第一个请求可以读取原始运行预热的缓存。
-* **工作流扇出**：在[工作流扇出](https://code.claude.com/docs/zh-CN/workflows.md#prompt-caching-in-a-fan-out)中，相同前缀的代理，Claude Code 默认将除第一个外的所有代理保留最多 5 秒，所以它们的第一个请求可以读取第一个代理缓存的前缀。
+* **工作流扇出**：在相同前缀 Agent 的[工作流扇出](https://code.claude.com/docs/zh-CN/workflows.md#prompt-caching-in-a-fan-out)中，Claude Code 默认让除第一个外的所有 Agent 等待最多 5 秒，以便它们的第一个请求可以读取第一个 Agent 缓存的前缀。
 
 ## 禁用 prompt caching
 
@@ -365,13 +383,21 @@ Claude Code 按请求决定 TTL，每个请求都属于以下两个固定桶之�
 
 `DISABLE_PROMPT_CACHING_HAIKU` 适用于默认 Haiku 模型，即 `haiku` 别名解析到的模型。它在该模型运行的任何地方禁用缓存，包括当它是您的主模型时的主对话。覆盖主对话需要 Claude Code v2.1.283 或更高版本。
 
-该变量还涵盖您使用已弃用的 `ANTHROPIC_SMALL_FAST_MODEL` 变量设置的后台模型，当该模型与您的主模型不同时。
+Sonnet 和 Opus 变量仅覆盖该模型的[默认版本](https://code.claude.com/docs/zh-CN/model-config.md#model-aliases)。例如，如果您的默认 Sonnet 是 Sonnet 5.6，`DISABLE_PROMPT_CACHING_SONNET` 会让 Sonnet 5 保持缓存启用。要关闭其他版本的缓存，请设置 `DISABLE_PROMPT_CACHING`。
 
-您固定为主模型的不同 Haiku 版本保持缓存；设置 `DISABLE_PROMPT_CACHING` 以禁用其缓存。
+### 为组织设置缓存策略
 
-`DISABLE_PROMPT_CACHING_SONNET` 和 `DISABLE_PROMPT_CACHING_OPUS` 分别适用于 `sonnet` 或 `opus` 别名解析到的模型。如果您将任何其他 Sonnet 或 Opus 模型 ID 设置为主模型，该模型保持缓存。例如，`claude-sonnet-5` 上的会话保持缓存，而 `sonnet` 解析到 `claude-sonnet-5-5`。要禁用该模型的缓存，请设置 `DISABLE_PROMPT_CACHING`。
+要为您的组织关闭缓存，请在[托管设置](https://code.claude.com/docs/zh-CN/managed-settings.md)中设置 `DISABLE_PROMPT_CACHING`：
 
-要在整个组织中设置缓存策略，请将这些或[TTL 变量](#cache-lifetime)中的任何一个放在[托管设置](https://code.claude.com/docs/zh-CN/managed-settings.md)的 `env` 块中。对于正常使用，保持缓存启用。
+```json managed-settings.json theme={null}
+{
+  "env": {
+    "DISABLE_PROMPT_CACHING": "1"
+  }
+}
+```
+
+如果要改为设置[主对话缓存的持续时间](#choose-the-ttl-yourself)，请在托管设置的 `env` 块中设置 `CLAUDE_CODE_PROMPT_CACHE_TTL`。
 
 ## 相关资源
 

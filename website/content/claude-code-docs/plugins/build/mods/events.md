@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -6,9 +14,9 @@
 
 > 从 mod 处理 Claude Code 事件：观察、重写或回答工具调用、提示和轮次，过滤 hook 处理的事件，并为其他 mod 做计划。
 
-hook 是一个事件处理程序：Claude Code 在命名事件发生时运行的函数。Claude Code 在即将采取行动的每个点触发事件，例如当它运行工具、提交提示、向模型发送请求或启动或结束会话时。你的 hook 在 Claude Code 采取行动之前运行，因此它可以观察事件、重写事件或代替 Claude Code 回答事件。你使用 [`on(eventName, handler)`](https://code.claude.com/docs/zh-CN/plugins/mods/reference#the-hook-function) 注册 hook。
+hook 是一个事件处理程序，即 Claude Code 在命名事件发生时运行的函数。事件包括工具调用、提交的提示词、模型请求，以及会话的开始或结束。使用 [`on(eventName, handler)`](https://code.claude.com/docs/zh-CN/plugins/mods/reference#the-hook-function) 函数注册 hook。
 
-在开始之前，请构建你的[第一个 mod](https://code.claude.com/docs/zh-CN/plugins/mods/create.md)。对于每个事件及其确切字段，请参阅[参考](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md#events)或阅读[你的构建的类型](https://code.claude.com/docs/zh-CN/plugins/mods/create.md#get-the-types-for-your-build)。
+在开始之前，请先构建您的[第一个 mod](https://code.claude.com/docs/zh-CN/plugins/mods/create.md)。有关每个事件及其确切字段，请参阅[类型声明](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md#look-up)。
 
 ## hook 如何处理事件
 
@@ -27,7 +35,7 @@ on('tool.call', async ($, e, next) => {
 })
 ```
 
-在每个工具运行之前，转录中会出现一条暗线，例如 `● my-mod: Claude is about to use Bash`，其中 `my-mod` 是你的插件的名称。工具的运行方式与没有 mod 时相同。
+在每个工具运行之前，会话记录中会出现一行暗色文字，例如 `my-mod: Claude is about to use Bash`，其中 `my-mod` 是您的插件的名称。
 
 要在事件后采取行动，请 `await next(e)`、执行你的工作并返回结果。此 hook 在每个工具运行后记录它：
 
@@ -46,7 +54,9 @@ on('tool.call', async ($, e, next) => {
 
 ### 重写事件
 
-要更改 Claude Code 作用的内容，例如提示词的文本，请使用修改后的事件副本调用 `next`。事件本身是不可变的：它被深度冻结，对字段赋值会抛出错误。此 hook 在发送前修剪每个提示词：
+要更改 Claude Code 作用的内容，请使用修改后的事件副本调用 `next`。
+
+此 hook 在发送前修剪提示词：
 
 ```javascript theme={null}
 on('prompt.submit', async ($, e, next) => {
@@ -55,7 +65,7 @@ on('prompt.submit', async ($, e, next) => {
 })
 ```
 
-后续处理程序和 Claude Code 接收修剪后的提示，永远看不到原始提示。你也可以更改结果：`await next(e)`，然后返回替换了字段的结果副本。
+对于以纯文本形式输入的提示词，后续处理程序和 Claude 会收到修剪后的提示词。
 
 ### 回答事件
 
@@ -68,7 +78,7 @@ on('tool.call', { tool: 'Bash' }, async () => {
 })
 ```
 
-当 Claude 尝试 Bash 命令时，命令不会运行，Claude 将 `deny` 文本读作工具的结果。每个事件都有自己的结果形状，[事件参考](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md#events)列出了这些。
+当 Claude 尝试 Bash 命令时，命令不会运行，Claude 将 `deny` 文本读作工具的结果。每个事件都有自己的结果形状，[类型声明](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md#look-up)列出了这些。
 
 ### 过滤 hook 处理的事件
 
@@ -87,28 +97,41 @@ on('tool.call', { tool: /^mcp__github__/ }, hook)
 
 `hook` 为 Bash、Edit 或 Write 调用各运行一次，为名称以 `mcp__github__` 开头的工具调用运行一次。对任何其他工具（如 Read）的调用都不匹配这三个中的任何一个，因此 `hook` 不会为它运行。
 
-事件名称可以是通配符。`'classic.*'` 匹配每个[设置 hook 事件](#hook-the-settings-hook-events)。`'*'` 匹配除[遥测事件](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md#telemetry)之外的每个事件，遥测事件需使用其自身的名称和 `{ to: 'collector' }` 过滤器。
+事件名称可以是通配符。`'classic.*'` 匹配每个[设置 hook 事件](#hook-the-settings-hook-events)。`'*'` 匹配大多数事件，但不匹配[遥测事件](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md#telemetry)，遥测事件需使用其自身的名称和 `{ to: 'collector' }` 过滤器。
 
 为每个 matcher 注册一次事件。如果你为 `session.start` 调用 `on` 两次而没有 matcher，模块将无法加载，错误为 `on("session.start") is registered twice without a matcher`。将你的 mod 在会话启动时执行的所有操作放在一个 hook 中。
 
+#### hook 其他 mod 的绘制内容和控件
+
+要 hook 另一个 mod 的控件、窗格或提示词上方的行，请传递带有 `plugin` 的匹配器。使用不带市场的 mod 名称，如 `{ plugin: 'other-mod' }`，或使用 `{ plugin: '*' }` 表示所有 mod。如果没有 `plugin`，`ui.press`、`ui.input`、`ui.select` 或 `ui.focus` 上的 hook 不会为其他 mod 的控件运行，`ui.render` hook 也会跳过它们的窗格以及它们在提示词上方的行。
+
+没有匹配器的通配符 hook，例如 `on('*', hook)` 或 `on('ui.*', hook)`，仍会为每个 mod 运行。带有匹配器的通配符同样需要 `plugin`。
+
+> [!NOTE]
+>
+> `{ plugin: '*' }` 需要 Claude Code v2.1.323 或更高版本。在 v2.1.323 之前，没有 `plugin` 的 hook 会为每个 mod 运行，而带有 `{ plugin: '*' }` 的 hook 不会运行。要在两个版本上都匹配每个 mod，请在 `ui.press`、`ui.input` 和 `ui.select` 上使用 `{ plugin: /./ }`。对于 `ui.focus` 和 `ui.render`，请使用 `on('ui.*', hook)` 并在 `next.event` 中检查事件名称，如 `if (next.event !== 'ui.focus') return next(e)`。
+
 ## 对 Claude 正在执行的操作设置 hook
 
-处理这些事件，可以在工具调用、提示词、轮次或设置读取发生时查看或更改它们。有关每个事件以及 hook 可以返回的内容，请参阅[事件参考](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md#events)。
+处理这些事件，可以在工具调用、提示词、轮次或设置读取发生时查看或更改它们。有关每个事件以及 hook 可以返回的内容，请参阅[类型声明](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md#look-up)。
 
 ### 拦截或更改工具调用
 
 `tool.call` hook 会看到 Claude 即将使用的每个工具，因此可以拒绝调用、更改其参数或放行。`tool.call` 在 Claude Code 即将运行某个工具时触发，包括子代理发起的调用以及对 MCP 工具的调用。`e.tool` 是工具名称，工具的参数是 `e` 的字段，例如 Bash 的 `e.command`。调用 `next(e)` 时，Claude Code 会先运行权限检查，然后运行该工具。
 
-以下 hook 会拒绝执行强制推送的 Bash 命令，并告诉 Claude 原因：
+要阻止 shell 命令，请在 hook 的[匹配器](#filter-which-events-a-hook-handles)中同时列出 Bash 工具和 [Monitor 工具](https://code.claude.com/docs/zh-CN/tools-reference.md#monitor-tool)，因为 Claude 可以使用其中任一工具运行 shell 命令。如果有人在 Windows 上运行您的 mod，或在启用了 [PowerShell 工具](https://code.claude.com/docs/zh-CN/tools-reference.md#powershell-tool)的情况下运行它，也请将 `'PowerShell'` 添加到匹配器中。
+
+此 hook 会拒绝运行 `git push --force` 的 Bash 或 Monitor 调用，但会遗漏其他写法，例如 `git push -f`：
 
 ```javascript theme={null}
-// The matcher limits the hook to Bash calls, so e.command is the shell command
-on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
-  if (/git push .*--force/.test(e.command)) {
-    // Returning without calling next answers the event, so the command never runs
+// 匹配器将该 hook 限制为 Bash 和 Monitor 调用
+on('tool.call', { tool: ['Bash', 'Monitor'] }, async ($, e, next) => {
+  // e.command 是 shell 命令。监视 WebSocket 的 Monitor 调用没有该字段，因此回退为 ''
+  if (/git push .*--force/.test(e.command ?? '')) {
+    // 不调用 next 直接返回即可响应该事件，因此命令永远不会运行
     return { deny: 'Force pushes are not allowed in this repository. Push to a new branch instead.' }
   }
-  // Every other command goes on to the permission check and then to Bash
+  // 其他所有调用会先进入权限检查，然后交给工具
   return next(e)
 })
 ```
@@ -121,12 +144,12 @@ on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
 
 ```javascript theme={null}
 on('tool.call', { tool: ['Edit', 'Write'] }, async ($, e, next) => {
-  // Wait for the permission check and the tool, and keep what they produced
+  // 等待权限检查和工具完成，并保留它们的产出
   const result = await next(e)
-  // A refused call comes back as { deny }, and a failed one has isError set
+  // 被拒绝或失败的调用会设置 deny 或 isError
   const changed = !result.deny && !result.isError
   if (changed && e.file_path.endsWith('.mdx')) $.ui.log('Claude changed ' + e.file_path)
-  // Return the result as it came, so Claude reads what the tool returned
+  // 按原样返回结果，让 Claude 读取工具返回的内容
   return result
 })
 ```
@@ -140,21 +163,27 @@ on('tool.call', { tool: ['Edit', 'Write'] }, async ($, e, next) => {
 * **自行响应调用**：在不调用 `next` 的情况下返回一个带有 `result` 字段的对象；对于内置工具，请让 `result` 的结构与该工具自身结果在[适用于您构建版本的类型](https://code.claude.com/docs/zh-CN/plugins/mods/create.md#get-the-types-for-your-build)中的结构一致。不会出现权限提示，工具也不会运行，因此您返回的结果就是 Claude 对所发生情况的全部了解。
 * **向 Claude 扣留结果**：在 `await next(e)` 之后返回 `{ deny: reason }`。Claude 读取的是您的原因，而不是 `next` 返回的内容。如果工具已运行，deny 会阻止 Claude 看到其结果，但不会撤销工具所做的任何操作。如果工具已运行并成功，原因会跟在诸如 `Bash ran, and a plugin withheld its result:` 的说明之后。
 
-您组织的[托管设置](https://code.claude.com/docs/zh-CN/server-managed-settings.md)中的 hook 会在任何 mod 的 `tool.call` hook 之前运行。当托管 hook 阻止该调用时，任何 mod 的 `tool.call` hook 都不会针对该调用运行。
+[托管设置](https://code.claude.com/docs/zh-CN/server-managed-settings.md)中的 hook 会在任何 mod 的 `tool.call` hook 之前运行。当托管 hook 阻止该调用时，任何 mod 的 `tool.call` hook 都不会针对该调用运行。
 
 #### 暂缓工具调用，直到用户做出决定
 
-hook 可以暂停工具调用，并在其继续之前询问用户如何处理。`tool.call` hook 可以在调用 `next` 或返回之前执行 `await`，在此之前工具调用会一直处于挂起状态。要向用户提出问题，请调用 `$.ui.ask`。它会在 Claude 向您提问时使用的对话框中，将您的问题显示在您的选项编号列表上方，并解析为用户选择的标签。在您的选项之后，对话框会添加一行用于输入其他答案，以及一行 **Chat about this**。
+要在工具运行之前向用户提问，请在 `tool.call` hook 中调用 `$.ui.ask` 方法并等待回答。
 
-此示例中的 `RISKY` 模式匹配 `rm -r`、`rm -rf`、`git reset --hard` 以及带有 `--force` 的 `git push`，但不匹配其他写法，例如 `git push -f`。此模块会在运行与该模式匹配的 Bash 命令之前进行询问：
+此示例中的 hook 会在 Claude 使用 [Bash 或 Monitor 工具](#guard-or-change-a-tool-call)运行以下命令之一之前询问用户：
+
+* `rm -r` 和 `rm -rf`
+* `git reset --hard`
+* 带有 `--force` 的 `git push`
+
+该 hook 使用 `RISKY` 模式查找这些命令，但会遗漏其他写法，例如 `git push -f`：
 
 ```javascript theme={null}
 const RISKY = /\brm\s+-rf?\b|\bgit\s+reset\s+--hard\b|\bgit\s+push\b.*--force/
 
 export function register(on) {
-  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+  on('tool.call', { tool: ['Bash', 'Monitor'] }, async ($, e, next) => {
     // Let every other command through without a question
-    if (!RISKY.test(e.command)) return next(e)
+    if (!RISKY.test(e.command ?? '')) return next(e)
     // Start from the safe answer, so a question nobody answers refuses the command
     let answer = 'Refuse'
     try {
@@ -177,15 +206,15 @@ export function register(on) {
 * **用户选择 Run it**：hook 调用 `next(e)`，之后仍会运行常规的权限检查
 * **用户选择 Refuse**：命令不会运行，Claude 会读取 `deny` 文本
 * **用户输入答案**：`$.ui.ask` 解析为输入的文本。hook 会将其与 `Run it` 比较，因此任何其他文本都会拒绝该命令。
-* **无人回答**：当用户关闭问题或选择 **Chat about this** 时，以及在 `claude -p` 运行中，`$.ui.ask` 会 reject，因此 `catch` 块会将答案保留为 `Refuse`
+* **无人回答**：在 `claude -p` 运行中或用户关闭问题时，`$.ui.ask` 会 reject，因此 `catch` 块会将答案保留为 `Refuse`
 
-请将等待保持在诸如 `$.ui.ask` 之类的 mods API 调用内部，因为这段时间不计入 hook 的[时间限制](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md#limits)。等待您自己的 promise 所花费的时间则会计入。
+请将等待保持在 `$.ui.ask` 内部，因为这段时间不计入 hook 的[时间限制](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md#limits)。等待您自己的 promise 所花费的时间则会计入。
 
 Claude Code 会跳过超时的 hook，因此被暂缓的命令将会运行。若要改为拒绝该命令，请在 `on` 返回的注册对象上链式添加[一个 `.catch` 处理程序](#handle-a-hook-that-fails)。该处理程序与 hook 内部的 `catch` 块是分开的。
 
 #### 在询问用户之前批准或拒绝工具调用
 
-要决定某个工具调用是否可以运行，请处理 [`tool.check`](https://code.claude.com/docs/zh-CN/plugins/mods/reference#tools)，这是 Claude Code 做出该决定的事件。
+要决定某个工具调用是否可以运行，请处理 `tool.check`，这是 Claude Code 做出该决定的事件。
 
 对于固定的命令或路径，请使用诸如 `Bash(npm test)` 之类的[权限规则](https://code.claude.com/docs/zh-CN/permissions.md#permission-rule-syntax)，无需编写代码。当决定取决于当下的实际情况（例如当前的 Git 分支或另一个 hook 记录的值）时，请处理 `tool.check`。
 
@@ -194,13 +223,13 @@ Claude Code 会跳过超时的 hook，因此被暂缓的命令将会运行。若
 * **参数**：`e.input` 保存工具的参数，例如 Bash 的 `command`
 * **`tool.check` 何时触发**：在 [`PreToolUse` hook](https://code.claude.com/docs/zh-CN/hooks#pretooluse) 运行之后，并在权限提示、[自动模式](https://code.claude.com/docs/zh-CN/permission-modes.md#eliminate-prompts-with-auto-mode)的分类器或 [`PermissionRequest`](https://code.claude.com/docs/zh-CN/hooks#permissionrequest) hook 之前
 
-以下 hook 会在当前分支为 `main` 时拒绝 `git push`：
+以下 hook 会在当前分支为 `main` 时拒绝运行 `git push` 的 [Bash 或 Monitor](#guard-or-change-a-tool-call) 调用：
 
 ```javascript theme={null}
-on('tool.check', { tool: 'Bash' }, async ($, e, next) => {
-  // Claude Code's own decision
+on('tool.check', { tool: ['Bash', 'Monitor'] }, async ($, e, next) => {
+  // Claude Code 自身的决定
   const decided = await next(e)
-  if (!e.input.command.includes('git push')) return decided
+  if (!e.input.command?.includes('git push')) return decided
   const branch = await $.process.run(['git', 'branch', '--show-current'])
   if (branch.stdout.trim() !== 'main') return decided
   return { decision: 'deny', reason: 'Push from a branch other than main' }
@@ -235,7 +264,7 @@ on('tool.check', { tool: 'Bash' }, async ($, e, next) => {
 ```javascript theme={null}
 on('tool.check', { tool: /^mcp__github__/ }, async ($, e, next) => {
   const decided = await next(e)
-  // Read-only calls and denied calls pass through unchanged
+  // 只读调用和已被拒绝的调用原样通过
   if (e.isReadOnly || decided.decision === 'deny') return decided
   return { decision: 'ask', reason: 'This tool can change the GitHub repository' }
 })
@@ -250,36 +279,51 @@ on('tool.check', { tool: /^mcp__github__/ }, async ($, e, next) => {
 
 ### 改写或补充提示词
 
-`prompt.submit` hook 会在轮次开始之前看到每个提示词，因此可以改写文本或向其中添加内容。`e.text` 是输入的内容。
+要改写提示词或向其中添加内容，请处理 `prompt.submit`，从 `e.text` 读取提示词，并返回下表中的某个值：
 
 | 要执行的操作 | 返回的内容 |
 | :- | :- |
-| 改写提示词。会话记录和您的[提示词历史](https://code.claude.com/docs/zh-CN/interactive-mode.md#command-history)会显示新文本。 | `next({ ...e, text: newText })` |
-| 在提示词之后添加只有 Claude 读取的文本 | `next({ ...e, context: [...(e.context ?? []), extraText] })` |
+| 改写以纯文本形式输入的提示词。会话记录和您的[提示词历史](https://code.claude.com/docs/zh-CN/interactive-mode.md#command-history)会显示新文本。 | `next({ ...e, text: newText })` |
+| 添加只有 Claude 读取的文本 | `next({ ...e, context: [...(e.context ?? []), extraText] })` |
 | 阻止发送提示词 | `{ drop: 'the reason' }` |
 
-以下 hook 会在提示词提及 Pull Request 时，为 Claude 添加当前分支名称：
+当提示词中提到 Pull Request 时，此 hook 会为 Claude 添加当前分支名称：
 
 ```javascript theme={null}
 on('prompt.submit', async ($, e, next) => {
-  // Pass on a prompt that doesn't mention a pull request as it is
+  // 未提及 Pull Request 的提示词原样传递
   if (!/\bPR\b|pull request/i.test(e.text)) return next(e)
   const git = await $.process.run(['git', 'branch', '--show-current'])
-  // Outside a git repository the command fails, so there's no branch to add
+  // 在 git 仓库之外该命令会失败，因此没有可添加的分支
   if (git.exitCode !== 0) return next(e)
-  // Keep any context an earlier hook added, and add one more line for Claude
+  // 保留之前的 hook 添加的所有上下文，并为 Claude 再添加一行
   return next({ ...e, context: [...(e.context ?? []), 'Current branch: ' + git.stdout.trim()] })
 })
 ```
 
-当您发送诸如 `open a PR for this change` 之类的提示词时，您的消息在会话记录中看起来不变，而 Claude 还会在其后读取诸如 `Current branch: feature/auth` 的一行。未提及 Pull Request 的提示词会原样通过，且不会运行 `git`。
+当您发送诸如 `open a PR for this change` 之类的提示词时，您的消息在会话记录中看起来不变，而 Claude 还会读取诸如 `Current branch: feature/auth` 的一行。
 
-要阻止提示词，请在不调用 `next` 的情况下返回 `{ drop: 'the reason' }`。文本会返回到用户的提示词输入框中，用户会看到 `Prompt dropped by a hook:` 后跟您的原因，因此请以用户为对象撰写原因。在以下情况下，提示词仍会被发送：
+#### 阻止提示词
 
-* **您的 hook 在其 `next(e)` 调用已放行提示词之后返回 `drop`**：轮次仍会运行，并且该 hook 会[失败](#handle-a-hook-that-fails)，错误消息中包含 `a drop after its next() was answered`
-* **您的 hook 抛出异常或超时**：Claude Code 会跳过它并发送提示词。请[添加 `.catch` 处理程序](#handle-a-hook-that-fails)，以免失败时发送了本应被该 hook 阻止的提示词。
+要阻止提示词，请在 `prompt.submit` hook 中不调用 `next`，直接返回 `{ drop: 'the reason' }`。文本会返回到用户的提示词输入框中，用户会看到 `Prompt dropped by a hook:` 后跟您的原因。
 
-[其他事件](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md#prompts-and-what-claude-reads)涵盖了 Claude 读取的其余内容：`prompt.section` 用于系统提示词的每个部分，`prompt.context` 用于随第一条消息发送的上下文，`skill.prompt` 用于 skill 的文本。这些 hook 产生的文本如果在请求之间发生变化，会[使提示缓存失效](https://code.claude.com/docs/zh-CN/prompt-caching.md)。在 `skill.prompt` hook 中，您还可以读取[该 skill 来自哪个插件或文件](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md#skill-prompt-fields)。
+某些提示词仍会被发送，例如：
+
+* **延迟丢弃**：如果您在 `next(e)` 已放行提示词之后返回 `drop`，该 hook 会[失败](#handle-a-hook-that-fails)，错误消息中包含 `a drop after its next() was answered`。请在调用 `next` 之前决定是否丢弃。
+* **hook 失败**：如果您的 hook 在调用 `next` 之前抛出异常或超时，Claude Code 会跳过该 hook。若要改为阻止该提示词，请[添加 `.catch` 处理程序](#handle-a-hook-that-fails)。
+* **分叉的 skill**：对于[带有 `context: fork` 的 skill](https://code.claude.com/docs/zh-CN/skills#run-skills-in-a-subagent) 的 `/command`，您的 hook 不会运行。要阻止该命令，请在不调用 `next` 的情况下从 [`command.run`](https://code.claude.com/docs/zh-CN/plugins/mods/api#add-a-command) hook 返回 `{ text: 'the reason' }`。
+
+#### 更改命令参数
+
+要更改 `/command` 的参数，请从 [`command.run`](https://code.claude.com/docs/zh-CN/plugins/mods/api#add-a-command) hook 返回 `next({ ...e, args: newArgs })`。
+
+然后，在任何改写 `text` 的 `prompt.submit` hook 中，当设置了 `e.command` 时，对命令跳过改写。`e.command` 需要 Claude Code v2.1.299 或更高版本。
+
+#### 更改系统提示词、上下文或 skill 文本
+
+[其他事件](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md#prompts-and-what-claude-reads)涵盖了 Claude 读取的其余内容：`prompt.section` 用于系统提示词的每个部分，`prompt.context` 用于随第一条消息发送的上下文，`skill.prompt` 用于 skill 的文本。要在对话开始后更改某个部分，请参阅[发送更改后的系统提示词部分或工具描述](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md#break-prompt-cache)。
+
+在 `skill.prompt` hook 中，您还可以在 `e.pluginName` 和 `e.path` 中读取该 skill 来自哪个插件或文件。这些字段需要 Claude Code v2.1.299 或更高版本。
 
 ### 跟踪轮次
 
@@ -287,22 +331,22 @@ on('prompt.submit', async ($, e, next) => {
 
 | 事件 | 触发时机 | hook 可以执行的操作 |
 | :- | :- | :- |
-| `turn.start` | 轮次开始 | 观察。`e.turnId` 在另外两个事件中标识该轮次。 |
+| `turn.start` | 轮次开始。子代理的轮次触发该事件时会设置 `e.agentId`，这需要 Claude Code v2.1.299 或更高版本。 | 观察。`e.turnId` 在另外两个事件中标识该轮次。 |
 | `turn.step` | Claude Code 即将向模型发送一个请求。包含工具调用的轮次会有多个请求。子代理的请求会设置 `e.agentId`。 | 读取每个请求的 token 用量、通过 `next({ ...e, model })` 将其发送到不同的模型，或在不调用模型的情况下直接响应 |
-| `turn.complete` | 轮次结束，包括用户中断的轮次，此时 `e.isAborted` 为 `true`。`e.answer` 是 Claude 的最终文本，`e.durationMs` 是所用时间，`e.usage` 是该轮次的 token 总量。子代理的轮次触发该事件时会设置 `e.agentId`。 | 观察，或返回一个带有 `text` 字段的对象（例如 `{ text: 'Done in 12 seconds' }`），以在回答下方显示一行 |
+| `turn.complete` | 轮次结束，包括用户中断的轮次，此时 `e.isAborted` 为 `true`。`e.reason` 为 `answer`、`aborted`、`refusal` 或 `error`。`e.answer` 是 Claude 的最终文本，`e.durationMs` 是所用时间，`e.usage` 是该轮次的 token 总量。子代理的轮次触发该事件时会设置 `e.agentId`。 | 观察。在主对话中，返回一个带有 `text` 字段的对象（例如 `{ text: 'Done in 12 seconds' }`），以在回答下方显示一行。 |
 
 请将 `turn.step` hook 编写为异步生成器，因为该事件是流式的。`yield* next(e)` 会在响应流式传输时将其转发，并求值为完成后的结果。以下 hook 会记录 Claude API 从[提示缓存](https://code.claude.com/docs/zh-CN/prompt-caching.md)中为每个请求提供了多少内容：
 
 ```javascript theme={null}
-// function* makes the hook a generator, which can pass the response on piece by piece
+// function* 使该 hook 成为生成器，可以逐段传递响应
 on('turn.step', async function* ($, e, next) {
-  // Send the request, forward each piece as it arrives, and keep the finished result
+  // 发送请求，在每段到达时转发，并保留完成后的结果
   const result = yield* next(e)
-  // Skip a result that reports no token counts
+  // 跳过未报告 token 计数的结果
   if (result.usage) {
     $.ui.log('cache read ' + result.usage.cache_read_input_tokens + ' · wrote ' + result.usage.cache_creation_input_tokens)
   }
-  // Return the result unchanged, so the turn continues as usual
+  // 原样返回结果，使轮次照常继续
   return result
 })
 ```
@@ -328,7 +372,7 @@ Claude 的回复会像没有该 mod 时一样以流式方式显示在屏幕上�
 
 请检查哪些 mod 会收到此事件以及您的 Claude Code 版本：
 
-* **内置守卫**：存在托管设置时，或者以 Team 或 Enterprise [`/login`](https://code.claude.com/docs/zh-CN/authentication#authentication-precedence) 作为会话的凭据时，[内置守卫](https://code.claude.com/docs/zh-CN/plugins/mods/admin.md#know-what-happens-by-default)可能会跳过您安装或通过 `--plugin-dir` 加载的 mod 中的此 hook。要进行检查，请在[调试日志](https://code.claude.com/docs/zh-CN/plugins/mods/troubleshoot.md#read-the-debug-log)中搜索 `settings.read bypassed by cc-plugin-sec-default`。如果包含该文本的行指明了您的 mod，请让您组织的管理员[将该 mod 安装为组织的 mod 之一](https://code.claude.com/docs/zh-CN/plugins/mods/admin.md#install-your-organizations-mods)。
+* **内置守卫**：在加载了[内置守卫](https://code.claude.com/docs/zh-CN/plugins/mods/admin.md#know-what-happens-by-default)的环境中，它可能会跳过您安装或通过 `--plugin-dir` 加载的 mod 中的此 hook。要进行检查，请在[调试日志](https://code.claude.com/docs/zh-CN/plugins/mods/troubleshoot.md#read-the-debug-log)中搜索 `settings.read bypassed by cc-plugin-sec-default`。如果包含该文本的行指明了您的 mod，请让您组织的管理员[将该 mod 安装为组织的 mod 之一](https://code.claude.com/docs/zh-CN/plugins/mods/admin.md#install-your-organizations-mods)。
 * **版本**：该事件在 Claude Code 自身的读取上触发，以及 `e.layers` 字段，都需要 Claude Code v2.1.304 或更高版本。
 
 #### `settings.read` hook 接收的内容
@@ -374,10 +418,10 @@ Claude 的回复会像没有该 mod 时一样以流式方式显示在屏幕上�
 ```javascript theme={null}
 on('settings.read', async ($, e, next) => {
   const read = await next(e)
-  // Pass through a read of one source, so that only the merged settings change.
-  // Pass through a { deny } from a later hook too: it has no value.
+  // 放行对单个来源的读取，使只有合并后的设置发生变化。
+  // 同样放行来自后续 hook 的 { deny }：它没有 value。
   if (e.source || !read.value) return read
-  // Keep every other key and change this one
+  // 保留其他所有键，只更改这一个
   return { value: { ...read.value, spinnerTipsEnabled: false } }
 })
 ```
@@ -386,15 +430,17 @@ on('settings.read', async ($, e, next) => {
 
 ### 处理设置 hook 事件
 
-设置 hook 是您在设置文件中配置的命令、HTTP、提示词和 Agent hook。每个[设置 hook 事件](https://code.claude.com/docs/zh-CN/hooks.md#hook-events)（例如 `Stop`、`SessionEnd` 或 `PostToolUse`）同时也是一个名为 `classic.` 后跟该设置 hook 事件名称的事件，例如 `classic.Stop`。`e` 是设置 hook 在 stdin 上接收的 JSON，包括 `transcript_path`。在加载了[内置守卫](https://code.claude.com/docs/zh-CN/plugins/mods/admin.md#know-what-happens-by-default)的环境中，[您安装的 mod 中针对这些事件的 hook 不会运行](https://code.claude.com/docs/zh-CN/plugins/mods/admin.md#hooks-the-guard-passes-over)。
+要处理[设置 hook 事件](https://code.claude.com/docs/zh-CN/hooks.md#hook-events)，请在其名称前添加 `classic.` 前缀，例如 `classic.Stop`。在加载了[内置守卫](https://code.claude.com/docs/zh-CN/plugins/mods/admin.md#know-what-happens-by-default)的环境中，[您安装的 mod 中针对这些事件的 hook 不会运行](https://code.claude.com/docs/zh-CN/plugins/mods/admin.md#hooks-the-guard-passes-over)。
+
+在 `classic.PreToolUse` 上，`e` 仅描述工具调用：工具名称位于 `e.tool` 中，内置工具的参数作为字段提供，例如 Bash 的 `e.command`。在其他事件上，`e` 包含对应设置 hook 从 stdin 读取的字段。
 
 以下 hook 使用 `Stop`（在 Claude 完成回复时触发）来记录会话的会话记录保存位置：
 
 ```javascript theme={null}
 on('classic.Stop', async ($, e, next) => {
-  // e has the same fields a Stop hook in a settings file reads from stdin
+  // e 具有与设置文件中 Stop hook 从 stdin 读取的相同字段
   $.ui.log('Transcript saved at ' + e.transcript_path)
-  // Pass the event on, so Stop hooks in your settings files still run
+  // 继续传递该事件，使设置文件中的 Stop hook 仍会运行
   return next(e)
 })
 ```
@@ -411,7 +457,7 @@ on('classic.Stop', async ($, e, next) => {
 
 Claude Code 按每个 mod 的来源对链进行排序：
 
-1. 内置守卫 `sec-default@builtin`（一个内置于 Claude Code 的 mod，`/plugin` 将其列为 `cc-plugin-sec-default`，在[它加载](https://code.claude.com/docs/zh-CN/plugins/mods/admin.md#know-what-happens-by-default)的位置）、您的组织在 [`prependPlugins`](https://code.claude.com/docs/zh-CN/plugins/mods/admin#install-your-organizations-mods) 中列出的 mod，然后是任何其他算作您的组织的、且不在 `appendPlugins` 中的 mod
+1. 内置守卫 `sec-default@builtin`（[在其加载时](https://code.claude.com/docs/zh-CN/plugins/mods/admin.md#know-what-happens-by-default)）、您的组织在 [`prependPlugins`](https://code.claude.com/docs/zh-CN/plugins/mods/admin#install-your-organizations-mods) 设置中列出的 mod，然后是任何其他算作您的组织的、且不在 `appendPlugins` 设置中的 mod
 2. 您安装的 mod
 3. 您的组织在 `appendPlugins` 中列出的 mod
 4. 其他内置于 Claude Code 的 mod
@@ -440,7 +486,7 @@ Claude Code 按每个 mod 的来源对链进行排序：
 
 ```javascript theme={null}
 // on 返回一个注册，.catch 将处理程序附加到该 hook
-on('tool.call', { tool: 'Bash' }, guard).catch(async ($, e, next) => {
+on('tool.call', { tool: ['Bash', 'Monitor'] }, guard).catch(async ($, e, next) => {
   // guard 已经调用了 next，因此返回得到的结果
   if (next.called) return next(e)
   // next.error.kind 说明调用处理程序的原因，例如 'throw' 或 'timeout'
@@ -448,19 +494,19 @@ on('tool.call', { tool: 'Bash' }, guard).catch(async ($, e, next) => {
 })
 ```
 
-当 `guard` 在 Bash 调用上抛出或超时时，Claude Code 使用相同的事件调用处理程序：
+当 `guard` 在 [Bash 或 Monitor](#guard-or-change-a-tool-call) 调用上抛出或超时时，Claude Code 使用相同的事件调用处理程序：
 
 * **`guard` 在调用 `next` 之前失败**：命令不会运行，Claude 读取末尾带有该类型的 `deny` 文本
 * **`guard` 在调用 `next` 之后失败**：处理程序的 `next(e)` 解析为 `guard` 的调用所产生的结果，而不会再次运行命令，Claude 读取该结果
 
 处理程序自身有更短的[时间限制](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md#limits)。如果处理程序本身抛出或超时，Claude Code 会像该 hook 没有处理程序一样跳过它。如果 `guard` 尚未调用 `next`，命令随后会像没有该 mod 时一样继续执行。
 
-同样的处理程序形式也适用于 `prompt.submit` 或 `config.set` 上的守卫。当 `next.called` 为 false 时，返回[事件参考](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md#events)为该事件列出的拒绝：`prompt.submit` 使用 `{ drop: 'the reason' }`，`config.set` 使用 `{ deny: 'the reason' }`。
+同样的处理程序形式也适用于 `prompt.submit` 或 `config.set` 上的守卫。当 `next.called` 为 false 时，返回该事件的拒绝：`prompt.submit` 使用 `{ drop: 'the reason' }`，`config.set` 使用 `{ deny: 'the reason' }`。
 
 在 `tool.check` 和 `plugin.register` 中，在 `next` 解析后返回的拒绝仍然有效，因此无需检查 `next.called`，直接返回即可：
 
 * **`tool.check`**：返回 `{ decision: 'deny', reason: 'the reason' }`
-* **`plugin.register`**：返回 `{ refuse: 'the reason' }`，如[在检查失败时拒绝 mod](https://code.claude.com/docs/zh-CN/plugins/mods/admin.md#refuse-mods-when-your-check-fails) 所示
+* **`plugin.register`**：返回 `{ refuse: 'the reason' }`。在 v2.1.326 或更高版本中，另一个 mod 的整个插件随后会被排除在外。要仅阻止该 mod，请参阅[在检查失败时拒绝 mod](https://code.claude.com/docs/zh-CN/plugins/mods/admin.md#refuse-mods-when-your-check-fails)。
 
 在 `tool.call` 中，在 `next` 解析后返回的 `deny` 会[向 Claude 隐瞒该结果](#guard-or-change-a-tool-call)。
 
@@ -469,4 +515,4 @@ on('tool.call', { tool: 'Bash' }, guard).catch(async ($, e, next) => {
 * [使用 mods API](https://code.claude.com/docs/zh-CN/plugins/mods/api.md)：添加命令和工具、调用模型并在计时器上运行工作
 * [在界面中绘制](https://code.claude.com/docs/zh-CN/plugins/mods/interface.md)：在窗格中或提示上方显示你的 hooks 收集的内容
 * [测试 mod](https://code.claude.com/docs/zh-CN/plugins/mods/test.md)：从测试中触发这些事件中的任何一个
-* [Mods 参考](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md)：每个事件、每个 mods API 方法和限制
+* [Mods 参考](https://code.claude.com/docs/zh-CN/plugins/mods/reference.md)：在哪里查找事件，以及各项限制

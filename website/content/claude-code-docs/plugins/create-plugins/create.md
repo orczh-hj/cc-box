@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -6,9 +14,7 @@
 
 > 从空目录构建您的第一个 Claude Code 插件，在没有市场的情况下测试它，并转换现有的 .claude/ 设置。
 
-插件是一个包含技能、代理、hooks 和 MCP 服务器的目录，加上一个名为 `plugin.json` 的文件（称为清单），用于命名插件。Claude Code 将该目录作为一个单元加载，因此您可以与团队成员共享它、在多个项目中安装它，或将其发布到市场。
-
-本页面适用于编写自己插件的人员。
+插件是一个包含 skill、Agent、hook 和 MCP 服务器的目录，加上一个名为 `plugin.json` 的文件（称为清单），用于命名插件。Claude Code 将该目录作为一个单元加载，因此您可以与他人共享它、在多个项目中安装它，或将其发布到市场。
 
 > [!NOTE]
 >
@@ -25,7 +31,7 @@
 
 ## 决定何时使用插件
 
-技能、代理、hooks 和 MCP 服务器都可以在您的项目或主目录中独立工作。当它只为一个项目或仅为您服务时，保持该独立设置。当您想与团队成员共享设置、在多个项目中安装它或发布版本化发布时，创建一个插件。
+skill、Agent、hook 和 MCP 服务器都可以在您的项目或主目录中独立工作。当它只为一个项目或仅为您服务时，保持该独立设置。当您想与他人共享设置、在多个项目中安装它或发布版本化发布时，创建一个插件。
 
 当您将独立的技能、代理、hooks 和 MCP 配置移动到插件中时，它们的位置和名称会改变：
 
@@ -72,7 +78,7 @@ mkdir -p my-first-plugin/.claude-plugin
 * **`version`**：可选。设置它可以让用户保持该版本，直到您更改它；[发布新版本](https://code.claude.com/docs/zh-CN/plugins/host-marketplace.md#release-a-new-version)说明何时设置或省略它。
 * **`author`**：要归功的人。其中 `name` 是必需的；`email` 和 `url` 是可选的。
 
-每个其他字段都在[清单参考](https://code.claude.com/docs/zh-CN/plugins/manifest-reference.md#fields)上。
+其他字段请参阅[清单参考](https://code.claude.com/docs/zh-CN/plugins/manifest-reference.md#fields)。
 
 只有 `plugin.json` 放在 `.claude-plugin/` 内。您接下来添加的技能直接放在 `my-first-plugin/` 下，在该文件夹旁边。
 
@@ -106,7 +112,7 @@ Greet the user warmly and ask how you can help them today.
 claude plugin validate ./my-first-plugin
 ```
 
-该命令打印它检查的清单路径和 `✔ Validation passed`。如果它打印 `✘ Validation failed`，则上面该结果行的每一行都命名要修复的字段。在[`claude plugin validate` 报告错误](https://code.claude.com/docs/zh-CN/plugins/troubleshooting#claude-plugin-validate-reports-errors)下查找每条消息。
+该命令打印它检查的清单路径和 `✔ Validation passed`。如果它打印的是 `✘ Validation failed`，请修复其列出的错误，然后再次运行。有关部分消息的修复方法，请参阅[`claude plugin validate` 报告错误](https://code.claude.com/docs/zh-CN/plugins/troubleshooting#claude-plugin-validate-reports-errors)。
 
 **5. 使用插件运行 Claude Code**
 
@@ -169,7 +175,13 @@ Claude 用问候语回复。
 
 ### 为一个会话加载插件
 
-您可以通过三种方式为单个会话加载插件：使用 `--plugin-dir` 从磁盘上的目录或 `.zip` 存档，使用 `--plugin-url` 从 URL，或从环境变量（当您无法添加标志时）。每个插件仅为该会话加载，不会为其写入任何内容到您的设置中。当您在会话期间编辑插件的文件时，运行 `/reload-plugins` 以加载更改。
+您可以通过三种方式为单个会话加载插件：
+
+* 使用 `--plugin-dir` 从磁盘上的目录或 `.zip` 存档加载
+* 使用 `--plugin-url` 从 URL 加载
+* 当您无法添加标志时，从环境变量加载
+
+当您在会话期间编辑插件的文件时，运行 `/reload-plugins` 以加载更改。
 
 #### 从目录或 `.zip` 加载插件
 
@@ -183,13 +195,13 @@ claude --plugin-dir ./my-first-plugin --plugin-dir ./other-plugin.zip
 
 要从一个地方加载多个插件，请传递一个包含它们的文件夹，例如 `--plugin-dir ./plugins`。加载插件文件夹需要 Claude Code v2.1.265 或更高版本。
 
-如果文件夹没有 `.claude-plugin/` 目录且其顶级没有插件组件，Claude Code 会将其视为插件文件夹。然后，每个具有 `.claude-plugin/plugin.json` 清单的直接子文件夹都作为单独的插件加载。文件夹中的所有其他内容都被跳过而不出错，包括没有清单的子文件夹。如果文件夹中的插件不加载，请检查其子文件夹是否具有 `.claude-plugin/plugin.json`。
+如果文件夹没有 `.claude-plugin/` 目录且其顶级没有插件组件，Claude Code 会将其视为插件文件夹。然后，每个具有 `.claude-plugin/plugin.json` 清单且名称不以 `.` 开头的直接子文件夹都作为单独的插件加载。文件夹中的所有其他内容都会被跳过而不报错。如果某个插件未加载，请检查其子文件夹的名称和清单。
 
 您还可以传递一个在其插件文件夹旁边保留 `.claude-plugin/marketplace.json` 的文件夹。只要该 `.claude-plugin/` 目录不包含 `plugin.json`，插件文件夹仍然会加载。不会从市场文件安装或启用任何内容，因为 Claude Code 不读取它。从这样的文件夹加载插件需要 Claude Code v2.1.281 或更高版本。
 
 在交互式会话中，您还可以在启动后在文件夹中添加和删除插件：
 
-* 您添加的子文件夹一旦其清单存在就作为新插件加载。
+* 您添加的子文件夹一旦其清单存在就作为新插件加载，除非其名称以 `.` 开头。
 * 当您删除子文件夹时，其插件卸载。
 
 会话中会为这些更改中的每一个显示一条消息。如果在对话中间加载或卸载插件会[使提示缓存失效](https://code.claude.com/docs/zh-CN/prompt-caching.md#enabling-or-disabling-a-plugin)，则更改会被保留，消息会告诉您运行 `/reload-plugins` 以应用它。
@@ -206,7 +218,7 @@ Claude Code 在启动时下载存档。要加载多个，重复该标志或在�
 
 仅将该标志指向您控制或信任的存档。
 
-如果 Claude Code 无法获取存档或存档无效，它会在没有插件的情况下启动，并记录一个插件加载错误，您可以在 `/plugin` 管理器的**错误**选项卡中查看。
+如果 Claude Code 无法获取存档或存档无效，它会在没有插件的情况下启动，并记录一个插件加载错误，您可以在 `/plugin` 管理器的 **Errors** 选项卡中查看。
 
 #### 从环境变量加载插件
 
@@ -247,20 +259,20 @@ claude plugin init my-tool
 当对插件的更改没有显示时，按顺序完成这些检查。每一个都告诉您 Claude Code 对插件做了什么：
 
 1. 在您的 shell 中，运行 `claude plugin validate <path>`。它检查清单和每个技能、代理和命令文件的 frontmatter，并在 `Validation passed` 时退出 `0`。添加 `--strict` 也会在警告时失败。退出代码和目录处理在[插件命令参考](https://code.claude.com/docs/zh-CN/plugins/cli-reference.md#plugin-validate)上。
-2. 在运行的会话中，运行 `/reload-plugins` 以应用您在磁盘上所做的编辑。它打印一个 `Reloaded:` 行，其中包含计数。然后通过键入其 `/plugin-name:skill` 命令或在 `/plugin` **已安装**选项卡中找到插件来确认技能已加载。
-3. 在同一会话中，运行 `/plugin`。**已安装**选项卡列出您的插件，在插件的详细信息中，Claude Code 找到的组件。**错误**选项卡列出了什么未能加载以及原因，例如清单中不存在的路径。
+2. 在运行的会话中，运行 `/reload-plugins` 以应用您在磁盘上所做的编辑。它打印一个 `Reloaded:` 行，其中包含计数。然后通过键入其 `/plugin-name:skill` 命令或在 `/plugin` **Installed** 选项卡中找到插件来确认技能已加载。
+3. 在同一会话中，运行 `/plugin`。**Installed** 选项卡列出您的插件，并在插件的详细信息中列出 Claude Code 找到的组件。**Errors** 选项卡列出了什么未能加载以及原因，例如清单中指定的路径不存在。
 4. 回到您的 shell，运行 `claude plugin list`。它在各自的部分中打印仅会话和技能目录插件，带有 `Status: ✔ loaded` 或加载错误。要包括您正在开发的插件，请在 `plugin list` 之前使用其路径传递 `--plugin-dir`。
 5. 如果您的插件位于 skills 目录中，而 `claude plugin list` 没有打印它，且该处和 `/plugin` 中都没有错误，请参阅[被托管设置阻止的 skills 目录插件](https://code.claude.com/docs/zh-CN/plugins/loading.md#skills-directory-plugins-blocked-by-managed-settings)。
 
 要检查 MCP 服务器，请在会话中运行 `/mcp` 以查看服务器的状态。当服务器健康时，`/mcp` 将其列为已连接。如果不是，请参阅[不启动的 MCP 服务器](https://code.claude.com/docs/zh-CN/plugins/troubleshooting.md#invalid-mcp-server-config-for-and-mcp-servers-that-dont-start)。
 
-要检查 hook，触发它匹配的事件。例如，要求 Claude 编辑文件以触发 `PostToolUse` hook。然后阅读[调试日志](https://code.claude.com/docs/zh-CN/hooks.md#debug-hooks)，它显示哪些 hooks 匹配、它们的退出代码和它们的输出。
+要检查 hook，请按照[调试 hook](https://code.claude.com/docs/zh-CN/hooks.md#debug-hooks) 中的说明启用调试日志，并触发它匹配的事件。例如，要求 Claude 编辑文件以触发 `PostToolUse` hook。然后阅读调试日志。
 
 下一部分涵盖您在开发时最可能遇到的失败，[故障排除页面](https://code.claude.com/docs/zh-CN/plugins/troubleshooting.md#build-a-plugin)对每一个都有完整的条目。
 
 ### 找不到组件路径
 
-`/plugin` 的**错误**选项卡显示 `<component> path not found: <path>`，例如 `commands path not found`。清单中的组件路径（例如 `commands`、`skills`、`agents` 或 `hooks`）指向不存在的内容。修复路径或创建目录，然后在会话中运行 `/reload-plugins`。请参阅[`commands path not found`](https://code.claude.com/docs/zh-CN/plugins/troubleshooting#commands-path-not-found)。
+`/plugin` 的 **Errors** 选项卡显示 `<component> path not found: <path>`，例如 `commands path not found`。清单中的组件路径（例如 `commands`、`skills`、`agents` 或 `hooks`）指向不存在的内容。修复路径或创建目录，然后在会话中运行 `/reload-plugins`。请参阅[`commands path not found`](https://code.claude.com/docs/zh-CN/plugins/troubleshooting#commands-path-not-found)。
 
 ### `--plugin-dir` 在市场根目录不加载 `plugins/` 下的插件
 
@@ -272,7 +284,7 @@ claude plugin init my-tool
 
 ### `userConfig` 对话框从不出现
 
-您的插件的 [`userConfig`](https://code.claude.com/docs/zh-CN/plugins/components#user-configuration) 选项的对话框是通过会话中的 `/plugin` 安装的一部分。使用 `--plugin-dir` 加载不会显示它，`claude plugin install` 在 shell 中也不会。加载插件后，在会话中运行 `/plugin configure <plugin-name>` 以打开它。请参阅[`userConfig` 对话框从不出现](https://code.claude.com/docs/zh-CN/plugins/troubleshooting#the-userconfig-dialog-never-appears)。
+当您使用 `--plugin-dir` 加载插件或在 shell 中运行 `claude plugin install` 时，插件的 [`userConfig`](https://code.claude.com/docs/zh-CN/plugins/components#user-configuration) 选项对话框不会打开。加载插件后，在会话中运行 `/plugin configure <plugin-name>` 以打开该对话框。请参阅[`userConfig` 对话框的故障排除](https://code.claude.com/docs/zh-CN/plugins/troubleshooting#the-userconfig-dialog-never-appears)。
 
 ### 检查插件是否改变了 Claude 的行为
 
@@ -338,7 +350,7 @@ mkdir -p my-plugin/hooks
     "PostToolUse": [
       {
         "matcher": "Write|Edit",
-        "hooks": [{ "type": "command", "command": "jq -r '.tool_input.file_path' | xargs npm run lint:fix" }]
+        "hooks": [{ "type": "command", "command": "f=$(jq -r '.tool_input.file_path') && npm run lint:fix -- \"$f\"" }]
       }
     ]
   }
@@ -361,12 +373,17 @@ claude --plugin-dir ./my-plugin
 
 如果缺少什么，请完成[测试和调试](#test-and-debug)。
 
-虽然原始文件仍在 `.claude/` 下，但它们与插件的副本一起保持加载：
+只要原始文件仍在 `.claude/` 下，它们就会与插件的副本一起保持加载：
 
-* **技能和代理**：这两个集合不会冲突，因为插件的技能和代理带有 `my-plugin:` 前缀。`/deploy` 和 `/my-plugin:deploy` 都有效，Claude 将 `reviewer` 和 `my-plugin:reviewer` 视为两个子代理。
+* **Skill 和 Agent**：插件的 skill 和 Agent 带有 `my-plugin:` 前缀。`/deploy` 和 `/my-plugin:deploy` 都有效，Claude 将 `reviewer` 和 `my-plugin:reviewer` 视为两个子代理。
 * **Hooks**：hooks 没有前缀，因此同时在您的设置文件和 `hooks/hooks.json` 中的 hook 在其事件每次触发时运行两次。
 
-在您确认插件有效后，从 `.claude/` 中删除原始文件，并从您的设置文件中删除 `hooks` 对象。
+要消除这些重复项，请等到插件在[不使用 `--plugin-dir` 标志](#load-a-plugin-for-everyone-in-one-repository)的情况下也能加载后，再清理原始文件：
+
+* **保留**：`.claude/agents/` 中设置了 `permissionMode`、`hooks`、`mcpServers` 或 `initialPrompt` 的 Agent 文件，因为[插件 Agent 会忽略这些字段](https://code.claude.com/docs/zh-CN/plugins/components.md#frontmatter-fields-in-plugin-agents)
+* **删除**：`.claude/` 中您已复制到插件的其他 skill、Agent 和命令文件，以及设置文件中的 `hooks` 对象
+
+如果您也在[仓库插件不会加载](https://code.claude.com/docs/zh-CN/plugins/loading.md#check-why-a-repository-plugin-didnt-load)的环境中工作，例如在从未被信任的 CI 检出中运行 `claude -p`，请跳过清理。
 
 ## 后续步骤
 

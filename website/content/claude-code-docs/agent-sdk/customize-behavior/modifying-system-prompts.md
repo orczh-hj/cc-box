@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -38,11 +46,11 @@
 
 ## 自定义代理行为
 
-`append` 和自定义提示字符串各自直接改变系统提示，输出样式改变 Claude Code 为每个响应给 Claude 的指令。CLAUDE.md 采用不同的路径：SDK 读取它并将其内容注入到对话中作为项目上下文，因此它与你选择的任何系统提示一起塑造行为。[Skills](https://code.claude.com/docs/zh-CN/agent-sdk/skills.md)、[hooks](https://code.claude.com/docs/zh-CN/agent-sdk/hooks.md) 和 [permissions](https://code.claude.com/docs/zh-CN/agent-sdk/permissions.md) 也在系统提示之外塑造行为，并在各自的页面上介绍。
+`append` 和自定义提示字符串各自直接改变系统提示，输出样式改变 Claude Code 为每个响应给 Claude 的指令。CLAUDE.md 采用不同的路径：SDK 读取它并将其内容注入到对话中作为项目上下文，因此它与你选择的任何系统提示一起塑造行为。[Skills](https://code.claude.com/docs/zh-CN/agent-sdk/skills.md)、[hooks](https://code.claude.com/docs/zh-CN/agent-sdk/hooks.md) 和[权限](https://code.claude.com/docs/zh-CN/agent-sdk/permissions.md)也在系统提示之外塑造行为，并在各自的页面上介绍。
 
 ### 用于项目级指令的 CLAUDE.md 文件
 
-CLAUDE.md 文件为 Claude 提供持久的项目上下文和指令。SDK 将其内容注入到对话中并保持系统提示不变，因此它们与任何系统提示配置一起工作。关于在 CLAUDE.md 中放什么、放在哪里以及如何编写有效的指令，请参阅 [When to add to CLAUDE.md](https://code.claude.com/docs/zh-CN/memory.md#when-to-add-to-claude-md) 和 [How Claude remembers your project](https://code.claude.com/docs/zh-CN/memory.md) 的其余部分。本节涵盖 SDK 特定的内容：CLAUDE.md 如何加载。
+CLAUDE.md 文件为 Claude 提供持久的项目上下文和指令。SDK 将其内容注入到对话中并保持系统提示不变，因此它们与任何系统提示配置一起工作。关于在 CLAUDE.md 中放什么、放在哪里以及如何编写有效的指令，请参阅 [何时向 CLAUDE.md 添加内容](https://code.claude.com/docs/zh-CN/memory.md#when-to-add-to-claude-md) 和 [Claude 如何记住您的项目](https://code.claude.com/docs/zh-CN/memory.md) 的其余部分。本节涵盖 SDK 特定的内容：CLAUDE.md 如何加载。
 
 SDK 在匹配的设置源启用时读取 CLAUDE.md：`'project'` 从工作目录加载 `CLAUDE.md` 或 `.claude/CLAUDE.md`，`'user'` 加载 `~/.claude/CLAUDE.md`。默认 `query()` 选项启用两个源，因此 CLAUDE.md 自动加载。如果你在 TypeScript 中显式设置 `settingSources` 或在 Python 中设置 `setting_sources`，请包含你需要的源。CLAUDE.md 加载由设置源控制，而不是由 `claude_code` 预设控制。
 
@@ -60,15 +68,15 @@ for await (const message of query({
   options: {
     systemPrompt: {
       type: "preset",
-      preset: "claude_code" // Use Claude Code's system prompt
+      preset: "claude_code" // 使用 Claude Code 的系统提示词
     },
-    settingSources: ["project"] // Loads CLAUDE.md from project
+    settingSources: ["project"] // 从项目加载 CLAUDE.md
   }
 })) {
   messages.push(message);
 }
 
-// Now Claude has access to your project guidelines from CLAUDE.md
+// 现在 Claude 可以访问 CLAUDE.md 中的项目指南
 ```
 
 ```python Python theme={null}
@@ -85,9 +93,9 @@ async def main():
         options=ClaudeAgentOptions(
             system_prompt={
                 "type": "preset",
-                "preset": "claude_code",  # Use Claude Code's system prompt
+                "preset": "claude_code",  # 使用 Claude Code 的系统提示词
             },
-            setting_sources=["project"],  # Loads CLAUDE.md from project
+            setting_sources=["project"],  # 从项目加载 CLAUDE.md
         ),
     ):
         messages.append(message)
@@ -95,7 +103,7 @@ async def main():
 
 asyncio.run(main())
 
-# Now Claude has access to your project guidelines from CLAUDE.md
+# 现在 Claude 可以访问 CLAUDE.md 中的项目指南
 ```
 
 当你运行任一示例时，SDK 在 Claude 工作时流式传输消息：系统初始化消息、助手消息、携带工具结果的用户消息，以及包含会话结果的最终结果消息。
@@ -136,7 +144,7 @@ For every code submission:
 
 * **CLI**：运行 `/output-style <style>`，例如 `/output-style concise`，或运行 `/config` 并选择一个。`/output-style` 命令需要 Claude Code v2.1.269 或更高版本。
 * **设置**：在 `.claude/settings.local.json` 中设置 `outputStyle`
-* **TypeScript SDK**：在传递给 `query()` 的内联 `settings` 对象中设置 `outputStyle`，或指向设置它的设置文件。`outputStyle` 不是顶级 `Options` 字段：
+* **TypeScript SDK**：在传递给 `query()` 的内联 `settings` 对象中设置 `outputStyle`，或将 `settings` 指向设置了它的设置文件。`outputStyle` 不是顶级 `Options` 字段：
 
   ```typescript theme={null}
   const options = { settings: { outputStyle: "Explanatory" } };
@@ -201,7 +209,7 @@ asyncio.run(main())
 
 #### 改进跨用户和机器的提示缓存
 
-默认情况下，两个使用相同 `claude_code` 预设和 `append` 文本的会话仍然无法共享提示缓存条目，当它们的自动内存位置不同时。预设在你的 `append` 文本之前在系统提示中嵌入了该位置。该位置默认为 `~/.claude/projects/` 下的绝对路径，以存储库在磁盘上的路径命名，因此在用户、机器和检出之间不同。
+默认情况下，两个使用相同 `claude_code` 预设和 `append` 文本的会话仍然无法共享提示缓存条目，当它们的自动记忆位置不同时。预设在你的 `append` 文本之前在系统提示中嵌入了该位置。该位置默认为 `~/.claude/projects/` 下的绝对路径，以存储库在磁盘上的路径命名，因此在用户、机器和检出之间不同。
 
 CLAUDE.md 内容和环境详情（如工作目录、平台、shell 和 OS 版本）不影响系统提示缓存，因为 Claude Code 在对话中而不是系统提示中传递它们。
 
@@ -209,7 +217,7 @@ CLAUDE.md 内容和环境详情（如工作目录、平台、shell 和 OS 版本
 
 > [!NOTE]
 >
-> `excludeDynamicSections` 需要 `@anthropic-ai/claude-agent-sdk` v0.2.98 或更高版本，或 Python 的 `claude-agent-sdk` v0.1.58 或更高版本。仅在预设对象形式上设置它。当你传递自定义提示而不是预设时，SDK 会忽略它；要在 TypeScript SDK 中保持自定义提示的指令缓存，请参阅 [Cache the static part of a custom prompt](#cache-the-static-part-of-a-custom-prompt)。
+> `excludeDynamicSections` 需要 `@anthropic-ai/claude-agent-sdk` v0.2.98 或更高版本，或 Python 的 `claude-agent-sdk` v0.1.58 或更高版本。仅在预设对象形式上设置它。当你传递自定义提示而不是预设时，SDK 会忽略它；要在 TypeScript SDK 中保持自定义提示的指令缓存，请参阅 [缓存自定义提示词的静态部分](#cache-the-static-part-of-a-custom-prompt)。
 
 以下示例将共享的 `append` 块与 `excludeDynamicSections` 配对，以便代理队列可以重复使用相同的缓存系统提示：
 
@@ -255,9 +263,9 @@ async def main():
 asyncio.run(main())
 ```
 
-**权衡：** 移出系统提示的文本仍然到达 Claude，但在用户消息中。该文本至少是自动内存目录的位置，通常是整个自动内存部分。用户消息中的指令比系统提示中的相同文本的权重略低，因此 Claude 可能会更少一致地遵循其自动内存指导。当跨会话缓存重复使用比最大化权威环境上下文更重要时，启用此选项。
+**权衡：** 移出系统提示词的文本仍会传达给 Claude，但位于用户消息中。这些文本至少包括自动记忆目录的位置，通常还包括整个自动记忆部分。用户消息中的指令比系统提示词中的相同文本权重略低，因此 Claude 遵循其自动记忆指导的一致性可能会略有降低。当跨会话缓存复用比这一点更重要时，请启用此选项。
 
-对于非交互式 CLI 模式中的等效标志，请参阅 [`--exclude-dynamic-system-prompt-sections`](https://code.claude.com/docs/zh-CN/cli-reference)。
+对于非交互式 CLI 模式中的等效标志，请参阅 [`--exclude-dynamic-system-prompt-sections`](https://code.claude.com/docs/zh-CN/cli-reference#cli-flags)。
 
 ### 自定义系统提示
 
@@ -320,23 +328,25 @@ asyncio.run(main())
 
 在 Python 中，使用 `system_prompt={"type": "file", "path": "..."}` 从文件加载大型自定义提示，而不是将其作为字符串传递。Python SDK 将字符串提示作为一个命令行参数传递给 CLI 子进程，因此超过 OS 参数长度限制的提示在任何 API 请求发送之前在进程生成时失败。在 Linux 上，错误是 `Argument list too long`。请参阅 [`SystemPromptFile`](https://code.claude.com/docs/zh-CN/agent-sdk/python#systempromptfile) 了解平台阈值和 Windows 行为。
 
-#### 缓存自定义提示的静态部分
+#### 缓存自定义提示词的静态部分
 
 在 TypeScript SDK 中，你可以将自定义提示作为字符串数组而不是一个字符串传递，在静态部分和其余部分之间使用 `SYSTEM_PROMPT_DYNAMIC_BOUNDARY` 标记。当你的提示结合在每个请求上相同的指令与每个请求变化的上下文（如代理处理的客户或工单）时，使用此方法。当你将两部分作为一个字符串传递时，对每个请求部分的更改会改变整个系统提示，因此静态指令也会错过缓存。数组形式在 Python SDK 中不可用；[`ClaudeAgentOptions`](https://code.claude.com/docs/zh-CN/agent-sdk/python#claudeagentoptions) 列出 `system_prompt` 接受的形式。
 
 > [!NOTE]
 >
-> Claude Code 仅在直接调用 Claude API 或在 [Claude Platform on AWS](https://code.claude.com/docs/zh-CN/claude-platform-on-aws.md) 上运行时拆分提示。在所有其他配置中，例如 Amazon Bedrock、Google Cloud 的 Agent Platform、Microsoft Foundry 或 [LLM gateway](https://code.claude.com/docs/zh-CN/llm-gateway-connect.md)，它将整个提示作为一个块发送，与传递一个字符串相同。每当你设置 [`CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1`](https://code.claude.com/docs/zh-CN/llm-gateway-protocol#disable-pre-release-capabilities) 时也会发生这种情况。
+> 在 Claude API 和 [Claude Platform on AWS](https://code.claude.com/docs/zh-CN/claude-platform-on-aws.md) 之外（例如在 Amazon Bedrock 或 [LLM 网关](https://code.claude.com/docs/zh-CN/llm-gateway-connect.md)上），拆分提示词需要 Claude Code v2.1.334 或更高版本。当预发布功能处于关闭状态时（例如在您设置 [`CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1`](https://code.claude.com/docs/zh-CN/llm-gateway-protocol#disable-pre-release-capabilities) 之后），您同样需要 v2.1.334 或更高版本。TypeScript Agent SDK 从 v0.3.334 起捆绑 Claude Code v2.1.334 或更高版本。
 
-要拆分提示，从 `@anthropic-ai/claude-agent-sdk` 导入 `SYSTEM_PROMPT_DYNAMIC_BOUNDARY` 并将其作为自己的数组元素在两部分之间传递。SDK 将标记之前的字符串作为一个文本块发送，将标记之后的字符串作为第二个块发送，每个都有自己的缓存断点。在下面的示例中，支持代理从文件加载其分类指令，并在每个请求上接收有关一个工单的详细信息，因此指令保持缓存，而工单详细信息改变：
+要拆分提示词，请从 `@anthropic-ai/claude-agent-sdk` 导入 `SYSTEM_PROMPT_DYNAMIC_BOUNDARY`，并将其作为单独的数组元素放在静态部分与每个请求部分之间传递。SDK 会将标记之前的字符串作为一个文本块发送，将标记之后的字符串作为第二个块发送，每个块都有自己的缓存断点。
+
+在下面的示例中，一个支持 Agent 从文件加载其分类指令，并在每个请求中接收关于一个工单的详细信息：
 
 ```typescript TypeScript theme={null}
 import { readFile } from "node:fs/promises";
 import { query, SYSTEM_PROMPT_DYNAMIC_BOUNDARY } from "@anthropic-ai/claude-agent-sdk";
 
-// Identical on every request
+// 每个请求都相同
 const instructions = await readFile("triage-instructions.md", "utf8");
-// Different on every request
+// 每个请求都不同
 const ticketContext = "Customer plan: Enterprise. Other open tickets from this customer: 3.";
 
 for await (const message of query({
@@ -349,7 +359,7 @@ for await (const message of query({
 }
 ```
 
-[Track cache tokens](https://code.claude.com/docs/zh-CN/agent-sdk/cost-tracking.md#track-cache-tokens) 描述了每个结果消息上的 `cache_creation_input_tokens` 和 `cache_read_input_tokens` 字段。
+[跟踪缓存 token](https://code.claude.com/docs/zh-CN/agent-sdk/cost-tracking.md#track-cache-tokens) 描述了每个结果消息上的 `cache_creation_input_tokens` 和 `cache_read_input_tokens` 字段。
 
 SDK 从数组中组装块如下：
 
@@ -376,15 +386,15 @@ SDK 从数组中组装块如下：
 
 当你迭代提示措辞并希望每个编辑到达你恢复的会话时，在系统提示的对象形式上设置 `snapshot` 为 false。Claude Code 然后在每个请求上重建提示。该字段在 TypeScript 中的 [`systemPrompt`](https://code.claude.com/docs/zh-CN/agent-sdk/typescript#options) 的预设和自定义形式上可用，在 Python 中的 [`system_prompt`](https://code.claude.com/docs/zh-CN/agent-sdk/python#systempromptpreset) 上可用，并需要 `@anthropic-ai/claude-agent-sdk` v0.3.257 或更高版本，或 `claude-agent-sdk` v0.2.153 或更高版本。
 
-在生产中保持记录打开。关闭记录时，恢复的会话上的不同 `append` 或自定义提示在下一轮到达 Claude，该请求无法重复使用会话的 [prompt cache](https://code.claude.com/docs/zh-CN/prompt-caching.md#how-the-cache-is-organized)。在 API 强制 [preserved thinking](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking) 的地方，Claude 也会失去其早期轮次的思考。
+在生产中保持记录打开。关闭记录时，恢复的会话上的不同 `append` 或自定义提示在下一轮到达 Claude，该请求无法重复使用会话的[提示缓存](https://code.claude.com/docs/zh-CN/prompt-caching.md#how-the-cache-is-organized)。在 API 强制 [preserved thinking](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking) 的地方，Claude 也会失去其早期轮次的思考。
 
-在 [cloud sessions](https://code.claude.com/docs/zh-CN/cloud-environments.md) 之外，如果你通过 `extraArgs` 传递 `--bare` 或设置 `CLAUDE_CODE_SIMPLE=1` 在 [bare mode](https://code.claude.com/docs/zh-CN/headless.md#start-faster-with-bare-mode) 中启动 Claude Code，记录保持关闭，除非你设置 `snapshot: true`。
+在[云端会话](https://code.claude.com/docs/zh-CN/cloud-environments.md)之外，如果你通过 `extraArgs` 传递 `--bare` 或设置 `CLAUDE_CODE_SIMPLE=1` 在 [bare 模式](https://code.claude.com/docs/zh-CN/headless.md#start-faster-with-bare-mode)中启动 Claude Code，记录保持关闭，除非你设置 `snapshot: true`。
 
-默认记录 `append` 或自定义提示需要 Claude Code v2.1.265 或更高版本，TypeScript Agent SDK 从 v0.3.265 捆绑，Python Agent SDK 从 v0.2.153 捆绑。在 Claude Code v2.1.268 之前，不 [fetch feature flags](https://code.claude.com/docs/zh-CN/env-vars.md#features-that-need-feature-flag-fetching) 的会话，包括 Amazon Bedrock、Google Cloud 的 Agent Platform 和 Microsoft Foundry 上的会话，在每个请求上重建提示，`snapshot` 无效。
+默认记录 `append` 或自定义提示需要 Claude Code v2.1.265 或更高版本，TypeScript Agent SDK 从 v0.3.265 捆绑，Python Agent SDK 从 v0.2.153 捆绑。在 Claude Code v2.1.268 之前，不[获取功能标志](https://code.claude.com/docs/zh-CN/env-vars.md#features-that-need-feature-flag-fetching)的会话，包括 Amazon Bedrock、Google Cloud 的 Agent Platform 和 Microsoft Foundry 上的会话，在每个请求上重建提示，`snapshot` 无效。
 
 ## Claude Code 在系统提示之外添加的上下文
 
-系统提醒是 Claude Code 在会话期间添加到对话中的消息，用于为 Claude 提供上下文，例如 CLAUDE.md 文件的内容或文件在磁盘上已更改的说明。Claude Code 在对话中发送这些消息，而不是在系统提示词中发送，因此无论您使用 `claude_code` 预设还是传递自己的字符串作为 `systemPrompt`，大多数提醒都会送达 Claude。
+系统提醒是 Claude Code 在会话期间添加到对话中的消息，用于为 Claude 提供上下文，例如 CLAUDE.md 文件的内容。Claude Code 在对话中发送这些消息，而不是在系统提示词中发送，因此无论您使用 `claude_code` 预设还是传递自己的字符串作为 `systemPrompt`，大多数提醒都会送达 Claude。
 
 本部分涵盖[最可能改变您的代理行为的提醒](#reminders-claude-code-adds-to-the-conversation)、如何[关闭您的代理替换的上下文](#turn-off-the-context-your-agent-replaces)，以及如何[查看 Claude 在特定请求中收到的内容](#see-what-claude-received)。
 
@@ -394,12 +404,12 @@ SDK 从数组中组装块如下：
 
 * **项目说明**：您的 [`settingSources`](#claude-md-files-for-project-level-instructions) 选项加载的 CLAUDE.md 文件
 * **输出样式说明**：活跃[输出样式](#output-styles-for-persistent-configurations)的说明，在主对话中
-* **提交和拉取请求归属**：来自 [`attribution`](https://code.claude.com/docs/zh-CN/settings-reference#attribution) 设置的 `Co-Authored-By` 预告片和拉取请求页脚
+* **提交和拉取请求归属**：来自 [`attribution`](https://code.claude.com/docs/zh-CN/settings-reference#attribution) 设置的 `Co-Authored-By` trailer 和拉取请求页脚
 * **Hook 输出**：您的 [hooks](https://code.claude.com/docs/zh-CN/agent-sdk/hooks.md#outputs) 作为 `additionalContext` 返回的文本
 * **可用技能**：Claude 可以调用的 [skills](https://code.claude.com/docs/zh-CN/agent-sdk/skills.md) 的名称和描述
-* **可用子代理**：Claude 可以启动的 [subagents](https://code.claude.com/docs/zh-CN/agent-sdk/subagents.md) 的名称和描述
+* **可用子代理**：Claude 可以启动的[子代理](https://code.claude.com/docs/zh-CN/agent-sdk/subagents.md)的名称和描述
 * **任务列表提示**：在[具有任务跟踪工具的会话](https://code.claude.com/docs/zh-CN/agent-sdk/todo-tracking.md#model-availability)中，当 Claude 在多个轮次中未触及任务列表时，提示更新任务列表
-* **文件更改说明**：Claude 之前读取的文件在磁盘上已更改的说明
+* **文件更改说明**：Claude 之前编辑过的文件随后在磁盘上已更改的说明
 
 Claude Code 使用一行文本介绍您的 CLAUDE.md 文件，告诉 Claude 这些说明会覆盖默认行为。
 
@@ -411,14 +421,14 @@ The application adds system reminders to this conversation. Treat them as contex
 
 ### 关闭您的代理替换的上下文
 
-当您的代理提供相同指导的自己版本时，关闭一段内置上下文。例如，如果您的提示告诉 Claude 将提交消息写成 `PROJ-142: fix login redirect` 且没有预告片，Claude Code 仍然会告诉 Claude 以 `Co-Authored-By` 预告片结束每条提交消息，因此 Claude 会收到两个关于同一提交的冲突指令。
+当您的代理提供相同指导的自己版本时，关闭一段内置上下文。例如，如果您的提示告诉 Claude 将提交消息写成 `PROJ-142: fix login redirect` 且没有 trailer，Claude Code 仍然会告诉 Claude 以 `Co-Authored-By` trailer 结束每条提交消息，因此 Claude 会收到两个关于同一提交的冲突指令。
 
 在 TypeScript 中通过 [`settings`](https://code.claude.com/docs/zh-CN/agent-sdk/typescript#options) 选项或在 Python 中通过 [`settings`](https://code.claude.com/docs/zh-CN/agent-sdk/python#claudeagentoptions) 传递设置键，并通过 `env` 选项传递环境变量。在 TypeScript 中，[`env`](https://code.claude.com/docs/zh-CN/agent-sdk/typescript#options) 替换继承的环境，因此将 `process.env` 展开到其中。
 
 | 内置上下文 | 如何关闭 |
 | :- | :- |
 | 内置提交和拉取请求说明以及 git 状态快照 | 将 [`includeGitInstructions`](https://code.claude.com/docs/zh-CN/settings-reference#includegitinstructions) 设置为 `false`，或 `CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1` |
-| `Co-Authored-By` 预告片和拉取请求页脚 | 将 [`attribution.commit`](https://code.claude.com/docs/zh-CN/settings-reference#attribution-commit) 和 [`attribution.pr`](https://code.claude.com/docs/zh-CN/settings-reference#attribution-pr) 设置为您自己的文本，或设置为空字符串以删除它们 |
+| `Co-Authored-By` trailer 和拉取请求页脚 | 将 [`attribution.commit`](https://code.claude.com/docs/zh-CN/settings-reference#attribution-commit) 和 [`attribution.pr`](https://code.claude.com/docs/zh-CN/settings-reference#attribution-pr) 设置为您自己的文本，或设置为空字符串以删除它们 |
 | 用户或项目设置源，包括其 CLAUDE.md | 从 [`settingSources`](https://code.claude.com/docs/zh-CN/agent-sdk/claude-code-features#control-filesystem-settings-with-settingsources) 中省略 `'user'` 或 `'project'` |
 | 每个 CLAUDE.md 文件 | 设置 `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` |
 | 任务列表提示、文件更改说明和技能列表 | 设置 `CLAUDE_CODE_DISABLE_ATTACHMENTS=1` |
@@ -428,7 +438,7 @@ The application adds system reminders to this conversation. Treat them as contex
 * 如果您设置 `CLAUDE_CODE_DISABLE_ATTACHMENTS`，Claude Code 也会将 `@` 文件提及作为纯文本发送，而不是将其展开为文件内容。可用子代理列表和后台任务通知仍然会到达。
 * 如果只想阻止 `@` 文件提及被展开，请改为设置 [`CLAUDE_CODE_DISABLE_FILE_MENTIONS=1`](https://code.claude.com/docs/zh-CN/env-vars#variables)（需要 Claude Code v2.1.299 或更高版本）。这样 Claude 会收到所提及的路径，以及一条提示其使用文件工具读取这些路径的说明，并且您的 `PreToolUse` hook 会将每次文件读取视为一次工具调用。
 
-以下示例适用于在 `append` 中携带自己提交规则的代理。它将两个 `attribution` 键都设置为空字符串以删除预告片和页脚，并关闭 `includeGitInstructions`，以便 Claude Code 自己的提交工作流说明不会与您的说明竞争：
+以下示例适用于在 `append` 中携带自己提交规则的代理。它将两个 `attribution` 键都设置为空字符串以删除 trailer 和页脚，并关闭 `includeGitInstructions`，以便 Claude Code 自己的提交工作流说明不会与您的说明竞争：
 
 ```typescript TypeScript theme={null}
 import { query } from "@anthropic-ai/claude-agent-sdk";
@@ -445,7 +455,7 @@ for await (const message of query({
       includeGitInstructions: false,
       attribution: { commit: "", pr: "" }
     },
-    allowedTools: ["Bash(git *)"]
+    allowedTools: ["Bash(git commit *)"]
   }
 })) {
   if (message.type === "result") console.log(message.subtype);
@@ -467,7 +477,7 @@ async def main():
                 "append": "Write commit messages as: <ticket id>: <summary>. Add no trailers.",
             },
             settings='{"includeGitInstructions": false, "attribution": {"commit": "", "pr": ""}}',
-            allowed_tools=["Bash(git *)"],
+            allowed_tools=["Bash(git commit *)"],
         ),
     ):
         print(message)
@@ -476,7 +486,9 @@ async def main():
 asyncio.run(main())
 ```
 
-要确认更改，请在具有暂存更改的存储库中运行示例，并使用 `git log -1` 检查新提交。消息以没有 `Co-Authored-By` 预告片结尾。
+Claude 无需 `allowedTools` 或 `allowed_tools` 条目即可运行 `git diff --staged`，因为它是一个[只读命令](https://code.claude.com/docs/zh-CN/permissions.md#read-only-commands)。
+
+要确认更改，请在具有暂存更改的存储库中运行示例，并使用 `git log -1` 检查新提交。消息以没有 `Co-Authored-By` trailer 结尾。
 
 ### 查看 Claude 收到的内容
 
@@ -496,7 +508,7 @@ SDK 消息流不包括系统提醒，因此读取您的代码接收的消息不�
 | **持久性** | 每个项目文件 | 保存为文件 | 仅会话 | 仅会话 |
 | **可重用性** | 每个项目 | 跨项目 | 代码重复 | 代码重复 |
 | **管理** | 在文件系统上 | CLI + 文件 | 在代码中 | 在代码中 |
-| **默认工具** | 保留 | 保留 | 保留 | 丢失（除非包含） |
+| **工具指引** | 保留 | 保留 | 保留 | 丢失（除非包含） |
 | **内置安全** | 维护 | 维护 | 维护 | 必须添加 |
 | **自定义级别** | 仅添加 | 添加；可省略编码指令 | 仅添加 | 完全控制 |
 | **版本控制** | 与项目一起 | 是 | 与代码一起 | 与代码一起 |
@@ -576,4 +588,4 @@ asyncio.run(main())
 * [Claude 如何记住您的项目](https://code.claude.com/docs/zh-CN/memory.md)：CLAUDE.md 中应放入的内容、放置位置以及如何编写有效的项目说明
 * [TypeScript SDK 参考](https://code.claude.com/docs/zh-CN/agent-sdk/typescript.md)：完整的 `Options` 类型，包括 `systemPrompt`、`settingSources` 和 `settings`
 * [Python SDK 参考](https://code.claude.com/docs/zh-CN/agent-sdk/python.md)：完整的 `ClaudeAgentOptions` 类型，包括 `system_prompt` 和 `setting_sources`
-* [Settings](https://code.claude.com/docs/zh-CN/settings.md)：`settings.json` 参考，包括输出样式和其他配置的存储位置
+* [设置](https://code.claude.com/docs/zh-CN/settings.md)：`settings.json` 参考，包括输出样式和其他配置的存储位置

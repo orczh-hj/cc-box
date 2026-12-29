@@ -1,8 +1,16 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
 
-# Channels 参考
+# 频道参考
 
 > 构建一个 MCP 服务器，将 webhooks、警报和聊天消息推送到 Claude Code 会话中。频道合约的参考：能力声明、通知事件、回复工具、发送者门控和权限中继。
 
@@ -25,7 +33,7 @@ Channel 是一个 MCP 服务器，它将事件推送到 Claude Code 会话中，
 * [门控入站消息](#gate-inbound-messages)：发送者检查以防止提示注入
 * [中继权限提示](#relay-permission-prompts)：将工具批准提示转发到远程频道
 
-要使用现有频道而不是构建一个，请参阅 [Channels](https://code.claude.com/docs/zh-CN/channels.md)。Telegram、Discord、iMessage 和 fakechat 包含在研究预览中。
+要使用现有频道而不是构建一个，请参阅[频道](https://code.claude.com/docs/zh-CN/channels.md)。Telegram、Discord、iMessage 和 fakechat 包含在研究预览中。
 
 ## 概述
 
@@ -38,7 +46,7 @@ Channel 是一个在与 Claude Code 相同的机器上运行的 [MCP](https://mo
 
 ## 您需要什么
 
-唯一的硬性要求是 [`@modelcontextprotocol/sdk`](https://www.npmjs.com/package/@modelcontextprotocol/sdk) 包和 Node.js 兼容的运行时。[Bun](https://bun.sh)、[Node](https://nodejs.org) 和 [Deno](https://deno.com) 都可以工作。研究预览中的预构建插件使用 Bun，但您的频道不一定要使用。
+唯一的硬性要求是 [`@modelcontextprotocol/sdk`](https://www.npmjs.com/package/@modelcontextprotocol/sdk) 包和 Node.js 兼容的运行时。[Bun](https://bun.sh)、[Node](https://nodejs.org) 和 [Deno](https://deno.com) 都可以工作。
 
 您的服务器需要：
 
@@ -52,7 +60,7 @@ Channel 是一个在与 Claude Code 相同的机器上运行的 [MCP](https://mo
 
 ## 示例：构建 webhook 接收器
 
-本演练将构建一个单文件服务器，它监听 HTTP 请求并将其转发到您的 Claude Code 会话中。完成后，任何能够发送 HTTP POST 的对象，例如 CI 流水线、监控告警或 `curl` 命令，都可以向 Claude 推送事件。
+本演练将构建一个单文件服务器，该服务器监听 HTTP 请求并将其转发到您的 Claude Code 会话中。完成后，您机器上任何能够发送 HTTP POST 的程序，例如 CI 流水线、监控告警或 `curl` 命令，都可以向 Claude 推送事件。
 
 本示例使用 [Bun](https://bun.sh) 作为运行时，因为它内置了 HTTP 服务器和 TypeScript 支持。您也可以改用 [Node](https://nodejs.org) 或 [Deno](https://deno.com)；唯一的要求是 [MCP SDK](https://www.npmjs.com/package/@modelcontextprotocol/sdk)。
 
@@ -67,39 +75,44 @@ bun add @modelcontextprotocol/sdk zod
 
 **2. 编写频道服务器**
 
-创建一个名为 `webhook.ts` 的文件。这就是您的整个频道服务器：它通过 stdio 连接到 Claude Code，并在端口 8788 上监听 HTTP POST。当请求到达时，它会将请求体作为频道事件推送给 Claude。
+创建一个名为 `webhook.ts` 的文件。这就是完整的频道服务器：它通过 stdio 连接到 Claude Code，并在端口 8788 上监听 HTTP POST 请求。当 POST 请求到达时，它会将请求体作为频道事件推送给 Claude。
 
 ```ts title="webhook.ts" theme={null}
 #!/usr/bin/env bun
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 
-// Create the MCP server and declare it as a channel
+// 创建 MCP 服务器并将其声明为频道
 const mcp = new Server(
   { name: 'webhook', version: '0.0.1' },
   {
-    // this key is what makes it a channel — Claude Code registers a listener for it
+    // 正是这个键使其成为频道——Claude Code 会为它注册监听器
     capabilities: { experimental: { 'claude/channel': {} } },
-    // Claude Code delivers this to Claude as context when the server connects, so it knows how to handle these events
+    // 服务器连接时，Claude Code 会将此内容作为上下文传递给 Claude，使其知道如何处理这些事件
     instructions: 'Events from the webhook channel arrive as <channel source="webhook" ...>. They are one-way: read them and act, no reply expected.',
   },
 )
 
-// Connect to Claude Code over stdio (Claude Code spawns this process)
+// 通过 stdio 连接到 Claude Code（Claude Code 会启动此进程）
 await mcp.connect(new StdioServerTransport())
 
-// Start an HTTP server that forwards every POST to Claude
+// 启动一个将 POST 请求转发给 Claude 的 HTTP 服务器
 Bun.serve({
-  port: 8788,  // any open port works
-  // localhost-only: nothing outside this machine can POST
+  port: 8788,  // 任何空闲端口均可
+  // 阻止其他机器访问；下面的 fetch 处理程序会阻止本机上的网页访问
   hostname: '127.0.0.1',
   async fetch(req) {
+    // 本机上的网页也能访问此端口：浏览器会在 POST 或跨站读取请求中
+    // 附带 Origin，而 DNS 重绑定会留下非本地的 Host，因此两种情况都要拒绝
+    const local = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(req.headers.get('host') ?? '')
+    if (!local || req.headers.has('origin')) return new Response('forbidden', { status: 403 })
+    if (req.method !== 'POST') return new Response('POST only', { status: 405 })
     const body = await req.text()
     await mcp.notification({
       method: 'notifications/claude/channel',
       params: {
-        content: body,  // becomes the body of the <channel> tag
-        // each key becomes a tag attribute, e.g. <channel path="/" method="POST">
+        content: body,  // 成为 <channel> 标签的正文
+        // 每个键都会成为标签属性，例如 <channel path="/" method="POST">
         meta: { path: new URL(req.url).pathname, method: req.method },
       },
     })
@@ -112,7 +125,9 @@ Bun.serve({
 
 * **服务器配置**：创建在其 capabilities 中包含 `claude/channel` 的 MCP 服务器，正是这一点告诉 Claude Code 这是一个频道。服务器连接时，Claude Code 会将 [`instructions`](#server-options) 字符串作为上下文传递给 Claude：告诉 Claude 应预期哪些事件、是否需要回复，以及如需回复应如何路由回复。
 * **Stdio 连接**：通过 stdin/stdout 连接到 Claude Code。这对任何 [MCP 服务器](https://modelcontextprotocol.io/docs/concepts/transports#standard-io)来说都是标准做法。
-* **HTTP 监听器**：在端口 8788 上启动本地 Web 服务器。每个 POST 请求体都会通过 `mcp.notification()` 作为频道事件转发给 Claude。`content` 成为事件正文，每个 `meta` 条目成为 `<channel>` 标签上的一个属性。监听器需要访问 `mcp` 实例，因此它在同一进程中运行。对于较大的项目，您可以将其拆分为单独的模块。
+* **HTTP 监听器**：在端口 8788 上启动本地 Web 服务器。每个 POST 请求体都会通过 `mcp.notification()` 作为频道事件转发给 Claude，除非其 `Host` 既不是 `localhost` 也不是 `127.0.0.1`，或者请求带有 `Origin` 标头。`content` 成为事件正文，每个 `meta` 条目成为 `<channel>` 标签上的一个属性。
+
+  监听器需要访问 `mcp` 实例，因此它在同一进程中运行。对于较大的项目，您可以将其拆分为单独的模块。
 
 **3. 向 Claude Code 注册您的服务器**
 
@@ -128,7 +143,7 @@ Bun.serve({
 
 Claude Code 在启动时读取您的 MCP 配置，并将每个服务器作为子进程启动。
 
-**4. 测试**
+**4. 启动带有该频道的会话**
 
 在研究预览期间，自定义频道不在允许列表中，因此请使用开发标志启动 Claude Code：
 
@@ -136,15 +151,19 @@ Claude Code 在启动时读取您的 MCP 配置，并将每个服务器作为子
 claude --dangerously-load-development-channels server:webhook
 ```
 
-Claude Code 首先会显示一个全屏警告对话框，列出您正在加载的开发频道。选择 **I am using this for local development** 继续，或选择 **Exit** 退出。
+在会话打开之前，请依次响应以下对话框，它们按此顺序出现：
 
-当您首次在此项目中启动会话时，Claude Code 还会在使用 `.mcp.json` 中的新服务器之前征求您的同意。对话框会显示"New MCP server found in this project: webhook"。选择 **Use this MCP server** 继续。
+* **文件夹信任**：当您尚未[信任此文件夹](https://code.claude.com/docs/zh-CN/permissions.md#project-allow-rules-and-workspace-trust)或其上级文件夹时出现。选择以 **Yes** 开头的选项。
+* **项目服务器同意**：在您将服务器添加到项目级 `.mcp.json` 文件后首次启动会话时出现。对话框会显示"New MCP server found in this project: webhook"。选择 **Use this MCP server**。
+* **开发频道警告**：列出您正在加载的开发频道。选择 **I am using this for local development** 继续，或选择 **Exit** 退出。
 
 接受后，Claude Code 会将您的 `webhook.ts` 作为子进程启动，HTTP 监听器会在您配置的端口（本示例中为 8788）上自动启动。您无需自行运行服务器。
 
-启动横幅下方的一条暗色提示会确认频道已注册：`Channels (experimental) messages from server:webhook inject directly in this session · restart without --dangerously-load-development-channels to stop`。
+启动横幅下方的一条暗色提示会列出您传入的频道：`Channels (experimental) messages from server:webhook inject directly in this session · restart without --dangerously-load-development-channels to stop`。
 
 如果您看到"blocked by org policy"，则需要您的组织管理员先[启用频道](https://code.claude.com/docs/zh-CN/channels.md#enterprise-controls)。
+
+**5. 发送测试事件**
 
 在另一个终端中，通过向服务器发送带有消息的 HTTP POST 来模拟 webhook。本示例向端口 8788（或您配置的任何端口）发送一条 CI 失败告警：
 
@@ -166,8 +185,7 @@ build failed on main: https://ci.example.com/run/1234
 
 * **`curl` 成功但没有任何内容到达 Claude**：在会话中运行 `/mcp` 检查服务器状态。`failed` 状态通常表示服务器文件中存在依赖或导入错误。要查看 stderr 跟踪信息，请使用 `claude --debug --dangerously-load-development-channels server:webhook` 重新启动，并检查位于 `~/.claude/debug/<session-id>.txt` 的调试日志。
 * **`curl` 失败并显示"connection refused"**：端口要么尚未绑定，要么被先前运行遗留的进程占用。`lsof -i :<port>` 可显示正在监听的进程；在重新启动会话之前，请先 `kill` 掉遗留进程。
-
-[fakechat 服务器](https://github.com/anthropics/claude-plugins-official/tree/main/external_plugins/fakechat)在此模式的基础上进行了扩展，增加了 Web UI、文件附件以及用于双向聊天的回复工具。
+* **`curl` 输出 `forbidden`**：服务器只接受 `Host` 为 `localhost` 或 `127.0.0.1` 且不带 `Origin` 标头的请求。请将请求发送到您端口上的 `localhost`，并且不要带 `Origin` 标头。
 
 ## 在研究预览期间测试
 
@@ -255,7 +273,7 @@ Claude Code 不确认通知。`mcp.notification()` 上的 `await` 在消息写�
 
 ## 公开回复工具
 
-如果您的频道是双向的，如聊天桥接而不是警报转发器，请公开一个标准 [MCP 工具](https://modelcontextprotocol.io/docs/concepts/tools)，Claude 可以调用它来发送消息回复。关于工具注册的任何内容都不是频道特定的。回复工具有三个组件：
+如果您的频道是双向的，如聊天桥接而不是警报转发器，请公开一个标准 [MCP 工具](https://modelcontextprotocol.io/docs/concepts/tools)，Claude 可以调用它来发送消息回复。回复工具有三个组件：
 
 1. 您的 `Server` 构造函数能力中的 `tools: {}` 条目，以便 Claude Code 发现工具
 2. 定义工具的架构并实现发送逻辑的工具处理程序
@@ -265,7 +283,7 @@ Claude Code 不确认通知。`mcp.notification()` 上的 `await` 在消息写�
 
 **1. 启用工具发现**
 
-在您的 `Server` 构造函数中的 `webhook.ts` 中，将 `tools: {}` 添加到能力中，以便 Claude Code 知道您的服务器提供工具：
+在 `webhook.ts` 中您的 `Server` 构造函数里，将 `tools: {}` 添加到能力中，以便 Claude Code 知道您的服务器提供工具：
 
 ```ts theme={null}
 capabilities: {
@@ -379,6 +397,10 @@ Bun.serve({
   hostname: '127.0.0.1',
   idleTimeout: 0,  // 不要关闭空闲 SSE 流
   async fetch(req) {
+    // 本机上的网页也可以访问此端口：浏览器会在 POST 或跨站读取请求上附加 Origin，
+    // 而 DNS 重绑定会留下一个非本地的 Host，因此两种情况都要拒绝
+    const local = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(req.headers.get('host') ?? '')
+    if (!local || req.headers.has('origin')) return new Response('forbidden', { status: 403 })
     const url = new URL(req.url)
 
     // GET /events：SSE 流，以便 curl -N 可以实时观看 Claude 的回复
@@ -396,6 +418,8 @@ Bun.serve({
       })
     }
 
+    if (req.method !== 'POST') return new Response('POST only', { status: 405 })
+
     // POST：作为频道事件转发给 Claude
     const body = await req.text()
     const chat_id = String(nextId++)
@@ -410,8 +434,6 @@ Bun.serve({
   },
 })
 ```
-
-[fakechat 服务器](https://github.com/anthropics/claude-plugins-official/tree/main/external_plugins/fakechat)显示了一个更完整的示例，具有文件附件和消息编辑。
 
 ## 门控入站消息
 
@@ -431,13 +453,17 @@ await mcp.notification({ ... })
 
 根据发送者的身份而不是聊天或房间身份进行门控：示例中的 `message.from.id`，而不是 `message.chat.id`。在群组聊天中，这些不同，根据房间进行门控会让已列入允许列表的群组中的任何人向会话注入消息。
 
-[Telegram](https://github.com/anthropics/claude-plugins-official/tree/main/external_plugins/telegram) 和 [Discord](https://github.com/anthropics/claude-plugins-official/tree/main/external_plugins/discord) 频道以相同的方式在发送者允许列表上进行门控。它们通过[配对](https://code.claude.com/docs/zh-CN/channels.md#security)引导列表。有关完整配对流程，请参阅任一实现。[iMessage](https://github.com/anthropics/claude-plugins-official/tree/main/external_plugins/imessage) 频道采用不同的方法：它在启动时从 Messages 数据库检测用户自己的地址，并自动让它们通过，其他发送者通过句柄添加。
+[Telegram](https://github.com/anthropics/claude-plugins-official/tree/main/external_plugins/telegram) 和 [Discord](https://github.com/anthropics/claude-plugins-official/tree/main/external_plugins/discord) 频道以相同的方式根据发送者允许列表对私信进行门控。它们通过[配对](https://code.claude.com/docs/zh-CN/channels.md#security)引导列表。有关完整配对流程，请参阅任一实现。[iMessage](https://github.com/anthropics/claude-plugins-official/tree/main/external_plugins/imessage) 频道采用不同的方法：它在启动时从 Messages 数据库检测用户自己的地址，并自动让它们通过，其他发送者通过句柄添加。
+
+> [!WARNING]
+>
+> 如果您绑定到 `127.0.0.1`，其他机器无法访问您的端口，但在同一台机器的浏览器中打开的网页可以访问。请在处理程序中首先加入[演练](#example-build-a-webhook-receiver)中的 `Host` 和 `Origin` 检查，并在任何内容到达 Claude 之前拒绝非 POST 请求。
 
 ## 中继权限提示
 
-当 Claude 调用需要批准的工具时，本地终端对话打开，会话等待。双向频道可以选择加入以在并行接收相同的提示，并将其中继到您的另一台设备。两者都保持活动：您可以在终端或手机上回答，Claude Code 应用先到达的任何答案并关闭另一个。
+当 Claude 调用需要批准的工具时，本地终端对话框打开，会话等待。双向频道可以选择加入以在并行接收相同的提示，并将其中继到您的另一台设备。两者都保持活动：您可以在终端或手机上回答，Claude Code 应用先到达的任何答案并关闭另一个。
 
-中继涵盖工具使用批准，如 `Bash`、`Write` 和 `Edit`。项目信任和 MCP 服务器同意对话不中继；这些仅在本地终端中出现。
+中继涵盖工具使用批准，如 `Bash`、`Write` 和 `Edit`。项目信任和 MCP 服务器同意对话框不中继；这些仅在本地终端中出现。
 
 Claude Code v2.1.234 及更高版本仅向其为会话注册为频道的服务器发送权限请求，因此中继位于与[会话选择加入和组织控制](https://code.claude.com/docs/zh-CN/channels.md#security)相同的后面。中继还要求您使用 `--channels` 或开发标志选择加入服务器，并要求服务器声明权限能力。
 
@@ -450,7 +476,7 @@ Claude Code v2.1.234 及更高版本仅向其为会话注册为频道的服务�
 3. 远程用户使用该 ID 回复是或否
 4. 您的入站处理程序将回复解析为判决，Claude Code 仅在 ID 匹配开放请求时应用它
 
-本地终端对话在所有这一切中保持打开。如果终端上的某人在远程判决到达之前回答，该答案将被应用，待处理的远程请求将被删除。
+本地终端对话框在所有这一切中保持打开。如果终端上的某人在远程判决到达之前回答，该答案将被应用，待处理的远程请求将被删除。
 
 ![序列图：Claude Code 向频道服务器发送 permission\_request 通知，服务器格式化并将提示发送到聊天应用，人类使用判决回复，服务器将该回复解析为权限通知回到 Claude Code](https://mintcdn.com/claude-code/9FG0ZKj9uKYiHmbi/images/channel-permission-relay.svg?fit=max\&auto=format\&n=9FG0ZKj9uKYiHmbi\&q=85\&s=97d57f128f0da55f105ab1e3a7e10240)
 
@@ -460,15 +486,15 @@ Claude Code v2.1.234 及更高版本仅向其为会话注册为频道的服务�
 
 | 字段 | 描述 |
 | - | - |
-| `request_id` | 从 `a`-`z` 中抽取的五个小写字母，不包括 `l`，因此在手机上输入时永远不会读作 `1` 或 `I`。将其包含在您的出站提示中，以便可以在回复中回显。Claude Code 仅接受携带其发出的 ID 的判决。本地终端对话不显示此 ID，因此您的出站处理程序是了解它的唯一方式。 |
+| `request_id` | 从 `a`-`z` 中抽取的五个小写字母，不包括 `l`，因此在手机上输入时永远不会被误认为 `1` 或 `I`。将其包含在您的出站提示中，以便可以在回复中回显。Claude Code 仅接受携带其发出的 ID 的判决。本地终端对话框不显示此 ID，因此您的出站处理程序是了解它的唯一方式。 |
 | `tool_name` | Claude 想要使用的工具的名称，例如 `Bash` 或 `Write`。 |
 | `description` | 此特定工具调用执行的操作的人类可读摘要，永远不是命令本身。对于 Bash 调用，这是 Claude 对命令的描述；当模型不给出描述时，该字段是常数 `Run shell command`，不包含任何命令详情。在有空间时呈现 `input_preview`。 |
 | `input_preview` | 工具的参数作为 JSON 形状的显示文本，以各顶级字段为键。对于 Bash，这是命令；对于 Write，是文件路径和内容。如果您只有一行消息的空间，请从您的提示中省略它。您的服务器决定显示什么。 |
 
-Claude Code v2.1.211 或更高版本的客户端在中继前清理 `description` 和 `input_preview`。期望您收到的文本中有三个变化：
+Claude Code v2.1.211 或更高版本的客户端在中继前以三种方式清理 `description` 和 `input_preview`：
 
-* Claude Code 中和方向覆盖字符、不可见字符以及引号和角括号外观。
-* Claude Code 将每次空白运行折叠为单个空格。
+* Claude Code 中和方向覆盖字符、不可见字符以及形似引号和尖括号的字符。
+* Claude Code 将每段连续空白折叠为单个空格。
 * Claude Code 中继文本最多 3,500 个代码点。对于更长的值，您会收到其开始和结束，围绕计数的 `⋯ N code points elided ⋯` 标记。长命令的结束仍然到达批准者。
 
 对于 `input_preview`，Claude Code 分别对参数的每个顶级字段应用 3,500 限制，并保持 JSON 自己的结构引号。v2.1.211 之前的客户端原始中继 `description` 并将 `input_preview` 切割为 200 个 UTF-16 单位，带有尾随省略号。
@@ -513,7 +539,7 @@ capabilities: {
 
 **2. 处理传入请求**
 
-在您的 `Server` 构造函数和 `mcp.connect()` 之间注册一个通知处理程序。当权限对话打开时，Claude Code 使用[四个请求字段](#permission-request-fields)调用它。您的处理程序为您的平台格式化提示，并包括使用 ID 回复的说明：
+在您的 `Server` 构造函数和 `mcp.connect()` 之间注册一个通知处理程序。当权限对话框打开时，Claude Code 使用[四个请求字段](#permission-request-fields)调用它。您的处理程序为您的平台格式化提示，并包括使用 ID 回复的说明：
 
 ```ts theme={null}
 import { z } from 'zod'
@@ -581,7 +607,7 @@ async function onInbound(message: PlatformMessage) {
 }
 ```
 
-如果远程回复没有任何效果，且本地终端对话保持打开，请检查以下原因：
+如果远程回复没有任何效果，且本地终端对话框保持打开，请检查以下原因：
 
 * **格式错误**：您的入站处理程序的正则表达式无法匹配，因此 `approve it` 或 `yes` 之类的文本（没有 ID）会作为正常消息落入 Claude。
 * **ID 错误**：您的服务器发出判决，但 Claude Code 找不到具有该 ID 的开放请求并静默删除它。
@@ -631,7 +657,7 @@ const mcp = new Server(
   },
 )
 
-// --- 回复工具：Claude 调用此项以发送消息回复 ---
+// --- 回复工具：Claude 调用此项以发回消息 ---
 mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
   tools: [{
     name: 'reply',
@@ -656,7 +682,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
   throw new Error(`unknown tool: ${req.params.name}`)
 })
 
-// --- 权限中继：当对话打开时，Claude Code（不是 Claude）调用此项
+// --- 权限中继：当对话框打开时，Claude Code（不是 Claude）调用此项
 const PermissionRequestSchema = z.object({
   method: z.literal('notifications/claude/channel/permission_request'),
   params: z.object({
@@ -677,7 +703,7 @@ mcp.setNotificationHandler(PermissionRequestSchema, async ({ params }) => {
 
 await mcp.connect(new StdioServerTransport())
 
-// --- HTTP on :8788：GET /events 流出站，POST 路由入站 ---
+// --- :8788 上的 HTTP：GET /events 流式传输出站，POST 路由入站 ---
 const PERMISSION_REPLY_RE = /^\s*(y|yes|n|no)\s+([a-km-z]{5})\s*$/i
 let nextId = 1
 
@@ -686,13 +712,17 @@ Bun.serve({
   hostname: '127.0.0.1',
   idleTimeout: 0,  // 不要关闭空闲 SSE 流
   async fetch(req) {
+    // 本机上的网页也可以访问此端口：浏览器会在 POST 或跨站读取中带上 Origin，
+    // 而 DNS 重绑定会留下非本地的 Host，因此两种情况都拒绝
+    const local = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(req.headers.get('host') ?? '')
+    if (!local || req.headers.has('origin')) return new Response('forbidden', { status: 403 })
     const url = new URL(req.url)
 
     // GET /events：SSE 流，以便 curl -N 可以实时观看回复和提示
     if (req.method === 'GET' && url.pathname === '/events') {
       const stream = new ReadableStream({
         start(ctrl) {
-          ctrl.enqueue(': connected\n\n')  // 所以 curl 立即显示一些内容
+          ctrl.enqueue(': connected\n\n')  // 以便 curl 立即显示一些内容
           const emit = (chunk: string) => ctrl.enqueue(chunk)
           listeners.add(emit)
           req.signal.addEventListener('abort', () => listeners.delete(emit))
@@ -702,6 +732,8 @@ Bun.serve({
         headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' },
       })
     }
+
+    if (req.method !== 'POST') return new Response('POST only', { status: 405 })
 
     // 其他一切都是入站：首先根据发送者进行门控
     const body = await req.text()
@@ -738,9 +770,9 @@ Bun.serve({
 claude --dangerously-load-development-channels server:webhook
 ```
 
-本演练测试权限对话本身，因此一旦会话打开，按 `Shift+Tab` 直到状态栏显示 `⏸ manual mode on`。在自动模式下，分类器会决定 `reply` 调用而不是您，远程端不会打开对话来回答。
+本演练测试权限对话框本身，因此一旦会话打开，按 `Shift+Tab` 直到状态栏显示 `⏸ manual mode on`。在自动模式下，分类器会代替您决定 `reply` 调用，不会打开供远程端回答的对话框。
 
-在第二个中，流出站端，以便您可以看到 Claude 的回复和任何权限提示在它们触发时到达：
+在第二个中，流式读取出站端，以便您可以看到 Claude 的回复和任何权限提示在它们触发时到达：
 
 ```bash theme={null}
 curl -N localhost:8788/events
@@ -752,31 +784,29 @@ curl -N localhost:8788/events
 curl -d "list the files in this directory" -H "X-Sender: dev" localhost:8788
 ```
 
-列出文件是只读的，所以 Claude 在没有批准的情况下运行它。当 Claude 调用 `reply` 工具发送其答案回复时，权限对话打开。本地对话在您的 Claude Code 终端中打开，片刻后，`mcp__webhook__reply` 的提示出现在 `/events` 流中，包括五字母 ID。从远程端批准它：
+列出文件是只读的，所以 Claude 在没有批准的情况下运行它。当 Claude 调用 `reply` 工具发送其答案回复时，权限对话框打开。本地对话框在您的 Claude Code 终端中打开，片刻后，`mcp__webhook__reply` 的提示出现在 `/events` 流中，包括五字母 ID。从远程端批准它：
 
 ```bash theme={null}
 curl -d "yes <id>" -H "X-Sender: dev" localhost:8788
 ```
 
-本地对话关闭，`reply` 工具运行，Claude 的回复在流中着陆。
+本地对话框关闭，`reply` 工具运行，Claude 的回复在流中着陆。
 
 此文件中的三个频道特定部分：
 
 * **`Server` 构造函数中的能力**：`claude/channel` 注册通知侦听器，`claude/channel/permission` 选择加入权限中继，`tools` 让 Claude 发现回复工具。
-* **出站路径**：`reply` 工具处理程序是 Claude 为会话响应调用的；`PermissionRequestSchema` 通知处理程序是当权限对话打开时 Claude Code 调用的。两者都调用 `send()` 通过 `/events` 广播，但它们由系统的不同部分触发。
+* **出站路径**：`reply` 工具处理程序是 Claude 为会话响应调用的；`PermissionRequestSchema` 通知处理程序是当权限对话框打开时 Claude Code 调用的。两者都调用 `send()` 通过 `/events` 广播，但它们由系统的不同部分触发。
 * **HTTP 处理程序**：`GET /events` 保持 SSE 流打开，以便 curl 可以实时观看出站；`POST` 是入站，根据 `X-Sender` 标头进行门控。`yes <id>` 或 `no <id>` 主体作为判决通知进入 Claude Code，永远不会到达 Claude；其他任何东西都作为频道事件转发给 Claude。
 
 ## 打包为插件
 
 要使您的频道可安装和可共享，请将其包装在[插件](https://code.claude.com/docs/zh-CN/plugins/overview.md)中并将其发布到[市场](https://code.claude.com/docs/zh-CN/plugins/overview.md)。用户使用 `/plugin install` 安装它，然后使用 `--channels plugin:<name>@<marketplace>` 按会话启用它。
 
-发布到您自己的市场的频道仍然需要 `--dangerously-load-development-channels` 来运行，因为它不在[批准的允许列表](https://code.claude.com/docs/zh-CN/channels.md#supported-channels)上。默认允许列表是 `claude-plugins-official` 中的频道插件。社区市场不在频道允许列表上。
-
-如果您正在与 Anthropic 合作伙伴联系合作，请与他们联系以协调官方市场列表。在 Team 和 Enterprise 计划上，管理员可以改为将您的插件包含在组织自己的 [`allowedChannelPlugins`](https://code.claude.com/docs/zh-CN/channels#restrict-which-channel-plugins-can-run) 列表中，该列表替换默认的 Anthropic 允许列表。
+发布到您自己的市场的频道仍然需要 `--dangerously-load-development-channels` 来运行，因为它不在[批准的允许列表](https://code.claude.com/docs/zh-CN/channels.md#research-preview)上。默认允许列表是 `claude-plugins-official` 中的频道插件。管理员可以将您的插件包含在组织自己的 [`allowedChannelPlugins`](https://code.claude.com/docs/zh-CN/channels#restrict-which-channel-plugins-can-run) 列表中，该列表替换默认的 Anthropic 允许列表。
 
 ## 另请参阅
 
-* [Channels](https://code.claude.com/docs/zh-CN/channels.md) 安装和使用 Telegram、Discord、iMessage 或 fakechat 演示，以及为 Team 或 Enterprise 组织启用频道
-* [工作频道实现](https://github.com/anthropics/claude-plugins-official/tree/main/external_plugins)用于具有配对流、回复工具和文件附件的完整服务器代码
+* [频道](https://code.claude.com/docs/zh-CN/channels.md)：安装和使用 Telegram、Discord、iMessage 或 fakechat 演示，以及为 Team 或 Enterprise 组织启用频道
+* [可运行的频道实现](https://github.com/anthropics/claude-plugins-official/tree/main/external_plugins)：包含配对流程、回复工具和文件附件的完整服务器代码
 * [MCP](https://code.claude.com/docs/zh-CN/mcp.md) 用于频道服务器实现的基础协议
-* [Plugins](https://code.claude.com/docs/zh-CN/plugins/overview.md) 打包您的频道，以便用户可以使用 `/plugin install` 安装它
+* [插件](https://code.claude.com/docs/zh-CN/plugins/overview.md)：打包您的频道，以便用户可以使用 `/plugin install` 安装它

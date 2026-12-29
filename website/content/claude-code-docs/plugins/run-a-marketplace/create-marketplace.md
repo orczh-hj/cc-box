@@ -1,8 +1,16 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
 
-# 创建一个 marketplace
+# 创建市场
 
 > 从 marketplace.json 文件构建一个 plugin marketplace，并在托管之前在本地测试它。
 
@@ -15,10 +23,10 @@ plugin marketplace 是一个目录或仓库，包含一个 `.claude-plugin/marke
 > 这些情况在其他页面上有介绍：
 >
 > * **与少数人共享一个 plugin**：将 plugin 的目录或其 `.zip` 文件发送给他们。请参阅[不使用 marketplace 共享 plugin](https://code.claude.com/docs/zh-CN/plugins/publish.md#share-a-plugin-without-a-marketplace)。
-> * **向所有人提供一个 plugin**：将其提交到 Anthropic 的社区 marketplace。请参阅[提交到社区 marketplace](https://code.claude.com/docs/zh-CN/plugins/publish.md#submit-to-anthropics-directory)。
+> * **向所有人提供一个 plugin**：将其提交到 Anthropic 的目录。请参阅[提交到 Anthropic 的目录](https://code.claude.com/docs/zh-CN/plugins/publish.md#submit-to-anthropics-directory)。
 > * **自己使用一个 plugin**：使用 `--plugin-dir` 加载它或将其保存在你的 skills 目录中。请参阅[不使用 marketplace 开发](https://code.claude.com/docs/zh-CN/plugins/create.md#develop-without-a-marketplace)。
 
-从[创建一个 marketplace](#create-a-marketplace) 开始，在你自己的机器上构建一个并从中安装一个 plugin，然后[添加更多 plugin 条目](#add-plugin-entries)。
+从[创建市场](#create-a-marketplace)开始，在你自己的机器上构建一个并从中安装一个 plugin，然后[添加更多 plugin 条目](#add-plugin-entries)。
 
 ## 创建一个 marketplace
 
@@ -35,13 +43,13 @@ mkdir -p my-marketplace/.claude-plugin my-marketplace/plugins
 cp -r my-first-plugin my-marketplace/plugins/
 ```
 
-检查 plugin 现在所在的位置是否有效，以便任何后续错误都是关于 marketplace 而不是 plugin 的：
+检查位于当前位置的 plugin 是否有效，以便任何后续错误都是关于 marketplace 而不是 plugin 的：
 
 ```bash theme={null}
 claude plugin validate ./my-marketplace/plugins/my-first-plugin
 ```
 
-输出的最后一行读作 `✔ Validation passed`。
+输出的最后一行显示 `✔ Validation passed`。
 
 **2. 创建 marketplace 文件**
 
@@ -68,13 +76,13 @@ claude plugin validate ./my-marketplace/plugins/my-first-plugin
 
 **3. 验证 marketplace**
 
-在 marketplace 目录上运行 `claude plugin validate` 以检查 JSON 语法、必需字段以及其 `.claude-plugin/marketplace.json` 中的每个 plugin 条目。
+对 marketplace 目录运行 `claude plugin validate` 以检查 JSON 语法、必需字段以及其 `.claude-plugin/marketplace.json` 中的每个 plugin 条目。
 
 ```bash theme={null}
 claude plugin validate ./my-marketplace
 ```
 
-对于在步骤 2 中编写的文件，输出的最后一行读作 `✔ Validation passed`。
+对于在步骤 2 中编写的文件，输出的最后一行显示 `✔ Validation passed`。
 
 **4. 添加 marketplace 并安装 plugin**
 
@@ -84,7 +92,7 @@ claude plugin validate ./my-marketplace
 claude plugin marketplace add ./my-marketplace
 ```
 
-该命令打印 `✔ Successfully added marketplace: my-marketplace (declared in user settings)`，这意味着 marketplace 已记录在你的用户设置文件中。
+在终端中，该命令会打印 `✔ Added marketplace: my-marketplace (declared in user settings)`，这表示该市场已记录在您的用户设置文件中。
 
 安装 plugin。安装 id 是条目的 `name`、一个 `@` 和 marketplace 的 `name`。
 
@@ -92,9 +100,9 @@ claude plugin marketplace add ./my-marketplace
 claude plugin install my-first-plugin@my-marketplace
 ```
 
-该命令打印 `✔ Successfully installed plugin: my-first-plugin@my-marketplace (scope: user)`。
+在终端中，该命令会打印 `✔ Installed plugin: my-first-plugin@my-marketplace (scope: user)`。
 
-在会话内，`/plugin marketplace add ./my-marketplace` 以相同的方式注册 marketplace。`/plugin install my-first-plugin@my-marketplace` 在 `/plugin` 面板中打开 plugin 的详细信息，你可以在其中安装它。有关该流程，请参阅[安装和管理 plugins](https://code.claude.com/docs/zh-CN/plugins/install.md)。
+如需在会话内添加市场并安装插件，请参阅[安装和管理插件](https://code.claude.com/docs/zh-CN/plugins/install.md)。
 
 **5. 确认 plugin 已加载**
 
@@ -112,7 +120,7 @@ claude plugin list
 claude plugin details my-first-plugin
 ```
 
-`Component inventory` 部分读作 `Skills (1)  hello`。
+`Component inventory` 部分显示 `Skills (1)  hello`。
 
 要运行该 skill，启动一个会话并输入 `/my-first-plugin:hello`。Claude 会向你问好。该命令以 plugin 的名称作为前缀，就像每个 plugin skill 的名称一样。
 
@@ -120,9 +128,9 @@ claude plugin details my-first-plugin
 
 你分发的每个 plugin 都是 `marketplace.json` 的 `plugins` 数组中的一个对象。要添加第二个 plugin，请添加第二个对象。这些字段涵盖了大多数条目：
 
-* `name`：人们在安装时在 `@` 之前输入的标识符。[Plugin 条目](https://code.claude.com/docs/zh-CN/plugins/marketplace-reference.md#plugin-entries)给出了名称可以使用的字符。
+* `name`：您的用户在安装时在 `@` 之前输入的标识符。[插件条目](https://code.claude.com/docs/zh-CN/plugins/marketplace-reference.md#plugin-entries)给出了名称可以使用的字符。
 * `source`：Claude Code 从哪里获取 plugin。对于 marketplace 目录内的 plugin，写一个相对路径字符串，如[演练](#create-a-marketplace)中所示，或对于目录外的 plugin，写一个源对象。请参阅[选择 plugin 源](#choose-a-plugin-source)。
-* `description`：人们在 `/plugin` 中浏览你的 marketplace 时在 plugin 旁边看到的行。
+* `description`：您的用户在 `/plugin` 中浏览您的市场时在插件旁边看到的那一行。
 
 有关完整的字段列表，请参阅[插件条目](https://code.claude.com/docs/zh-CN/plugins/marketplace-reference.md#plugin-entries)，其中还介绍了条目可以设置的 [`plugin.json`](https://code.claude.com/docs/zh-CN/plugins/manifest-reference) 字段以及这些字段何时生效。
 
@@ -143,7 +151,7 @@ marketplace 根目录是包含 `.claude-plugin/` 的目录。在[演练](#create
 
 marketplace plugin 在 `marketplace.json` 中有一个条目 `name` 和在其自己的 `plugin.json` 中有一个 `name`，称为清单名称。每个名称出现在不同的地方：
 
-* **条目名称**：安装 id，`<entry-name>@<marketplace>`。这是人们输入来安装的内容，`claude plugin list` 显示的内容，以及 Claude Code 在他们的设置文件中的 [`enabledPlugins`](https://code.claude.com/docs/zh-CN/settings-reference#enabledplugins) 下写入的键。
+* **条目名称**：安装 id，`<entry-name>@<marketplace>`。这是您的用户输入来安装的内容，`claude plugin list` 显示的内容，以及 Claude Code 在他们的设置文件中的 [`enabledPlugins`](https://code.claude.com/docs/zh-CN/settings-reference#enabledplugins) 下写入的键。
 * **清单名称**：plugin 的 skills 上的前缀，以及 `claude plugin details` 接受的名称。
 
 当两个名称不同且有人按清单名称安装时，Claude Code 报告 `Plugin "<manifest-name>" not found in marketplace "<marketplace>"`。保持两个名称相同。有关 Claude Code 如何使用这两个名称的更多信息，请参阅[Plugin 加载参考](https://code.claude.com/docs/zh-CN/plugins/loading.md#find-where-a-plugin-came-from)。
@@ -180,7 +188,7 @@ plugin 也可以来自以下源类型之一：
 * `npm`：npm 包
 * `command`：通过在安装 plugin 的机器上运行命令生成的目录
 
-有关每种源类型的字段，以及将基于 git 的源固定到 `ref` 或 `sha`，请参阅[Plugin 源](https://code.claude.com/docs/zh-CN/plugins/marketplace-reference.md#plugin-sources)。
+有关每种源类型的字段，以及将基于 git 的源固定到 `ref` 或 `sha`，请参阅[插件源](https://code.claude.com/docs/zh-CN/plugins/marketplace-reference.md#plugin-sources)。
 
 ## 验证和测试
 
@@ -197,7 +205,7 @@ plugin 也可以来自以下源类型之一：
 * 顶级或 plugin 条目中的未知字段，作为警告
 * 每个相对路径 plugin 的 `plugin.json` 中的问题，如 `plugins[N] plugin.json → <field>: <message>`
 
-有关 `validate` 可以打印的每条消息，请参阅[验证消息](https://code.claude.com/docs/zh-CN/plugins/marketplace-reference.md#validation-messages)。有关其标志和退出代码，请参阅 [`plugin validate`](https://code.claude.com/docs/zh-CN/plugins/cli-reference#plugin-validate)。
+要查找某条消息，请参阅[验证消息](https://code.claude.com/docs/zh-CN/plugins/marketplace-reference.md#validation-messages)。有关标志和退出码，请参阅 [`plugin validate`](https://code.claude.com/docs/zh-CN/plugins/cli-reference#plugin-validate)。
 
 ### 添加或安装时出现的问题
 
@@ -212,7 +220,7 @@ plugin 也可以来自以下源类型之一：
 
 在[演练](#create-a-marketplace)中，你从具有相对路径 `source` 的本地目录添加了 `my-marketplace`。使用该设置，Claude Code 直接从 `my-marketplace/plugins/` 读取 plugin 的文件。你的编辑在下一个会话开始时或当你在会话中运行 `/reload-plugins` 时生效，无需更改 plugin 的 `version`。
 
-从你托管的 marketplace 安装的人会在 plugin 缓存中获得一个副本。有关他们如何接收新版本，请参阅[保持用户最新](https://code.claude.com/docs/zh-CN/plugins/host-marketplace.md#keep-users-up-to-date)。
+如果您将市场托管在 git 仓库中或某个 URL 上，从中安装的用户会在插件缓存中获得一个副本。有关他们如何接收新版本，请参阅[让用户保持最新](https://code.claude.com/docs/zh-CN/plugins/host-marketplace.md#keep-users-up-to-date)。
 
 ### 删除 marketplace 以重新开始
 
@@ -230,5 +238,5 @@ plugin 也可以来自以下源类型之一：
 
 * [托管和维护 marketplace](https://code.claude.com/docs/zh-CN/plugins/host-marketplace.md)：选择一个主机、保持用户最新并安全地重命名或删除 plugins
 * [Marketplace 参考](https://code.claude.com/docs/zh-CN/plugins/marketplace-reference.md)：`marketplace.json` 字段和源类型
-* [为你的组织管理 plugins](https://code.claude.com/docs/zh-CN/plugins/org.md)：在每台机器上要求你的 marketplace 及其 plugins
+* [为您的组织管理插件](https://code.claude.com/docs/zh-CN/plugins/org.md)：在每台机器上要求你的 marketplace 及其 plugins
 * [按相关性建议 plugins](https://code.claude.com/docs/zh-CN/plugins/relevance.md)：当会话匹配时，让 Claude Code 建议来自你的 marketplace 的 plugin

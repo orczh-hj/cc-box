@@ -1,10 +1,18 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
 
 # 向插件添加组件
 
-> 向 Claude Code 插件添加 skills、hooks、MCP 服务器和其他所有组件类型，并提供针对每种类型的验证示例。
+> 向 Claude Code 插件添加 skill、hook、MCP 服务器和其他组件类型，并为每种类型提供可通过验证的示例。
 
 Claude Code 插件由多个组件构建而成，例如 skills、agents、hooks 和 MCP 服务器。每个组件在插件中都有一个默认文件夹，在 `.claude-plugin/plugin.json` 中有一个可选的清单键来替换或添加到该文件夹，以及用户看到的名称。有关每个键的完整字段表，请参阅[清单参考](https://code.claude.com/docs/zh-CN/plugins/manifest-reference.md#fields)。
 
@@ -22,7 +30,7 @@ Claude Code 插件由多个组件构建而成，例如 skills、agents、hooks �
 
 ## 浏览插件目录
 
-浏览器显示了一个示例插件 `my-plugin`，它在其默认位置拥有每种组件的一个副本：
+浏览器显示了一个示例插件 `my-plugin`，它在默认位置包含以下组件：
 
 * 一个审查 skill 和一个 `about` 命令
 * 一个 security-review 子代理
@@ -31,20 +39,11 @@ Claude Code 插件由多个组件构建而成，例如 skills、agents、hooks �
 * 一个输出样式和一个颜色主题
 * 一个 route-audit 工作流
 * 一个 `hello-plugin` 可执行文件
-* 默认设置
 * 一个本地 MCP 服务器和一个 Go 语言服务器
 
 每个文件都是其格式的最小有效示例，用于展示形状而不是实用性：真实的 skill 或 agent 包含完整的说明，通常还有支持文件，真实的 hook 或监视器执行真实的工作。浏览器后的部分使用与浏览器相同的文件作为示例，并链接到更完整的文件。选择一个文件或文件夹来阅读其用途、查看其内容，并找到涵盖它的部分。
 
-What goes in a plugin
-
-This example plugin, `my-plugin`, has one of every kind of component, each in its default location. Select a file or folder to read what it’s for and see what goes in it.
-
-Plugin directory
-
 my-plugin/
-
-Selected piece
 
 [清单](https://code.claude.com/docs/zh-CN/plugins/manifest-reference.md)是插件 `.claude-plugin/` 目录中的 `plugin.json` 文件。它包含插件的元数据和 Claude Code 提示用户的 `userConfig` 值。Claude Code 可以在没有清单的情况下加载插件。在文件中，只有 `name` 是必需的。在这个文件中，`description` 是用户在 `/plugin` 中看到的插件文本，`version` 使用户保持在该版本，直到您更改它：
 
@@ -145,7 +144,7 @@ Keep every reply short. Skip preambles and summaries.
 }
 ```
 
-`workflows/` 文件夹包含 [workflow](https://code.claude.com/docs/zh-CN/workflows.md) `.js` 文件：一个 `meta` 块，然后是协调多个子代理的脚本正文。这个作为 `/my-plugin:audit-routes` 运行：
+`workflows/` 文件夹包含[工作流](https://code.claude.com/docs/zh-CN/workflows.md) `.js` 文件：一个 `meta` 块，然后是协调多个子代理的脚本正文。这个作为 `/my-plugin:audit-routes` 运行：
 
 ```javascript theme={null}
 export const meta = {
@@ -176,16 +175,6 @@ echo "hello from my-plugin"
 ```bash theme={null}
 #!/bin/bash
 npx prettier --write .
-```
-
-插件根目录中的 `settings.json` 包含在启用插件时应用的[设置](https://code.claude.com/docs/zh-CN/settings-reference.md)，因此插件可以改变会话的行为方式，而不仅仅是添加组件。只有两个键从插件生效，[`agent`](https://code.claude.com/docs/zh-CN/settings-reference#agent) 和 [`subagentStatusLine`](https://code.claude.com/docs/zh-CN/settings-reference#subagentstatusline)；所有其他键都被丢弃。请参阅[默认设置](#default-settings)。
-
-这个设置 `agent`，它将会话的主线程作为插件自己的 `security-reviewer` agent 运行，因此该 agent 的系统提示、工具限制和模型应用于整个会话：
-
-```json theme={null}
-{
-  "agent": "security-reviewer"
-}
 ```
 
 一个 [MCP 服务器](https://code.claude.com/docs/zh-CN/mcp.md)从外部系统为 Claude 提供工具。在插件根目录的 `.mcp.json` 中声明它。这个从插件内的脚本启动本地服务器，并在 `/mcp` 中显示为 `plugin:my-plugin:db`：
@@ -254,11 +243,11 @@ Review the changed files. Report style problems first, then missing tests.
 
 要在插件中包含说明，将其写成 skill。Claude Code 不会在插件根目录加载 `CLAUDE.md`，`claude plugin validate` 会警告 `CLAUDE.md at the plugin root is not loaded as project context`。
 
-如果规则必须每次都成立，例如 [阻止编辑受保护的文件](https://code.claude.com/docs/zh-CN/hooks-guide.md#block-edits-to-protected-files)，将其添加到插件作为 [hook](#hooks) 而不是 skill。要在两者之间选择，参见 [比较相似功能](https://code.claude.com/docs/zh-CN/features-overview.md#compare-similar-features) 下的 Hook vs Skill 标签页。
+如果规则必须每次都成立，例如 [阻止编辑受保护的文件](https://code.claude.com/docs/zh-CN/hooks-guide.md#block-edits-to-protected-files)，请将其作为 [hook](#hooks) 添加到插件中。要在 hook 和 skill 之间选择，参见 [比较相似功能](https://code.claude.com/docs/zh-CN/features-overview.md#compare-similar-features) 下的 Hook vs Skill 标签页。如果您还发布了 MCP 服务器，参见 [在插件 skill 和 MCP skill 之间选择](https://code.claude.com/docs/zh-CN/mcp.md#choose-between-plugin-skills-and-mcp-skills) 来决定每个 skill 放在哪里。
 
 对于 frontmatter 字段和支持文件，参见 [Skills](https://code.claude.com/docs/zh-CN/skills.md)。
 
-### Commands
+### 命令
 
 命令是用户按名称运行的单个 Markdown 文件，例如 `/my-plugin:about`。
 
@@ -294,7 +283,7 @@ Review the changed files. Report style problems first, then missing tests.
 
 ### Agents
 
-一个 [subagent](https://code.claude.com/docs/zh-CN/sub-agents.md) 是一个单独的助手，有自己的说明和上下文窗口，Claude 可以将任务委托给它。`agents/` 下的每个 Markdown 文件定义一个：
+一个[子代理](https://code.claude.com/docs/zh-CN/sub-agents.md)是一个单独的助手，有自己的说明和上下文窗口，Claude 可以将任务委托给它。`agents/` 下的每个 Markdown 文件定义一个：
 
 ```markdown agents/security-reviewer.md theme={null}
 ---
@@ -324,9 +313,9 @@ You are a security reviewer. Read the changed files and report injection, authen
 * **支持的字段**：`name`、`description`、`model`、`effort`、`maxTurns`、`autoCompactWindow`、`tools`、`disallowedTools`、`skills`、`memory`、`background`、`omitClaudeMd`、`isolation`、`color` 和 `experimental` 的 `cacheTtl` 键。唯一有效的 `isolation` 值是 `"worktree"`。参见 [支持的 frontmatter 字段](https://code.claude.com/docs/zh-CN/sub-agents.md#supported-frontmatter-fields) 了解每个字段的作用
 * **忽略的字段**：`permissionMode`、`hooks`、`mcpServers` 和 `initialPrompt`。代理文件不能自己添加 hooks 或 MCP 服务器，所以改为添加为插件 [hooks](#hooks) 和 [MCP 服务器](#mcp-servers)
 * **长度超过 256 个字符的 `name`**：Claude Code 会忽略它，并以文件名命名该 Agent，与该字段缺失时的处理方式相同
-* **不解析的 Frontmatter**：代理仍然加载，每个字段都被忽略。它以文件名命名，其描述读作 `Agent from my-plugin plugin`。在你的 shell 中运行 [`claude plugin validate`](https://code.claude.com/docs/zh-CN/plugins/cli-reference#plugin-validate) 来找到这些文件
+* **无法解析的 Frontmatter**：Agent 仍然可以加载，每个字段都被忽略。它以文件名命名，其描述显示为 `Agent from my-plugin plugin`。在您的 shell 中运行 [`claude plugin validate`](https://code.claude.com/docs/zh-CN/plugins/cli-reference#plugin-validate) 来找到这些文件
 
-对于每个字段的作用和优先级规则，参见 [Subagents](https://code.claude.com/docs/zh-CN/sub-agents.md#supported-frontmatter-fields)。
+对于每个字段的作用和优先级规则，参见[子代理](https://code.claude.com/docs/zh-CN/sub-agents.md#supported-frontmatter-fields)。
 
 ### Hooks
 
@@ -376,7 +365,7 @@ hook 的环境、`${CLAUDE_PLUGIN_ROOT}` 的引用和插件自己的 MCP 工具�
 * **引用**：当 `command` 没有 `args` 时，它通过 shell 运行，所以用双引号包装 `${CLAUDE_PLUGIN_ROOT}` 路径，如 [Hooks](#hooks) 下的 `hooks/hooks.json` 示例所做的那样，以保持展开的路径为一个 shell 单词。当你改为传递 `args` 时，每个元素作为一个参数传递，没有 shell，不需要引用。参见 [exec 形式和 shell 形式](https://code.claude.com/docs/zh-CN/hooks.md#exec-form-and-shell-form)
 * **匹配插件自己的 MCP 工具**：来自此插件声明的 [MCP 服务器](#mcp-servers) 的工具名为 `mcp__plugin_<plugin>_<server>__<tool>`，所以在匹配器中写入该完整名称。仅在服务器名称上的匹配器从不触发。参见 [匹配 MCP 工具](https://code.claude.com/docs/zh-CN/hooks.md#match-mcp-tools)
 
-### MCP servers
+### MCP 服务器
 
 MCP 服务器从外部系统为 Claude 提供工具。在插件根目录的 `.mcp.json` 中声明它，形状与 [项目 `.mcp.json`](https://code.claude.com/docs/zh-CN/mcp#project-scope) 相同。此 `.mcp.json` 声明一个名为 `db` 的服务器：
 
@@ -431,12 +420,12 @@ MCP 服务器从外部系统为 Claude 提供工具。在插件根目录的 `.mc
 
 用户可以通过以下两种方式之一提供值：
 
-* **在 `/plugin` 中**：在 **Installed** 标签上选择插件并选择 **Configure**
+* **在 `/plugin` 中**：对于来自市场的插件，在 **Installed** 标签页上选择它，然后选择 **Configure**
 * **在安装时，从 shell**：将 [`--config <server>.<key>=<value>`](https://code.claude.com/docs/zh-CN/plugins/cli-reference#plugin-install) 传递给 `claude plugin install`。需要 Claude Code v2.1.285 或更高版本，仅适用于打包在插件内的捆绑。
 
 对于传输和身份验证，参见 [MCP](https://code.claude.com/docs/zh-CN/mcp.md#plugin-provided-mcp-servers)。
 
-### LSP servers
+### LSP 服务器
 
 LSP 服务器为 Claude 提供诊断和代码导航。如果 [官方代码智能插件](https://code.claude.com/docs/zh-CN/plugins/code-intelligence.md) 已经涵盖你的语言，安装那个而不是写一个。否则在插件根目录的 `.lsp.json` 中声明服务器：
 
@@ -454,7 +443,7 @@ LSP 服务器为 Claude 提供诊断和代码导航。如果 [官方代码智能
 
 文件直接将每个服务器名称映射到其配置，映射周围没有包装对象。`command` 是二进制文件的名称，其参数在 `args` 中。`extensionToLanguage` 需要至少一个扩展名，每个都以 `.` 开头。
 
-`claude plugin validate` 不读取此文件。当任何条目无效时，整个文件在加载时被跳过，`Invalid LSP server config for ".lsp.json"` 出现在 `/plugin` **Errors** 标签中。
+无效的 `.lsp.json` 文件仍能通过 `claude plugin validate` 命令。要检查该文件，请加载插件并打开 `/plugin` **Errors** 标签页。如果任何条目无效，您会看到 `Invalid LSP server config for ".lsp.json"`，并且 Claude Code 会跳过该文件。
 
 你的插件配置连接但不安装服务器二进制文件，每个文件扩展名获得一个服务器：
 
@@ -469,7 +458,14 @@ LSP 服务器为 Claude 提供诊断和代码导航。如果 [官方代码智能
 
 Claude Code 断开超过任一限制或向 stdout 写入非协议输出的服务器，并将断开连接计为 `restartOnCrash` 和 `maxRestarts` 的崩溃。当你使用 `--debug` 运行时，Claude Code 将命名原因的错误写入调试日志。
 
-### Executables
+#### 配置启动缓慢的语言服务器
+
+如果您的语言服务器启动缓慢，请在服务器的 [`.lsp.json` 或 `lspServers` 条目](https://code.claude.com/docs/zh-CN/plugins/manifest-reference#lspservers) 中省略 `startupTimeout`，并将 `requestTimeout` 设置为高于服务器响应 initialize 请求所需的时间。如果您未设置 `requestTimeout`，请求会在 `60000` 毫秒后超时。启动缓慢的结果取决于您是否设置了 `startupTimeout`：
+
+* **未设置**：请求会等待服务器。如果服务器启动所需时间超过 `requestTimeout`，在其就绪之前，Claude 的 [LSP 工具](https://code.claude.com/docs/zh-CN/tools-reference.md#lsp-tool-behavior) 调用会立即返回 `is still starting` 错误。
+* **已设置**：如果服务器未在 `startupTimeout` 内启动，正在等待的请求会失败，Claude Code 会停止该服务器。Claude Code 会在下一个请求时重启它，最多重启 `maxRestarts` 次，默认为三次。如果最后一次重启也超时，或者您将 `restartOnCrash` 设置为 `false`，服务器会保持停止状态，直到您运行 `/reload-plugins`。
+
+### 可执行文件
 
 插件根目录中 `bin/` 中的文件在启用插件时位于 Bash 工具的 shell 的 `PATH` 上，所以 Claude 可以将它们作为裸命令运行。Claude 在 [沙箱](https://code.claude.com/docs/zh-CN/sandboxing.md) 之外使用 [PowerShell 工具](https://code.claude.com/docs/zh-CN/tools-reference.md#powershell-tool) 运行的命令也能在其 `PATH` 上找到它们，而在沙箱中运行的 PowerShell 命令则不能。添加一个可执行脚本：
 
@@ -484,31 +480,7 @@ echo "hello from my-plugin"
 
 claude.ai 和 Cowork 不安装具有顶级 `bin/` 目录的插件，包括你 [通过 claude.ai 组织设置分发的](https://claude.com/docs/plugins/org-sync#keep-executables-out-of-the-top-level-bin-directory) 插件。
 
-### Default settings
-
-要设置在启用插件时应用的默认值，在插件根目录添加 `settings.json`，或将相同的对象内联放在 `settings` 清单键中。两个键生效，`agent` 和 `subagentStatusLine`，每个其他键都被丢弃。
-
-设置 `agent` 以将插件自己的一个代理作为主线程运行：
-
-```json settings.json theme={null}
-{
-  "agent": "security-reviewer"
-}
-```
-
-加载插件并启动会话。Claude 然后在主对话中用 `security-reviewer` 代理的系统提示和模型回答。
-
-对于该键控制的所有内容，参见 [`agent` 设置](https://code.claude.com/docs/zh-CN/settings-reference#agent)。
-
-当相同的键在多个地方设置时，这些规则决定哪个值适用：
-
-* **文件优于清单**：当两者都存在且 `settings.json` 设置至少一个支持的键时，`settings.json` 适用，清单的 `settings` 被忽略
-* **用户设置优于插件默认值**：跨设置源，插件默认值是最低层，所以用户自己在 `~/.claude/settings.json` 中的 `agent` 覆盖你的
-* **两个插件设置相同的键**：来自最后加载的插件的值适用，`claude --debug` 记录 `overrides setting`
-
-对于 `subagentStatusLine` 形状，参见 [subagent 状态行](https://code.claude.com/docs/zh-CN/statusline.md#subagent-status-lines)。
-
-### Themes and output styles
+### 主题和输出样式
 
 插件可以包含颜色主题和输出样式。两者都出现在与用户自己相同的选择器中。对于任一个，设置清单键替换文件夹扫描。
 
@@ -532,9 +504,9 @@ claude.ai 和 Cowork 不安装具有顶级 `bin/` 目录的插件，包括你 [�
 }
 ```
 
-### Channels
+### 频道
 
-一个 [channel](https://code.claude.com/docs/zh-CN/channels.md) 让外部系统（如聊天应用）将消息发送到会话中。在插件中，channel 是 MCP 服务器之一加上一个 `channels` 条目，该条目绑定到它并可以提示其自己的配置。此清单将 channel 绑定到 `telegram` 服务器并要求机器人令牌：
+一个 [频道](https://code.claude.com/docs/zh-CN/channels.md)让外部系统（如聊天应用）将消息发送到会话中。在插件中，频道是 MCP 服务器之一加上一个 `channels` 条目，该条目绑定到它并可以提示其自己的配置。此清单将频道绑定到 `telegram` 服务器并要求机器人令牌：
 
 ```json .claude-plugin/plugin.json theme={null}
 {
@@ -566,7 +538,7 @@ claude.ai 和 Cowork 不安装具有顶级 `bin/` 目录的插件，包括你 [�
 
 对于服务器必须实现的内容以及用户如何启用 channel 插件，参见 channels 参考中的 [打包为插件](https://code.claude.com/docs/zh-CN/channels-reference.md#package-as-a-plugin)。对于字段表，参见 [`channels`](https://code.claude.com/docs/zh-CN/plugins/manifest-reference#channels)。
 
-### Monitors
+### 监视器
 
 monitor 是在整个会话中在后台运行的 shell 命令。它打印的内容作为通知到达 Claude，所以 Claude 可以对日志或状态更改做出反应，而无需被要求观看它。在 `monitors/monitors.json` 中保存条目：
 
@@ -597,7 +569,7 @@ monitor 的命令在其启动位置和可以引用的内容方面受到限制：
 
 在 `userConfig` 清单键中声明您的插件需要的值，以便用户不自己编辑 `settings.json`。每个选项显示在一个对话框中，其 `title` 作为标签，其 `description` 在下方。
 
-为令牌或密码设置 `"sensitive": true`。对话框然后掩盖输入，值存储在安全存储中而不是 `settings.json`。
+为令牌或密码设置 `"sensitive": true`。对话框然后掩盖输入，值存储在 [Claude Code 的凭据存储](https://code.claude.com/docs/zh-CN/settings-reference.md#pluginconfigs)中而不是 `settings.json`。
 
 此清单要求端点和令牌：
 
@@ -608,11 +580,13 @@ monitor 的命令在其启动位置和可以引用的内容方面受到限制：
     "api_url": {
       "type": "string",
       "title": "API URL",
+      "required": true,
       "description": "Base URL of your team's API"
     },
     "api_token": {
       "type": "string",
       "title": "API token",
+      "required": true,
       "description": "Token for your team's API",
       "sensitive": true
     }
@@ -622,15 +596,14 @@ monitor 的命令在其启动位置和可以引用的内容方面受到限制：
 
 ### 配置对话框何时出现
 
-对话框是交互式 `/plugin` 界面的一部分。当用户执行以下任何操作时，它为任何尚未设置的选项打开：
+当用户在会话中执行以下任一操作时，配置对话框会打开：
 
-* 在 `/plugin` 中安装插件
-* 在会话内运行 `/plugin install <plugin>@<marketplace>`
-* 从 `/plugin` 中的 **Installed** 标签启用插件
+* 使用 `/plugin` 或 `/plugin install` 安装插件，且某个标记为 `required` 的选项没有 `default` 值并且尚未设置
+* 从 `/plugin` 中的 **Installed** 标签启用插件，且有任何选项尚未设置
 
 要在任何时间打开相同的对话框，用户运行 `/plugin configure <plugin>@<marketplace>`。
 
-VS Code 扩展的[管理插件对话框](https://code.claude.com/docs/zh-CN/vs-code.md#install-plugins)在安装后作为表单请求未设置的选项，插件行上的齿轮图标再次打开包含每个选项的表单。
+用户从 VS Code 扩展的[插件对话框](https://code.claude.com/docs/zh-CN/plugins/install.md#configure-a-plugin-in-vs-code)安装插件后，会出现一个表单，要求用户提供标记为 `required` 且没有 `default` 值的未设置选项。
 
 `claude plugin install` shell 命令从不提示 `userConfig` 值。要从 shell 设置值，在安装时将每个值作为 `--config KEY=VALUE` 传递，或之后将 JSON 对象管道传输到 [`claude plugin configure --values-stdin`](https://code.claude.com/docs/zh-CN/plugins/cli-reference#plugin-configure)。
 
@@ -644,7 +617,7 @@ VS Code 扩展的[管理插件对话框](https://code.claude.com/docs/zh-CN/vs-c
 
 * **`${CLAUDE_PLUGIN_ROOT}`**：插件的安装目录。每个版本都有自己的[缓存目录](https://code.claude.com/docs/zh-CN/plugins/loading.md#find-plugins-on-disk)，所以当插件更新时路径改变。不要在那里写状态
 * **`${CLAUDE_PLUGIN_DATA}`**：一个在更新中存活的目录，用于 `node_modules`、虚拟环境和缓存。它解析为 `~/.claude/plugins/data/<id>/` 并在首次引用时创建
-* **`${CLAUDE_PROJECT_DIR}`**：项目根目录，hooks 接收的相同值
+* **`${CLAUDE_PROJECT_DIR}`**：通常是会话启动时所在的目录
 
 在数据目录路径中，`<id>` 是插件标识符，每个字符除了字母、数字、`_` 和 `-` 被替换为 `-`，所以 `my-plugin@my-marketplace` 变成 `my-plugin-my-marketplace`。
 
@@ -652,7 +625,7 @@ VS Code 扩展的[管理插件对话框](https://code.claude.com/docs/zh-CN/vs-c
 
 ### 将依赖项安装到数据目录
 
-对于市场安装的插件，Claude Code 在缓存插件时自动安装符合条件的 [Node.js 包依赖项](https://code.claude.com/docs/zh-CN/plugins/loading.md#node-js-package-dependencies)，所以您可能不需要自己安装它们。当您这样做时，此 `SessionStart` hook 在首次运行时将 `node_modules` 安装到 `${CLAUDE_PLUGIN_DATA}` 中，并在更新改变 `package.json` 后再次安装：
+对于市场安装的插件，Claude Code 在缓存插件时自动安装符合条件的 [Node.js 包依赖项](https://code.claude.com/docs/zh-CN/plugins/loading.md#node-js-package-dependencies)，所以您可能不需要自己安装它们。当您确实需要自己安装时，此 `SessionStart` hook 在首次运行时将 `node_modules` 安装到 `${CLAUDE_PLUGIN_DATA}` 中，并在更新改变 `package.json` 后再次安装：
 
 ```json hooks/hooks.json theme={null}
 {

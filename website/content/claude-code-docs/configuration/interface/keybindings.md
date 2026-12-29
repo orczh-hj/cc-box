@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -52,6 +60,7 @@ Claude Code 支持可自定义的快捷键。运行 `/keybindings` 来创建或�
 | `Settings` | 设置菜单 |
 | `Confirmation` | 权限和确认对话框 |
 | `Tabs` | 选项卡导航组件 |
+| `PermissionPrompt` | 您可以[报告为不需要](#permission-actions)的权限提示，或 [`Blocked by auto mode` 提示](https://code.claude.com/docs/zh-CN/auto-mode-config#review-denials) |
 | `Help` | 帮助菜单可见 |
 | `Transcript` | 记录查看器 |
 | `HistorySearch` | 历史记录搜索模式 (Ctrl+R) |
@@ -61,7 +70,7 @@ Claude Code 支持可自定义的快捷键。运行 `/keybindings` 来创建或�
 | `Footer` | 页脚指示器导航（任务、团队、差异、工件） |
 | `MessageSelector` | 回退和总结对话框消息选择 |
 | `DiffDialog` | [diff 查看器](#diff-actions)导航 |
-| `DiffPanel` | [差异面板](https://code.claude.com/docs/zh-CN/interactive-mode.md#diff-panel)打开 |
+| `DiffPanel` | [diff 面板](https://code.claude.com/docs/zh-CN/interactive-mode.md#diff-panel)打开 |
 | `ModelPicker` | 模型选择器工作量级别 |
 | `EffortSlider` | 由 `/effort` 打开的工作量滑块 |
 | `Select` | 通用选择/列表组件 |
@@ -89,8 +98,9 @@ Claude Code 支持可自定义的快捷键。运行 `/keybindings` 来创建或�
 | `app:interrupt` | Ctrl+C | 取消当前操作 |
 | `app:exit` | Ctrl+D | 退出 Claude Code。在 800ms 内按两次以确认 |
 | `app:redraw` | （未绑定） | 强制重绘终端 |
-| `app:toggleTodos` | Ctrl+T | 切换 Claude 待办清单的显示。这不是 [`/tasks`](https://code.claude.com/docs/zh-CN/commands) 后台任务视图 |
+| `app:toggleTodos` | Ctrl+T | 切换 Claude 待办清单的显示。这不是 [`/tasks`](https://code.claude.com/docs/zh-CN/commands#all-commands) 后台任务视图 |
 | `app:toggleTranscript` | Ctrl+O | 切换详细会话记录 |
+| `app:openArtifact` | Ctrl+] | 重新打开本会话最近的 [Artifact](https://code.claude.com/docs/zh-CN/artifacts.md#create-an-artifact) |
 
 ### 历史操作
 
@@ -110,12 +120,15 @@ Claude Code 支持可自定义的快捷键。运行 `/keybindings` 来创建或�
 | :- | :- | :- |
 | `chat:cancel` | Escape | 取消当前输入 |
 | `chat:clearInput` | Ctrl+L | 强制全屏重绘，保留输入和对话 |
-| `chat:clearScreen` | Cmd+K | 与 `chat:clearInput` 相同。有关 Cmd+K 在 iTerm2 和 Terminal.app 上的行为，请参阅[清除对话](https://code.claude.com/docs/zh-CN/fullscreen.md#clear-the-conversation) |
+| `chat:clearScreen` | Cmd+K | 与 `chat:clearInput` 相同。有关 Cmd+K 在 iTerm2 上的行为，请参阅[清除对话](https://code.claude.com/docs/zh-CN/fullscreen.md#clear-the-conversation) |
 | `chat:killAgents` | Ctrl+X Ctrl+K | 停止此会话中所有正在运行的[后台子代理](https://code.claude.com/docs/zh-CN/sub-agents.md#run-subagents-in-foreground-or-background)，并在此会话剩余时间内关闭 [Artifact 自动回复](https://code.claude.com/docs/zh-CN/artifacts.md#let-claude-reply-to-comments-on-its-own)。在 3 秒内按两次快捷键以确认。在后台子代理的权限提示打开时也可以按下此快捷键 |
 | `chat:cycleMode` | Shift+Tab\* | 循环切换权限模式 |
 | `chat:modelPicker` | Meta+P | 打开模型选择器 |
+| `chat:increaseEffort` | Shift+Up, Ctrl+X =, Ctrl+X Ctrl+= | 将当前会话切换到下一个更高的 effort 级别。请参阅[快捷键要求](https://code.claude.com/docs/zh-CN/model-config.md#change-the-effort-level-with-keyboard-shortcuts) |
+| `chat:decreaseEffort` | Shift+Down, Ctrl+X -, Ctrl+X Ctrl+-, Ctrl+X Ctrl+\_ | 将当前会话切换到下一个更低的 effort 级别。请参阅[快捷键要求](https://code.claude.com/docs/zh-CN/model-config.md#change-the-effort-level-with-keyboard-shortcuts) |
 | `chat:fastMode` | Meta+O | 切换快速模式 |
 | `chat:thinkingToggle` | Meta+T | 切换扩展思考 |
+| `chat:workflowKeywordToggle` | Meta+W | 在当前提示词中忽略或恢复 [`ultracode` 关键字](https://code.claude.com/docs/zh-CN/workflows#dismiss-or-turn-off-the-keyword) |
 | `chat:submit` | Enter | 提交消息 |
 | `chat:queueSubmit` | Ctrl+X Enter | 提交消息并将其标记为排队等候：当 Claude 正在工作时，Claude Code 会[将其加入队列](https://code.claude.com/docs/zh-CN/interactive-mode.md#queue-messages-while-claude-works)，且绝不会中断当前轮次。与 `chat:submit` 不同，即使自动补全建议处于高亮状态，它也会提交草稿。需要 v2.1.247 或更高版本 |
 | `chat:sendNow` | Ctrl+Enter, Ctrl+X Ctrl+S | 立即发送您[排队的消息](https://code.claude.com/docs/zh-CN/interactive-mode.md#queue-messages-while-claude-works)以及您的草稿。[Claude Code 何时发送您排队的内容](https://code.claude.com/docs/zh-CN/interactive-mode.md#when-claude-code-sends-what-you-queued)介绍了 Claude 正在进行的轮次会发生什么。当没有任何内容在运行时，该键会提交草稿；在 [shell 模式](https://code.claude.com/docs/zh-CN/interactive-mode.md#shell-mode-with-prefix)下，它只会将命令加入队列。不报告扩展键的终端会将 `Ctrl+Enter` 作为普通 `Enter` 传递，因此 `Ctrl+X Ctrl+S` 是在任何终端中都有效的绑定。需要 v2.1.275 或更高版本 |
@@ -184,11 +197,14 @@ Claude Code 支持可自定义的快捷键。运行 `/keybindings` 来创建或�
 
 ### 权限操作
 
-`Confirmation` 上下文中可用于权限对话框的操作：
+用于权限对话框的操作：
 
 | 操作 | 默认 | 描述 |
 | :- | :- | :- |
 | `permission:toggleDebug` | （未绑定） | Claude Code 不响应此操作，引用它的 `keybindings.json` 仍然有效 |
+| `permissionPrompt:reportUnwanted` | Ctrl+X R, Ctrl+X Ctrl+R | 当权限提示显示 `report unwanted prompt` 提示时，将该权限提示报告为不需要的提示。该提示仍会等待您的回答。如需重新绑定此操作，请使用 `PermissionPrompt` 上下文，并且只使用字母键，第一个键需带有 Ctrl 或 Alt。需要 v2.1.335 或更高版本。默认绑定 Ctrl+X Ctrl+R 需要 v2.1.337 或更高版本 |
+| `permissionPrompt:allowBlocked` | Ctrl+X Y | 允许 [`Blocked by auto mode` 提示](https://code.claude.com/docs/zh-CN/auto-mode-config#review-denials)中显示的命令。当该提示提供 `always allow` 或 `allow for this session` 选项时，此操作会选择该选项。如需重新绑定此操作，请使用 `PermissionPrompt` 上下文，第一个键需带有 Ctrl 或 Alt。需要 v2.1.345 或更高版本 |
+| `permissionPrompt:allowBlockedOnce` | Ctrl+X O | 为 `Blocked by auto mode` 提示中显示的命令选择 `allow once` 选项。如需重新绑定此操作，请使用 `PermissionPrompt` 上下文，第一个键需带有 Ctrl 或 Alt。需要 v2.1.345 或更高版本 |
 
 ### 会话记录操作
 
@@ -213,7 +229,7 @@ Claude Code 支持可自定义的快捷键。运行 `/keybindings` 来创建或�
 | `historySearch:execute` | Enter | 执行所选命令 |
 | `historySearch:cycleScope` | Ctrl+S | 循环切换作用域：会话、项目、全部 |
 
-`historySearch:next`、`historySearch:accept`、`historySearch:cancel` 和 `historySearch:execute` 的默认值适用于经典渲染器中的内联历史搜索，该搜索始终搜索所有项目中的提示词。`historySearch:cycleScope` 仅在[全屏渲染](https://code.claude.com/docs/zh-CN/fullscreen.md)中生效，此时 `Ctrl+R` 会改为打开搜索对话框，`Ctrl+S` 用于循环切换其作用域。该对话框的其他按键是固定的，无法重新绑定：`Enter` 或 `Tab` 会将高亮的匹配项放入提示词输入框，`Esc` 则取消。
+`historySearch:accept`、`historySearch:cancel` 和 `historySearch:execute` 仅在经典渲染器的内联搜索中生效。该搜索涵盖所有项目中的提示词。`historySearch:cycleScope` 仅在[全屏渲染](https://code.claude.com/docs/zh-CN/fullscreen.md)中生效，此时 `Ctrl+R` 会改为打开搜索对话框，`Ctrl+S` 用于循环切换其作用域。在该对话框中，`Enter` 或 `Tab` 会将高亮的匹配项放入提示词输入框，`Esc` 则取消。
 
 ### 任务操作
 
@@ -230,6 +246,7 @@ Claude Code 支持可自定义的快捷键。运行 `/keybindings` 来创建或�
 | 操作 | 默认 | 描述 |
 | :- | :- | :- |
 | `theme:toggleSyntaxHighlighting` | Ctrl+T | 切换语法高亮 |
+| `theme:editCustom` | Ctrl+E | 编辑高亮的[自定义主题](https://code.claude.com/docs/zh-CN/terminal-config.md#create-a-custom-theme) |
 
 ### 帮助操作
 
@@ -305,7 +322,7 @@ Claude Code 支持可自定义的快捷键。运行 `/keybindings` 来创建或�
 
 ### Diff 操作
 
-这些操作仅作用于 Claude Code 早期的 diff 查看器，当您在 `/plugin` 中禁用 [`cc-plugin-diff` mod](https://code.claude.com/docs/zh-CN/plugins/mods/overview#mods-built-into-claude-code) 后，`/diff` 会在[全屏渲染](https://code.claude.com/docs/zh-CN/fullscreen.md)之外打开该查看器。启用该 mod 时，`/diff` 会改为打开 [diff 对话框](https://code.claude.com/docs/zh-CN/interactive-mode.md#diff-dialog)。无论哪种情况，引用这些操作的 `keybindings.json` 都能正常加载而不会报错。
+这些操作仅作用于 Claude Code 早期的 diff 查看器，当您在 `/plugin` 中禁用 [`cc-plugin-diff` mod](https://code.claude.com/docs/zh-CN/plugins/mods/overview#mods-built-into-claude-code) 后，`/diff` 会在[全屏渲染](https://code.claude.com/docs/zh-CN/fullscreen.md)之外打开该查看器。启用该 mod 时，`/diff` 会改为打开 [diff 对话框](https://code.claude.com/docs/zh-CN/interactive-mode.md#diff-dialog)。
 
 `DiffDialog` 上下文中可用的操作：
 
@@ -384,7 +401,7 @@ diff 详细视图还将分页器风格的按键绑定到标准[滚动操作](#sc
 | `select:accept` | Enter | 接受选择 |
 | `select:cancel` | Escape | 取消选择 |
 
-在 `/skills`、`/mcp` 和 `/tasks` 等列表面板中，Claude Code 会应用您的 `select:pageUp`、`select:pageDown`、`select:first` 和 `select:last` 绑定。在大多数其他列表中（例如 `/model` 选择器），会应用您的 `select:first` 和 `select:last` 绑定。在这些列表中，无论您如何绑定，PageUp 和 PageDown 都会按页浏览选项。
+在 `/skills`、`/mcp` 和 `/tasks` 等列表面板中，Claude Code 会应用您的 `select:pageUp`、`select:pageDown`、`select:first` 和 `select:last` 绑定。在大多数其他列表中，会应用您的 `select:first` 和 `select:last` 绑定，PageUp 和 PageDown 键用于按页浏览选项。
 
 在 v2.1.280 之前，这些其他列表会忽略 Home、End 以及您的 `select:first` 和 `select:last` 绑定。
 
@@ -446,6 +463,9 @@ diff 详细视图还将分页器风格的按键绑定到标准[滚动操作](#sc
 | 操作 | 默认 | 描述 |
 | :- | :- | :- |
 | `settings:search` | / | 进入搜索模式 |
+| `settings:periodDay` | D | 在 [`/usage` 计划用量明细](https://code.claude.com/docs/zh-CN/costs#plan-usage-breakdown)中显示过去 24 小时 |
+| `settings:periodWeek` | W | 在 `/usage` 计划用量明细中显示过去 7 天 |
+| `settings:sortByTokens` | T | 切换是否按 token 数对 `/skills` 列表排序 |
 | `settings:retry` | R | 出错时重试加载用量数据 |
 | `settings:fixUsage` | F | 当 `/usage` 页脚提供修复时，将 Claude Code 可应用的 [`/usage` 建议](https://code.claude.com/docs/zh-CN/costs#apply-recommendations-with-the-fix-shortcut)发送到您的会话。需要 v2.1.305 或更高版本 |
 | `select:accept` | Enter, Space | 更改所选设置项或打开其子菜单 |
@@ -496,12 +516,13 @@ Dispatch 输入框的外部编辑器快捷键不是 `Agents` 操作。Agent 视�
 | `scroll:fullPageDown` | （未绑定） | 向下滚动一整个视口高度 |
 | `selection:copy` | Ctrl+Shift+C / Cmd+C | 将所选文本复制到剪贴板 |
 | `selection:clear` | （未绑定） | 清除当前的文本选择。需要 v2.1.234 或更高版本 |
-| `selection:extendLeft` | Shift+Left | 将当前选择向左扩展一列 |
+| `selection:extendLeft` | Shift+Left | 将当前选择向左扩展一列。当提示词输入框为空且未选择任何内容时，在对话中显示光标。方向键移动光标，Shift+方向键选择文本。光标功能需要 v2.1.348 或更高版本 |
 | `selection:extendRight` | Shift+Right | 将当前选择向右扩展一列 |
 | `selection:extendUp` | Shift+Up | 将当前选择向上扩展一行。当选择到达顶部边缘时滚动视口 |
 | `selection:extendDown` | Shift+Down | 将当前选择向下扩展一行。当选择到达底部边缘时滚动视口 |
 | `selection:extendLineStart` | Shift+Home | 将当前选择扩展到行首 |
 | `selection:extendLineEnd` | Shift+End | 将当前选择扩展到行尾 |
+| `selection:openLink` | Ctrl+] | 打开 `selection:extendLeft` 所显示的光标下的链接。需要 v2.1.348 或更高版本 |
 
 ## 按键语法
 
@@ -581,8 +602,9 @@ ctrl+k ctrl+s   按 Ctrl+K，释放，然后按 Ctrl+S
 
 Claude Code 在 `ctrl+x` 前缀上按上下文绑定以下默认和弦：
 
-* `Chat`：`ctrl+x ctrl+k`、`ctrl+x ctrl+e`、`ctrl+x enter`、`ctrl+x ctrl+a`、`ctrl+x ctrl+s` 和 `ctrl+x tab`
+* `Chat`：`ctrl+x ctrl+k`、`ctrl+x ctrl+e`、`ctrl+x enter`、`ctrl+x ctrl+a`、`ctrl+x ctrl+s`、`ctrl+x tab`、`ctrl+x ctrl+=`、`ctrl+x ctrl+-`、`ctrl+x ctrl+_`、`ctrl+x =` 和 `ctrl+x -`
 * `Task`：`ctrl+x ctrl+b`
+* `PermissionPrompt`：`ctrl+x r`（v2.1.335 或更高版本），`ctrl+x ctrl+r`（v2.1.337 或更高版本），以及 `ctrl+x y` 和 `ctrl+x o`（v2.1.345 或更高版本）
 * `DiffPanel`：`ctrl+x b`
 * `Pane`：`ctrl+x left`、`ctrl+x right`、`ctrl+x up`、`ctrl+x down` 和 `ctrl+x x`
 * `PaneField`：`ctrl+x x`
@@ -598,6 +620,15 @@ Claude Code 在 `ctrl+x` 前缀上按上下文绑定以下默认和弦：
       "context": "Task",
       "bindings": {
         "ctrl+x ctrl+b": null
+      }
+    },
+    {
+      "context": "PermissionPrompt",
+      "bindings": {
+        "ctrl+x r": null,
+        "ctrl+x ctrl+r": null,
+        "ctrl+x y": null,
+        "ctrl+x o": null
       }
     },
     {
@@ -631,6 +662,11 @@ Claude Code 在 `ctrl+x` 前缀上按上下文绑定以下默认和弦：
         "ctrl+x ctrl+a": null,
         "ctrl+x ctrl+s": null,
         "ctrl+x tab": null,
+        "ctrl+x ctrl+=": null,
+        "ctrl+x ctrl+-": null,
+        "ctrl+x ctrl+_": null,
+        "ctrl+x =": null,
+        "ctrl+x -": null,
         "ctrl+x": "chat:newline"
       }
     }
@@ -678,7 +714,7 @@ Claude Code 在 `ctrl+x` 前缀上按上下文绑定以下默认和弦：
 
 ## Vim 模式交互
 
-当您通过 `/config` 中的编辑器模式设置启用 vim 模式时，快捷键和 vim 模式独立运行：
+当您通过 `/config` 中的 Editor mode 设置启用 vim 模式时，快捷键和 vim 模式独立运行：
 
 * **Vim 模式**在文本输入级别处理输入：光标移动、模式和动作
 * **快捷键**在组件级别处理操作，例如切换待办事项或提交消息
@@ -688,7 +724,7 @@ Claude Code 在 `ctrl+x` 前缀上按上下文绑定以下默认和弦：
 * 在 vim NORMAL 模式中，`?` 显示帮助菜单（vim 行为）
 * 在 vim NORMAL 模式中，`/` 打开历史搜索，与标准模式中的 Ctrl+R 相同
 
-在 Claude 提出的问题的 `Other` 行中，vim 模式下按 Escape 不会立即取消该问题。除[屏幕阅读器模式](https://code.claude.com/docs/zh-CN/accessibility.md)外，每次聚焦该行时，它都会以 INSERT 模式开始。在 `Other` 行中按 Escape 时，该行会切换到 NORMAL 模式或丢弃输入到一半的 vim 命令，问题仍保持打开状态。在 NORMAL 模式下再次按 Escape 即可取消该问题。
+在 Claude 提出的问题的 `Other` 行中，vim 模式下按 Escape 不会立即取消该问题。除[屏幕阅读器模式](https://code.claude.com/docs/zh-CN/accessibility.md)外，每次聚焦该行时，它都会以 INSERT 模式开始。在 `Other` 行中按 Escape 时，该行会切换到 NORMAL 模式或丢弃输入到一半的 vim 命令。在 NORMAL 模式下再次按 Escape 即可取消该问题。
 
 ### 按一次键取消问题
 
@@ -715,11 +751,10 @@ Claude Code 在 `ctrl+x` 前缀上按上下文绑定以下默认和弦：
 
 Claude Code 验证您的快捷键并向调试日志写入以下警告：
 
-* 解析错误（无效的 JSON 或结构）
-* 拼写错误的修饰符，例如 `ctl+k`。Claude Code 会删除它无法识别的部分，并将绑定应用于剩余的按键，在此示例中为 `k`。
+* 无效的 JSON
+* 拼写错误的修饰符，例如 `ctl+k`。Claude Code 会忽略整个绑定。请更正该修饰符，在此示例中应更正为 `ctrl+k`。
 * 按键字符串中 `+` 旁边有空格，例如 `ctrl+ k`。Claude Code 会将该字符串解读为由 `ctrl+` 后跟 `k` 组成的[组合键序列](#chords)。没有任何按键能单独匹配 `ctrl+`，因此该绑定永远不会触发。请删除该空格。
 * 无效的上下文名称
-* 无效的操作值，例如不是字符串或 `null` 的操作
 * 未知的操作名称，例如注册操作的拼写错误。Claude Code 跳过该绑定并保持该键的任何默认绑定有效。
 * 保留快捷键冲突
 * 同一上下文中的重复绑定

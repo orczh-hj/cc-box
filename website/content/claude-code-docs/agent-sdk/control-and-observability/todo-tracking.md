@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -28,8 +36,8 @@ Claude Code 默认仅在[模型可用性](#model-availability)下列出的模型
 
 在默认情况下没有这些工具的模型上，除非您选择加入会话，否则您在消息流中看不到这些工具的 `tool_use` 块。Agent SDK 通过它捆绑的 Claude Code 二进制文件应用这些默认值。如果您将 `pathToClaudeCodeExecutable`（TypeScript）或 `cli_path`（Python）指向您自己的 Claude Code 安装，您将获得该安装提供的任何工具，在其自己的默认值下。要查看运行中会话中的确切集合，请[检查哪些工具可用](https://code.claude.com/docs/zh-CN/tools-reference.md#check-which-tools-are-available)。要选择加入会话，请执行以下操作之一：
 
-* 在 [`allowedTools`](https://code.claude.com/docs/zh-CN/agent-sdk/permissions#allow-and-deny-rules)（TypeScript）或 `allowed_tools`（Python）选项中命名其中一个工具
-* 在 `tools` 选项中列出工具，该选项将会话的内置工具限制为它命名的工具。将您想要的工具与您使用的其他内置工具一起包括
+* 在 [`allowedTools`](https://code.claude.com/docs/zh-CN/agent-sdk/permissions#allow-and-deny-rules)（TypeScript）或 `allowed_tools`（Python）选项中列出其中一个工具
+* 在 `tools` 选项中列出工具，该选项将会话的内置工具限制为它列出的工具。将您想要的工具与您使用的其他内置工具一起包括
 * 在 `env` 选项中设置 `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`，如本页面上的示例所做的那样。在 TypeScript 中，`env` 替换子进程环境，因此展开 `...process.env` 以保持继承的变量。在 Python 中，`env` 合并在继承的环境之上
 
 ## 待办事项生命周期
@@ -76,7 +84,7 @@ import { query } from "@anthropic-ai/claude-agent-sdk";
 try {
   for await (const message of query({
     prompt: "Create a static website with a home page, an about page, and a shared stylesheet, and track progress with todos",
-    // Keeps the Task tools on models where Claude Code otherwise doesn't provide them.
+    // 在 Claude Code 原本不提供 Task 工具的模型上保留这些工具。
     options: { maxTurns: 15, permissionMode: "acceptEdits", env: { ...process.env, CLAUDE_CODE_ENABLE_TODO_TOOLS: "1" } },
   })) {
     if (message.type !== "assistant") continue;
@@ -98,7 +106,7 @@ try {
     }
   }
 } catch (error) {
-  // A single-shot query() throws after yielding an error result.
+  // 单次 query() 在产生错误结果后会抛出异常。
   console.log(`Session ended with an error: ${error}`);
 }
 ```
@@ -112,7 +120,7 @@ async def main():
     try:
         async for message in query(
             prompt="Create a static website with a home page, an about page, and a shared stylesheet, and track progress with todos",
-            # Keeps the Task tools on models where Claude Code otherwise doesn't provide them.
+            # 在 Claude Code 原本不提供 Task 工具的模型上保留这些工具。
             options=ClaudeAgentOptions(max_turns=15, permission_mode="acceptEdits", env={"CLAUDE_CODE_ENABLE_TODO_TOOLS": "1"}),
         ):
             if not isinstance(message, AssistantMessage):
@@ -131,7 +139,7 @@ async def main():
                     if task_id:
                         print(f"  {task_id} -> {block.input['status']}")
     except Exception as error:
-        # A single-shot query() raises after yielding an error result.
+        # 单次 query() 在产生错误结果后会抛出异常。
         print(f"Session ended with an error: {error}")
 
 
@@ -211,9 +219,9 @@ class TaskTracker {
     if (!create) return;
     this.pendingCreates.delete(block.tool_use_id);
     if (block.is_error) return;
-    // The result's user message carries the tool's structured output as
-    // tool_use_result; for TaskCreate that's TaskCreateOutput,
-    // { task: { id, subject } }.
+    // 结果所在的用户消息将工具的结构化输出作为
+    // tool_use_result 携带；对于 TaskCreate，即 TaskCreateOutput，
+    // { task: { id, subject, description? } }。
     const out = result as { task?: { id: string } };
     if (!out?.task?.id) return;
     this.tasks.set(out.task.id, { ...create, status: "pending" });
@@ -238,14 +246,14 @@ class TaskTracker {
         }
       }
     } catch (error) {
-      // A single-shot query() throws after yielding an error result,
-      // such as when the maxTurns limit is hit.
+      // 单次 query() 在产生错误结果后会抛出异常，
+      // 例如达到 maxTurns 限制时。
       console.log(`Session ended with an error: ${error}`);
     }
   }
 }
 
-// Usage
+// 用法
 const tracker = new TaskTracker();
 await tracker.trackQuery("Build a complete authentication system with todos");
 ```
@@ -326,8 +334,9 @@ class TaskTracker:
         create = self.pending_creates.pop(block.tool_use_id, None)
         if create is None or block.is_error:
             return
-        # The result's user message carries the tool's structured output as
-        # tool_use_result; for TaskCreate that's {"task": {"id": ..., "subject": ...}}.
+        # 结果所在的用户消息将工具的结构化输出作为
+        # tool_use_result 携带；对于 TaskCreate，即
+        # {"task": {"id": ..., "subject": ..., "description": ...}}。
         task = (tool_use_result or {}).get("task") or {}
         if not task.get("id"):
             return
@@ -353,12 +362,12 @@ class TaskTracker:
                         if isinstance(block, ToolResultBlock):
                             self.handle_tool_result(block, message.tool_use_result)
         except Exception as error:
-            # A single-shot query() raises after yielding an error result,
-            # such as when the max_turns limit is hit.
+            # 单次 query() 在产生错误结果后会抛出异常，
+            # 例如达到 max_turns 限制时。
             print(f"Session ended with an error: {error}")
 
 
-# Usage
+# 用法
 async def main():
     tracker = TaskTracker()
     await tracker.track_query("Build a complete authentication system with todos")
@@ -371,5 +380,5 @@ asyncio.run(main())
 
 * [Agent SDK 参考 - TypeScript](https://code.claude.com/docs/zh-CN/agent-sdk/typescript.md)：TypeScript SDK 的选项、类型和工具架构，包括 Task 工具输入和输出类型
 * [Agent SDK 参考 - Python](https://code.claude.com/docs/zh-CN/agent-sdk/python.md)：Python SDK 的选项、类型和工具文档
-* [流式输入](https://code.claude.com/docs/zh-CN/agent-sdk/streaming-vs-single-mode.md)：两种输入模式，以及何时使用流式输入而不是这些示例使用的单次调用
+* [向正在运行的 Agent 发送消息](https://code.claude.com/docs/zh-CN/agent-sdk/streaming-vs-single-mode.md)：使用流式输入代替这些示例所使用的单次调用
 * [为 Claude 提供自定义工具](https://code.claude.com/docs/zh-CN/agent-sdk/custom-tools.md)：使用 SDK 的进程内 MCP 服务器定义您自己的工具

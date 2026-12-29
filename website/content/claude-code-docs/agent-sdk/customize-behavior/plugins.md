@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -13,13 +21,13 @@ Plugins 允许你使用可在项目间共享的自定义功能来扩展 Claude C
 * **Hooks**：响应工具使用和其他事件的事件处理程序
 * **MCP servers**：通过 Model Context Protocol 的外部工具集成
 
-有关 plugin 结构和如何创建 plugins 的完整信息，请参阅 [Plugins](https://code.claude.com/docs/zh-CN/plugins/overview.md)。
+有关 plugin 结构和如何创建 plugins 的完整信息，请参阅[插件](https://code.claude.com/docs/zh-CN/plugins/overview.md)。
 
 ## 加载 plugins
 
 通过在选项配置中提供本地文件系统路径来加载 plugins。`type` 字段必须是 `"local"`，这是 SDK 接受的唯一值。SDK 支持从不同位置加载多个 plugins。
 
-要使用通过 [marketplace](https://code.claude.com/docs/zh-CN/plugins/overview.md) 或远程存储库分发的 plugin，请先下载它并提供本地目录路径。有关 plugin 需要的目录布局，请参阅下面的 [Plugin 结构参考](#plugin-structure-reference)。
+要使用通过[市场](https://code.claude.com/docs/zh-CN/plugins/overview.md)或远程存储库分发的 plugin，请先下载它并提供本地目录路径。有关 plugin 需要的目录布局，请参阅下面的 [Plugin 结构参考](#plugin-structure-reference)。
 
 ```typescript TypeScript theme={null}
 import { query } from "@anthropic-ai/claude-agent-sdk";
@@ -69,6 +77,10 @@ Plugin 路径可以是：
 > [!NOTE]
 >
 > 路径应指向 plugin 的根目录：`skills/`、`agents/`、`hooks/`、`commands/` 或 `.claude-plugin/` 的父目录。
+
+### 在运行中的会话中重新加载插件
+
+要在不启动新会话的情况下应用对插件的 skill、命令、Agent 或 hook 所做的更改，请在 TypeScript SDK 的 `Query` 对象上调用 [`reloadPlugins()`](https://code.claude.com/docs/zh-CN/agent-sdk/typescript#query-object)。Python SDK 未提供等效方法；请改为在会话中将 [`/reload-plugins`](https://code.claude.com/docs/zh-CN/plugins/cli-reference#reload-plugins) 作为提示词发送。
 
 ### 向运行中的会话添加插件
 
@@ -146,7 +158,7 @@ asyncio.run(main())
 
 ## 使用 plugin skills
 
-来自 plugins 的 skills 会自动使用 plugin 名称进行命名空间划分，以避免冲突。要直接调用一个，请在提示中发送 `/plugin-name:skill-name`。
+来自 plugins 的 skills 会自动使用 plugin 名称进行命名空间划分，以避免冲突。要直接调用一个，请将 `/plugin-name:skill-name` 作为提示词发送。
 
 ```typescript TypeScript theme={null}
 import { query } from "@anthropic-ai/claude-agent-sdk";
@@ -338,8 +350,8 @@ plugins: [
 
 ## 另请参阅
 
-* [Plugins](https://code.claude.com/docs/zh-CN/plugins/overview.md) - 完整的 plugin 开发指南
-* [Plugins reference](https://code.claude.com/docs/zh-CN/plugins/manifest-reference.md) - 技术规范
-* [Commands](https://code.claude.com/docs/zh-CN/agent-sdk/skills.md#dispatch-commands-by-name) - 在 SDK 中调度命令
-* [Subagents](https://code.claude.com/docs/zh-CN/agent-sdk/subagents.md) - 使用专门的 agents
+* [插件](https://code.claude.com/docs/zh-CN/plugins/overview.md) - 完整的 plugin 开发指南
+* [插件参考](https://code.claude.com/docs/zh-CN/plugins/manifest-reference.md) - 技术规范
+* [命令](https://code.claude.com/docs/zh-CN/agent-sdk/skills.md#dispatch-commands-by-name) - 在 SDK 中调度命令
+* [子代理](https://code.claude.com/docs/zh-CN/agent-sdk/subagents.md) - 使用专门的 agents
 * [Skills](https://code.claude.com/docs/zh-CN/agent-sdk/skills.md) - 使用 Agent Skills

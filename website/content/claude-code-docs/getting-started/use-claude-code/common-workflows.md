@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -13,7 +21,7 @@
 * [提示工作流程](#prompt-recipes)，用于探索代码、修复错误、重构、测试、PR 和文档
 * [恢复以前的对话](#resume-previous-conversations)，以便任务可以跨越多个会话
 * [使用 worktrees 运行并行会话](#run-parallel-sessions-with-worktrees)，以便并发编辑不会冲突
-* [编辑前规划](#plan-before-editing)，以在更改接触磁盘前审查更改
+* [编辑前规划](#plan-before-editing)，以在 Claude 开始工作前审查其方案
 * [将研究委派给 subagents](#delegate-research-to-subagents)，以保持主上下文清洁
 * [将 Claude 管道输入脚本](#pipe-claude-into-scripts)，用于 CI 和批处理
 
@@ -23,7 +31,7 @@
 
 ### 理解新的代码库
 
-有关在 monorepo 或大型代码库中配置 Claude Code 的信息，请参阅 [Monorepos 和大型存储库](https://code.claude.com/docs/zh-CN/large-codebases.md)。
+有关在 monorepo 或大型代码库中配置 Claude Code 的信息，请参阅 [Monorepo 和大型仓库](https://code.claude.com/docs/zh-CN/large-codebases.md)。
 
 #### 快速获取代码库概览
 
@@ -99,7 +107,7 @@ trace the login process from front-end to database
 >
 > * 明确说明您要查找的内容
 > * 使用项目中的领域语言
-> * 为您的语言安装 [code intelligence plugin](https://code.claude.com/docs/zh-CN/plugins/code-intelligence.md)，以便 Claude 能够精确地进行"转到定义"和"查找引用"导航
+> * 为您的语言安装[代码智能插件](https://code.claude.com/docs/zh-CN/plugins/code-intelligence.md)，以便 Claude 能够精确地进行"转到定义"和"查找引用"导航
 
 ***
 
@@ -277,9 +285,7 @@ check if the documentation follows our project standards
 
 ### 在笔记和非代码文件夹中工作
 
-Claude Code 可以在任何目录中工作。在笔记库、文档文件夹或任何 markdown 文件集合中运行它，以搜索、编辑和重新组织内容，就像处理代码一样。
-
-`.claude/` 目录和 `CLAUDE.md` 与其他工具的配置目录并排存在，不会产生冲突。Claude 在每次工具调用时都会重新读取文件，因此它会在下次读取该文件时看到您在另一个应用程序中所做的编辑。
+Claude Code 可以在任何目录中工作。在笔记库、文档文件夹或任何 markdown 文件集合中运行它，以搜索、编辑和重新组织内容，就像处理代码一样。Claude 在每次工具调用时都会重新读取文件，因此它会在下次读取该文件时看到您在另一个应用程序中所做的编辑。
 
 ***
 
@@ -365,15 +371,15 @@ What's the structure of @src/components?
 Show me the data from @github:repos/owner/repo/issues
 ```
 
-这使用 @server:resource 格式从连接的 MCP 服务器获取数据。有关详细信息，请参阅 [MCP 资源](https://code.claude.com/docs/zh-CN/mcp.md#use-mcp-resources)。
+有关详细信息，请参阅 [MCP 资源](https://code.claude.com/docs/zh-CN/mcp.md#use-mcp-resources)。
 
 > [!TIP]
 >
 > 提示：
 >
 > * 文件路径可以是相对的或绝对的
-> * 键入 `@` 打开路径建议菜单，然后按 Enter 或 Tab 接受突出显示的路径，再按 Enter 发送消息
-> * @ 文件引用在文件的目录和父目录中添加 `CLAUDE.md` 到上下文
+> * 键入 `@` 打开建议菜单，然后按 Tab 补全路径
+> * @ 文件引用会将该文件所在目录及其上方目录中的 `CLAUDE.md` 添加到上下文
 > * 目录引用显示文件列表，而不是内容
 > * 您可以在单个消息中引用多个文件（例如，"@file1.js and @file2.js"）
 
@@ -397,7 +403,7 @@ Show me the data from @github:repos/owner/repo/issues
 | [云端定时任务](https://code.claude.com/docs/zh-CN/routines.md) | 云端，默认由 Anthropic 管理 | 即使您的计算机关闭也应该运行的任务。也可以在 API 调用或 GitHub 事件上触发，除了计划。在 [claude.ai/code/routines](https://claude.ai/code/routines) 配置。 |
 | [桌面计划任务](https://code.claude.com/docs/zh-CN/desktop-scheduled-tasks.md) | 您的机器，通过桌面应用 | 需要直接访问本地文件、工具或未提交更改的任务。 |
 | [GitHub Actions](https://code.claude.com/docs/zh-CN/github-actions.md) | 您的 CI 管道 | 与存储库事件（如打开的 PR）相关的任务，或应该与工作流配置一起存在的 cron 计划。 |
-| [`/loop`](https://code.claude.com/docs/zh-CN/scheduled-tasks) | 当前 CLI 会话 | 会话打开时的快速轮询。`--resume` 和 `--continue` 恢复未过期的固定间隔循环。 |
+| [`/loop`](https://code.claude.com/docs/zh-CN/scheduled-tasks) | 当前 CLI 会话 | 会话打开时的快速轮询。 |
 
 > [!TIP]
 >
@@ -407,12 +413,12 @@ Show me the data from @github:repos/owner/repo/issues
 
 ### 询问 Claude 关于其功能
 
-Claude 可以回答关于其自身功能和限制的问题。它会在最新的 Claude Code 文档中查找答案，因此答案不局限于您正在运行的版本。
+Claude 可以回答关于其自身功能和限制的问题。若要根据最新文档获得答案，请让它查阅 Claude Code 文档。
 
 #### 示例问题
 
 ```text wrap theme={null}
-can Claude Code create pull requests?
+查阅 Claude Code 文档：Claude Code 可以创建 Pull Request 吗？
 ```
 
 ```text wrap theme={null}
@@ -437,7 +443,7 @@ what are the limitations of Claude Code?
 
 > [!NOTE]
 >
-> Claude 基于文档提供对这些问题的答案。有关可执行示例和实际演示，请运行 `/powerup` 以获得带有动画演示的交互式课程，或参考上面的特定工作流程部分。
+> 在终端中运行 `/powerup`，即可获得带有动画演示的交互式课程。
 
 > [!TIP]
 >
@@ -466,17 +472,17 @@ claude --continue
 claude --worktree feature-auth
 ```
 
-在第二个终端中使用不同的名称运行相同的命令以启动隔离的并行会话。在没有提交的存储库中，该命令失败并显示 `Failed to resolve base branch "HEAD": git rev-parse failed`。有关清理、`.worktreeinclude` 和非 git VCS 支持，请参阅 [Worktrees](https://code.claude.com/docs/zh-CN/worktrees.md)。要从一个屏幕而不是单独的终端监视并行会话，请参阅[后台代理](https://code.claude.com/docs/zh-CN/agent-view.md)。
+在第二个终端中使用不同的名称运行相同的命令以启动隔离的并行会话。有关清理、`.worktreeinclude` 和非 git VCS 支持，请参阅 [Worktrees](https://code.claude.com/docs/zh-CN/worktrees.md)。要从一个屏幕而不是单独的终端监视并行会话，请参阅[后台 Agent](https://code.claude.com/docs/zh-CN/agent-view.md)。
 
 ## 编辑前规划
 
-对于您想在接触磁盘前审查的更改，切换到 plan mode。Claude 读取文件并提出计划，但在您批准前不进行任何编辑。状态栏在 plan mode 激活时显示 `⏸ plan mode on`。
+对于您想先审查的更改，请切换到计划模式。Claude 会在开始工作之前读取文件并提出计划。状态栏在计划模式激活时显示 `⏸ plan mode on`。
 
 ```bash theme={null}
 claude --permission-mode plan
 ```
 
-您也可以在会话中按 `Shift+Tab` 直到状态栏显示 `⏸ plan mode on` 来切换到 plan mode。有关批准流程和在文本编辑器中编辑计划，请参阅 [Plan mode](https://code.claude.com/docs/zh-CN/permission-modes.md#analyze-before-you-edit-with-plan-mode)。
+有关批准流程和在文本编辑器中编辑计划，请参阅[计划模式](https://code.claude.com/docs/zh-CN/permission-modes.md#analyze-before-you-edit-with-plan-mode)。
 
 ## 将研究委派给 subagents
 
@@ -486,11 +492,11 @@ claude --permission-mode plan
 use a subagent to investigate how our auth system handles token refresh
 ```
 
-subagent 在其自己的上下文窗口中读取文件并报告摘要。有关定义具有自己工具和提示的自定义代理，请参阅 [Subagents](https://code.claude.com/docs/zh-CN/sub-agents.md)。
+subagent 在其自己的上下文窗口中读取文件并报告摘要。有关定义具有自己工具和提示的自定义代理，请参阅[子代理](https://code.claude.com/docs/zh-CN/sub-agents.md)。
 
 ## 将 Claude 管道输入脚本
 
-以非交互方式运行 Claude 用于 CI、预提交钩子或批处理。stdin 和 stdout 像任何 Unix 工具一样工作。
+以非交互方式运行 Claude 用于 CI、预提交钩子或批处理。
 
 ```bash theme={null}
 git log --oneline -20 | claude -p "summarize these recent commits"

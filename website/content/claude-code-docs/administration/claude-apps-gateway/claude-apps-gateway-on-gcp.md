@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -14,9 +22,11 @@
 
 ## 您将构建的内容
 
-![Google Cloud 上 Claude apps gateway 的图表：Claude Code 客户端通过 HTTPS 连接到网关（Cloud Run 或 GKE），网关在 VPC 内运行，旁边是用于会话状态的私有 IP Cloud SQL 数据库。网关通过 OIDC 针对 Google Workspace 对用户进行签名，从 Secret Manager 读取配置和机密，将模型请求转发到 Google Cloud 的 Agent Platform，并在部署时从 Artifact Registry 拉取其镜像。](https://mintcdn.com/claude-code/-uq-4JE0W_JO5Er5/images/claude-gateway-gcp-architecture.svg?fit=max\&auto=format\&n=-uq-4JE0W_JO5Er5\&q=85\&s=cb705151c69128ac0da235852d5600ab)
+此图展示了示例部署的各个部分如何连接：
 
-部署包括：
+![Google Cloud 上 Claude apps gateway 的图表：Claude Code 客户端通过 HTTPS 连接到网关（Cloud Run 或 GKE），网关在 VPC 内运行，旁边是用于会话状态的私有 IP Cloud SQL 数据库。网关通过 OIDC 借助 Google Workspace 让用户登录，从 Secret Manager 读取配置和机密，将模型请求转发到 Google Cloud 的 Agent Platform，并在部署时从 Artifact Registry 拉取其镜像。](https://mintcdn.com/claude-code/gL7ZNMqlDOLl_1GR/images/claude-gateway-gcp-architecture.svg?fit=max\&auto=format\&n=gL7ZNMqlDOLl_1GR\&q=85\&s=19b535b03213823ecdc5c446dba8e573)
+
+部署包括以下部分：
 
 * **Cloud Run** 服务或 **GKE** Deployment 运行网关容器
 * **Artifact Registry** 存储库用于网关镜像
@@ -27,10 +37,12 @@
 
 ## 前置条件
 
-* 启用了计费的 GCP 项目，以及创建上述资源的权限
+开始之前，请准备好以下各项：
+
+* 启用了计费的 GCP 项目，以及创建[示例资源](#what-you’ll-build)的权限
 * `gcloud` CLI，使用 `gcloud auth login` 进行身份验证，并在本地安装了 Docker
 * 对于 GKE 路径：`kubectl` 和在下面演练中创建的 VPC 上的 GKE 集群
-* 在 Model Garden 中访问您需要的 Claude 模型，在发布这些模型的区域中
+* 在 Model Garden 中访问您需要的 Claude 模型
 * Google Workspace OAuth 2.0 网络应用程序客户端，重定向 URI 为 `https://<gateway-host>/oauth/callback`；请参阅[身份提供商设置](https://code.claude.com/docs/zh-CN/claude-apps-gateway-deploy.md#identity-provider-setup)
 * 网关的 TLS 主机名，通常是指向负载均衡器的内部 DNS 名称
 
@@ -38,7 +50,7 @@
 
 ```bash theme={null}
 export PROJECT_ID=<your-project>
-export REGION=us-east5   # a region where the Claude models you need are published in Model Garden
+export REGION=us-east5
 gcloud config set project "$PROJECT_ID"
 ```
 
@@ -64,15 +76,9 @@ gcloud services enable \
   container.googleapis.com
 ```
 
-所需的 API 取决于部署路径：
-
-* `compute` 和 `servicenetworking`：私有 IP Cloud SQL 路径所需
-* `run`：仅限 Cloud Run
-* `container`：仅限 GKE
-
 **2. 创建服务账户并授予 IAM**
 
-网关作为专用服务账户运行，有权调用 Google Cloud 的 Agent Platform。它通过 VPC 使用密码用户访问 Cloud SQL，因此不需要 Cloud SQL IAM 角色：
+为网关创建一个专用服务账户，并授予其调用 Google Cloud 的 Agent Platform 的权限：
 
 ```bash theme={null}
 gcloud iam service-accounts create claude-gateway --display-name="Claude apps gateway"
@@ -82,7 +88,7 @@ gcloud projects add-iam-policy-binding "$PROJECT_ID" \
   --member="serviceAccount:${SA}" --role="roles/aiplatform.user" --condition=None
 ```
 
-然后在 Model Garden 中为项目启用 Claude 模型；模型发布到特定区域，因此请检查每个模型卡。
+然后在 Model Garden 中为项目启用 Claude 模型。
 
 **3. 构建镜像并将其推送到 Artifact Registry**
 
@@ -102,7 +108,7 @@ docker push "${REGION}-docker.pkg.dev/${PROJECT_ID}/claude-gateway/gateway:<vers
 
 **4. 为 PostgreSQL 配置 Cloud SQL**
 
-通过私有服务访问在 VPC 上创建实例，使其没有公共 IP；这也满足强制执行 `constraints/sql.restrictPublicIp` 的项目：
+通过私有服务访问在 VPC 上创建实例，使其没有公共 IP：
 
 ```bash theme={null}
 VPC=cc-gateway-vpc
@@ -118,7 +124,7 @@ gcloud services vpc-peerings connect \
   --ranges="google-managed-services-${VPC}" --network="$VPC"
 
 gcloud sql instances create claude-gateway-db \
-  --database-version=POSTGRES_16 --tier=db-g1-small --region="$REGION" \
+  --database-version=POSTGRES_16 --edition=enterprise --tier=db-g1-small --region="$REGION" \
   --network="projects/${PROJECT_ID}/global/networks/${VPC}" --no-assign-ip
 gcloud sql databases create claude_gateway --instance=claude-gateway-db
 PGPASS="$(openssl rand -hex 24)"
@@ -133,20 +139,22 @@ Cloud Run 或 GKE 运行时必须在此 VPC 上或路由到此 VPC。
 
 **5. 编写 gateway.yaml**
 
-`upstreams` 块使用 `auth: {}` 指向 Google Cloud 的 Agent Platform，因此网关通过运行时服务账户的应用默认凭证进行身份验证。有关每个字段，请参阅[配置参考](https://code.claude.com/docs/zh-CN/claude-apps-gateway-config.md)。
+`upstreams` 块使用 `auth: {}` 指向 Google Cloud 的 Agent Platform，因此网关通过运行时服务账户的应用默认凭据进行身份验证。将上游的 `region` 字段设置为 `global`，或设置为提供开发者所用的每个模型的区域。有关字段详情，请参阅[配置参考](https://code.claude.com/docs/zh-CN/claude-apps-gateway-config.md#google-cloud-agent-platform)。
 
 两个 `listen` 字段描述网关的前端：
 
 * `public_url`：外部 `https://` 源，对于任何非环回绑定都是必需的；请参阅 [`listen` 参考](https://code.claude.com/docs/zh-CN/claude-apps-gateway-config#listen)。网关仅从此值构建 IdP `redirect_uri` 和其发现文档，从不从 `X-Forwarded-*` 标头构建。
-* `trusted_proxies`：前端的源范围。网关仅在 TCP 对等体在此列表中时才遵守 `X-Forwarded-For`，然后遍历链越过受信任的跳跃，因此按 IP 登录速率限制和审计事件记录开发者 IP 而不是负载均衡器的 IP。
+* `trusted_proxies`：前端的源范围；如果前端是负载均衡器或 Ingress，还需加上其自身的 IP 地址。网关仅在 TCP 对等体在此列表中时才遵守 `X-Forwarded-For`，然后遍历链越过受信任的跳跃以找到开发者的 IP。审计事件和按 IP 的登录速率限制使用该 IP。
 
-设置 `trusted_proxies` 以匹配您的前端。类 `gce` 的外部 GKE Ingress 未列出：它配置一个公共转发规则地址，`/login` [私有网络检查](https://code.claude.com/docs/zh-CN/claude-apps-gateway#prerequisites)拒绝该地址。
+对于负载均衡器或 Ingress，请[预留一个内部 IP 地址](https://docs.cloud.google.com/vpc/docs/reserve-static-internal-ip-address)，并使用它创建前端。类 `gce` 的外部 GKE Ingress 会配置一个公共转发规则地址，`/login` [私有网络检查](https://code.claude.com/docs/zh-CN/claude-apps-gateway#prerequisites)会拒绝该地址。
 
-| 前端 | `trusted_proxies` |
+将前端的地址添加到 `trusted_proxies`：
+
+| 前端 | 添加到 `trusted_proxies` |
 | - | - |
-| 直接访问的 Cloud Run，无负载均衡器 | `[169.254.0.0/16]` |
-| Cloud Run 前面的内部应用负载均衡器 | `169.254.0.0/16` 加上您的仅代理子网的 CIDR |
-| GKE 内部 Ingress，类 `gce-internal` | 您的仅代理子网的 CIDR |
+| 直接访问的 Cloud Run，无负载均衡器 | `169.254.0.0/16` |
+| Cloud Run 前面的内部应用负载均衡器 | `169.254.0.0/16`、您的仅代理子网的 CIDR，以及负载均衡器的 IP 地址 |
+| GKE 内部 Ingress，类 `gce-internal` | 您的仅代理子网的 CIDR 和 Ingress 的 IP 地址 |
 
 下面的示例使用内部负载均衡器前置 Cloud Run 的值。
 
@@ -155,7 +163,7 @@ listen:
   host: 0.0.0.0
   port: 8080
   public_url: https://claude-gateway.internal.example.com
-  trusted_proxies: [169.254.0.0/16, <your-proxy-only-subnet-cidr>]
+  trusted_proxies: [169.254.0.0/16, <your-proxy-only-subnet-cidr>, <your-load-balancer-ip>]
 
 oidc:
   issuer: https://accounts.google.com
@@ -176,7 +184,7 @@ store:
 
 upstreams:
   - provider: vertex
-    region: <your-region>                        # 必须匹配 $REGION
+    region: <your-region>                        # 提供您所用模型的区域，或 global
     project_id: <your-project>
     auth: {} # 通过运行时服务账户的 ADC
 ```
@@ -205,7 +213,7 @@ upstreams:
 
 > [tab] Cloud Run
 >
-> 下面的命令在内部负载均衡器后面部署用于生产。
+> 下面的命令以仅内部入口的方式部署服务。
 >
 > ```bash theme={null}
 > gcloud run deploy claude-gateway \
@@ -227,14 +235,14 @@ upstreams:
 > >
 > > 每个实例最多持有 [`store.max_connections`](https://code.claude.com/docs/zh-CN/claude-apps-gateway-config#store) 个 Postgres 连接，默认为 5 个。请参阅[调整连接池大小](https://code.claude.com/docs/zh-CN/claude-apps-gateway-deploy.md#size-the-connection-pool)，根据数据库为网关剩余的连接数检查 `--max-instances=8`，并将滚动更新启动的额外实例计算在内。
 >
-> 调用者 IAM 检查必须打开或禁用。网关运行自己的 OIDC，其客户端不携带 GCP 令牌，因此 Cloud Run 的调用者检查必须允许未经身份验证的请求。网关的 OIDC 登录在请求到达容器后对其进行身份验证，`allowed_email_domains` 限制哪些域可以登录。
+> Cloud Run 的调用方 IAM 检查必须允许未经身份验证的请求，因为网关运行自己的 OIDC，其客户端不发送 GCP 令牌。请求到达容器后，由网关的 OIDC 登录对其进行身份验证，并由 `allowed_email_domains` 控制哪些域可以登录。
 >
 > 两个标志允许未经身份验证的请求：
 >
 > * `--no-invoker-iam-check`：禁用检查，无需管理 `allUsers` 绑定，并在域受限共享下工作
 > * `--allow-unauthenticated`：向 `allUsers` 授予 `run.invoker` 角色；如果您的组织不允许 `--no-invoker-iam-check`，请使用它
 >
-> 通过 `--ingress` 的入口限制是与调用者检查分离的独立层；保持设置以将服务限制在您的公司网络。
+> 无论使用哪个标志，都请保持设置 `--ingress`，以将服务限制在您的公司网络内。
 >
 > 默认情况下，Cloud Run `*.run.app` URL 解析为公共地址，`/login` [私有网络检查](https://code.claude.com/docs/zh-CN/claude-apps-gateway#prerequisites)拒绝该地址。两种拓扑为开发者提供私有可解析的主机名，Cloud Run 都不为您配置：
 >
@@ -271,6 +279,8 @@ upstreams:
 >   iam.gke.io/gcp-service-account="claude-gateway@${PROJECT_ID}.iam.gserviceaccount.com"
 > ```
 >
+> 内部 Ingress 需要在该 VPC 上的 `$REGION` 中有一个仅代理子网，以及一条允许从该子网到网关 Pod 上 `8080` 端口的流量的防火墙规则。请按照 Google 的[内部 Ingress 指南](https://cloud.google.com/kubernetes-engine/docs/how-to/internal-load-balance-ingress)中的说明创建这两者。
+>
 > 将网关部署为标准 Deployment 加上 Service 和内部 Ingress，类 `gce-internal`，如 [Kubernetes 部署](https://code.claude.com/docs/zh-CN/claude-apps-gateway-deploy.md#kubernetes)中所述，具有：
 >
 > * `serviceAccountName: gateway`
@@ -279,29 +289,29 @@ upstreams:
 >
 > 将具有提高的 `timeoutSec` 的 BackendConfig 附加到网关 Service：GKE Ingress 后面的负载均衡器后端服务默认为 30 秒超时，这会切断长流式响应。
 >
-> 不要在 Workload Identity 集群上应用阻止 `169.254.169.254` 的出口 NetworkPolicy；Pod 必须到达元数据服务器以获取凭证。网关的内置 [SSRF 防护](https://code.claude.com/docs/zh-CN/claude-apps-gateway-deploy.md#threat-model-summary)是那里的防御。
+> 不要在 Workload Identity 集群上应用阻止 `169.254.169.254` 的出口 NetworkPolicy；Pod 必须到达元数据服务器以获取凭据。
 >
 > 网关记录一个启动警告，指出元数据端点可达，并建议应用出口 NetworkPolicy。在 Workload Identity 下，该警告是预期的，因为 Pod 需要端点。
 
 **8. 将网关 URL 推送到开发者机器**
 
-网关现在正在运行，但开发者在网关 URL 在其机器上之前无法从 `/login` 到达它。通过 MDM 将完整的[托管设置片段](https://code.claude.com/docs/zh-CN/claude-apps-gateway#set-the-gateway-url)部署到每个设备，具有 `forceLoginMethod`、`forceLoginGatewayUrl` 和 `parentSettingsBehavior: "merge"` 选择加入。登录选择器中没有网关选项供开发者手动选择。
+网关现在正在运行，但开发者在网关 URL 在其机器上之前无法从 `/login` 到达它。通过 MDM 将完整的[托管设置片段](https://code.claude.com/docs/zh-CN/claude-apps-gateway#set-the-gateway-url)部署到每个设备，具有 `forceLoginMethod`、`forceLoginGatewayUrl` 和 `parentSettingsBehavior: "merge"` 选择加入。
 
 ## Terraform 参考
 
 [参考部署资产](https://github.com/anthropics/claude-code/tree/main/examples/gateway/gcp)自动化本页的 Cloud Run 路径；配置和镜像资产适用于两条路径：
 
 * `setup.sh`：一个幂等的 `gcloud` 配置程序，遍历完整的 Cloud Run 路径，从启用 API 到第一次部署
-* `terraform/`：相同的部署作为基础设施即代码，用于绿地部署：创建 Artifact Registry 存储库的目标应用，然后构建和推送镜像，然后完整应用
+* `terraform/`：相同的部署作为基础设施即代码，用于绿地部署：先执行一次定向 apply 以创建 Artifact Registry 存储库，然后构建和推送镜像，然后执行完整 apply
 * `gateway.yaml.example` 和用于 distroless 运行时镜像的 `Dockerfile`
 
-工件默认 Cloud Run 入口为 `internal`，与本页的部署命令相匹配；该设置适用于服务前面有或没有内部应用负载均衡器的情况，工件也不创建负载均衡器。工件还默认调用者层为 `allUsers` `run.invoker` 授予而不是 `--no-invoker-iam-check`，与本页演练相反；两者都有效，选择取决于您的组织的策略约束。
+与本页的部署命令一样，这些资产默认将 Cloud Run 入口设置为 `internal`，且不创建负载均衡器。与该命令不同的是，它们默认使用 `allUsers` `run.invoker` 授予，而不是 `--no-invoker-iam-check`。
 
 资产作为工作示例提供，而不是受支持的生产工件；查看并根据您的环境调整它们。
 
 ## 故障排除
 
-有关网关启动和登录错误，请参阅平台无关的[故障排除表](https://code.claude.com/docs/zh-CN/claude-apps-gateway-deploy.md#troubleshooting)。下面的条目特定于 Google Cloud。
+有关网关启动和登录错误，请参阅与平台无关的[故障排除表](https://code.claude.com/docs/zh-CN/claude-apps-gateway-deploy.md#troubleshooting)。以下条目专门针对 Google Cloud。
 
 | 症状 | 原因 | 修复 |
 | - | - | - |
@@ -309,11 +319,12 @@ upstreams:
 | `--no-invoker-iam-check` 被拒绝，显示 `invoker_iam_disabled is not currently available` | 被 `constraints/run.managed.requireInvokerIam` 阻止 | 使用 `--allow-unauthenticated`。如果通过 `constraints/iam.allowedPolicyMemberDomains` 的域受限共享也阻止了它，请使用 GKE 路径，它在网络层公开网关，无需 `allUsers` 绑定。 |
 | 部署时 `Container manifest type … must support amd64/linux` | 镜像在非 amd64 主机上构建，或 buildx 发出了 OCI 镜像索引 | 使用 `--platform=linux/amd64 --provenance=false` 构建 |
 | 网关启动在 Cloud Run 上以 Postgres 连接超时错误退出 | 服务未附加到 VPC，或 Cloud SQL 在该 VPC 上没有私有 IP | 使用 `--network` 和 `--subnet` 部署以进行直接 VPC 出口，并使用 `--no-assign-ip` 和 `--network` 指向同一 VPC 创建 Cloud SQL 实例 |
-| Google Cloud 的 Agent Platform 请求返回 `403 PERMISSION_DENIED` | 运行时未使用 `claude-gateway` 服务账户，或模型未在 Model Garden 中为项目启用 | 在 Cloud Run 上设置 `--service-account` 或在 GKE 上绑定 Workload Identity，并在 Model Garden 中为目标区域启用每个 Claude 模型 |
+| Google Cloud 的 Agent Platform 请求返回 `403 PERMISSION_DENIED` | 运行时未使用 `claude-gateway` 服务账户，或模型未在 Model Garden 中为项目启用 | 在 Cloud Run 上设置 `--service-account` 或在 GKE 上绑定 Workload Identity，并在 Model Garden 中启用每个 Claude 模型 |
 | 流式响应在固定持续时间后切断 | 前端请求超时：GKE Ingress 后面的负载均衡器后端服务默认为 30 秒，Cloud Run 默认为 300 秒 | 在 GKE 上附加具有提高的 `timeoutSec` 的 BackendConfig，或在 Cloud Run 上使用 `--timeout=3600` 部署 |
 
 ## 后续步骤
 
 * [配置参考](https://code.claude.com/docs/zh-CN/claude-apps-gateway-config.md)：每个 `gateway.yaml` 选项，包括 `managed.policies` 和 `telemetry`
 * [部署和操作](https://code.claude.com/docs/zh-CN/claude-apps-gateway-deploy.md)：IdP 设置、健康检查、JWT 密钥轮换、升级和安全模型
+* [负载测试模式](https://code.claude.com/docs/zh-CN/claude-apps-gateway-config.md#load_test_mode)：在不调用模型提供商的情况下对网关进行负载测试
 * [Claude apps gateway 概述](https://code.claude.com/docs/zh-CN/claude-apps-gateway)：快速入门和连接开发人员

@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -30,15 +38,15 @@ Agent SDK 将 Claude Code CLI 作为子进程运行，并通过本地管道与�
 * **进程环境：** 在应用程序启动前在您的 shell、容器或编排器中设置变量。每个 `query()` 调用都会自动获取它们，无需代码更改。这是生产部署的推荐方法。
 * **按调用选项：** 在 `ClaudeAgentOptions.env`（Python）或 `options.env`（TypeScript）中设置变量。当同一进程中的不同代理需要不同的遥测设置时，请使用此方法。在 Python 中，`env` 合并在继承的环境之上。在 TypeScript 中，`env` 完全替换继承的环境，因此在您传递的对象中包含 `...process.env`。
 
-CLI 导出三个独立的 OpenTelemetry 信号。每个都有自己的启用开关和自己的导出器，因此您只能打开需要的信号。
+CLI 导出三个独立的 OpenTelemetry 信号。每个都有自己的启用开关和自己的导出器，因此您可以只打开需要的信号。
 
 | 信号 | 包含内容 | 启用方式 |
 | - | - | - |
-| Metrics | 令牌、成本、会话、代码行数和工具决策的计数器 | `OTEL_METRICS_EXPORTER` |
-| Log events | 每个提示、API 请求、API 错误和工具结果的结构化记录 | `OTEL_LOGS_EXPORTER` |
-| Traces | 每个交互、模型请求、工具调用和 hook 的跨度（测试版） | `OTEL_TRACES_EXPORTER` 加上 `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1` |
+| 指标 | 令牌、成本、会话、代码行数和工具决策的计数器 | `OTEL_METRICS_EXPORTER` |
+| 日志事件 | 每个提示、API 请求、API 错误和工具结果的结构化记录 | `OTEL_LOGS_EXPORTER` |
+| 跟踪 | 每个交互、模型请求、工具调用和 hook 的跨度（测试版） | `OTEL_TRACES_EXPORTER` 加上 `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1` |
 
-有关完整的指标名称、事件名称和属性列表，请参阅 Claude Code [监控](https://code.claude.com/docs/zh-CN/monitoring-usage.md)参考。Agent SDK 发出相同的数据，因为它运行相同的 CLI。跨度名称列在下面的[读取代理跟踪](#read-agent-traces)中。
+有关指标名称、事件名称和属性，请参阅 Claude Code [监控](https://code.claude.com/docs/zh-CN/monitoring-usage.md)参考。Agent SDK 发出相同的数据，因为它运行相同的 CLI。跨度名称列在下面的[读取 Agent 跟踪](#read-agent-traces)中。
 
 ## 启用遥测导出
 
@@ -60,7 +68,7 @@ OTEL_ENV = {
     "OTEL_LOGS_EXPORTER": "otlp",
     # 标准 OTLP 传输配置。
     "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
-    "OTEL_EXPORTER_OTLP_ENDPOINT": "http://collector.example.com:4318",
+    "OTEL_EXPORTER_OTLP_ENDPOINT": "https://collector.example.com:4318",
     "OTEL_EXPORTER_OTLP_HEADERS": "Authorization=Bearer your-token",
 }
 
@@ -89,7 +97,7 @@ const otelEnv = {
   OTEL_LOGS_EXPORTER: "otlp",
   // 标准 OTLP 传输配置。
   OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf",
-  OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector.example.com:4318",
+  OTEL_EXPORTER_OTLP_ENDPOINT: "https://collector.example.com:4318",
   OTEL_EXPORTER_OTLP_HEADERS: "Authorization=Bearer your-token",
 };
 
@@ -139,12 +147,12 @@ const otelEnv = {
 
 跟踪为您提供了代理运行的最详细视图。设置 `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1` 后，代理循环的每一步都会成为您可以在跟踪后端中检查的跨度：
 
-* **`claude_code.interaction`：** 包装代理循环的单个转折，从接收提示到生成响应。
+* **`claude_code.interaction`：** 包装代理循环的单轮，从接收提示到生成响应。
 * **`claude_code.llm_request`：** 包装对 Claude API 的每个调用，具有模型名称、延迟和令牌计数作为属性。
 * **`claude_code.tool`：** 包装每个工具调用，具有权限等待的子跨度（`claude_code.tool.blocked_on_user`）和执行本身（`claude_code.tool.execution`）。
 * **`claude_code.hook`：** 包装每个 [hook](https://code.claude.com/docs/zh-CN/agent-sdk/hooks.md) 执行。需要详细的测试版跟踪（`ENABLE_BETA_TRACING_DETAILED=1` 和 `BETA_TRACING_ENDPOINT`），这一对还会[改变您的日志和跟踪的去向](https://code.claude.com/docs/zh-CN/env-vars.md#variables)。
 
-`llm_request`、`tool` 和 `hook` 跨度是封闭 `claude_code.interaction` 跨度的子级。当代理通过 Agent 工具生成子代理时，子代理的 `llm_request` 和 `tool` 跨度嵌套在父代理的 `claude_code.tool` 跨度下，因此完整的委派链显示为一个跟踪。
+`llm_request`、`tool` 和 `hook` 跨度是封闭 `claude_code.interaction` 跨度的子级。当 Agent 通过 Agent 工具生成子代理时，子代理的 `llm_request` 和 `tool` 跨度嵌套在该工具调用的 `claude_code.tool.execution` 跨度下，因此完整的委派链显示为一个跟踪。
 
 跨度默认携带 `session.id` 属性。当您对同一[会话](https://code.claude.com/docs/zh-CN/agent-sdk/sessions.md)进行多个 `query()` 调用时，在您的后端中按 `session.id` 过滤以将它们视为一个时间线。如果您将 `OTEL_METRICS_INCLUDE_SESSION_ID` 设置为假值，Claude Code 会省略该属性。
 
@@ -190,7 +198,7 @@ const options = {
 };
 ```
 
-## 将属性操作归属于您的最终用户
+## 将操作归属于您的最终用户
 
 CLI 根据它用来调用 Anthropic 的凭证将[身份属性](https://code.claude.com/docs/zh-CN/monitoring-usage.md#standard-attributes)附加到每个事件。当您构建一个从一个部署为许多最终用户服务的应用程序时，这些属性标识您的服务的凭证，而不是代理代表其行动的最终用户。
 
@@ -219,12 +227,11 @@ const options = {
 
 附加最终用户身份后，这些事件将成为每个用户的审计跟踪，您可以将其转发到安全信息和事件管理 (SIEM) 平台：
 
-* `tool_decision` 和 `tool_result`：每个工具调用、该调用是被允许还是被拒绝，以及其结果
-* `safety_event`：哪项检查拒绝了某个工具调用或要求为其显示权限提示，例如权限规则或自动模式分类器。某些调用[没有安全事件](https://code.claude.com/docs/zh-CN/monitoring-usage.md#calls-without-a-safety-event)。需要 Claude Code v2.1.307 或更高版本
+* `tool_decision` 和 `tool_result`：被允许和被拒绝的工具调用及其结果，[部分被拒绝的调用](https://code.claude.com/docs/zh-CN/monitoring-usage.md#tool-decision-event)除外
 * `mcp_server_connection`：MCP 服务器连接和连接失败
 * `permission_mode_changed`：权限模式更改
 
-这些事件导出为以 `claude_code.` 前缀命名的日志记录，例如 `claude_code.safety_event`。有关完整的安全相关事件列表和每个事件携带的属性，请参阅监控参考中的[审计安全事件](https://code.claude.com/docs/zh-CN/monitoring-usage.md#audit-security-events)。
+这些事件导出为以 `claude_code.` 前缀命名的日志记录，例如 `claude_code.tool_decision`。有关安全相关事件以及每个事件携带的属性，请参阅监控参考中的[审计安全事件](https://code.claude.com/docs/zh-CN/monitoring-usage.md#audit-security-events)。
 
 ## 控制导出中的敏感数据
 
@@ -233,11 +240,11 @@ const options = {
 | 变量 | 添加 |
 | - | - |
 | `OTEL_LOG_USER_PROMPTS=1` | `claude_code.user_prompt` 事件和 `claude_code.interaction` 跨度上的提示文本 |
-| `OTEL_LOG_TOOL_DETAILS=1` | `claude_code.tool_result` 事件上的工具输入参数，例如文件路径、shell 命令和搜索模式，以及[成本和 token 指标](https://code.claude.com/docs/zh-CN/monitoring-usage.md#cost-counter)上的真实 Agent、skill、插件和 MCP 服务器名称。自动模式分类器在阻止调用时指明的内置规则，以 [`classifier_category`](https://code.claude.com/docs/zh-CN/monitoring-usage#tool-decision-event) 的形式记录在 `claude_code.tool_decision` 和 `claude_code.safety_event` 事件上 |
+| `OTEL_LOG_TOOL_DETAILS=1` | `claude_code.tool_result` 事件上的工具输入参数，例如文件路径、shell 命令和搜索模式，以及[成本和 token 指标](https://code.claude.com/docs/zh-CN/monitoring-usage.md#cost-counter)上的真实 Agent、skill、插件和 MCP 服务器名称。自动模式分类器在阻止调用时指明的策略或内置规则，以 [`classifier_category`](https://code.claude.com/docs/zh-CN/monitoring-usage#tool-decision-event) 的形式记录在 `claude_code.tool_decision` 事件上 |
 | `OTEL_LOG_TOOL_CONTENT=1` | `claude_code.tool` 上的[`tool.output` 跨度事件](https://code.claude.com/docs/zh-CN/monitoring-usage#tool-output-span-event)，包含文件内容、Bash 输出以及 MCP 工具、WebFetch 和 WebSearch 返回的内容，默认在 60 KB 处截断，可通过 `CLAUDE_CODE_OTEL_CONTENT_MAX_LENGTH` 配置，需要 Claude Code v2.1.214 或更高版本。来自 MCP 工具、WebFetch 和 WebSearch 的结果需要 Claude Code v2.1.283 或更高版本。需要启用[跟踪](#read-agent-traces)。跨度属性在[其自己的门控](https://code.claude.com/docs/zh-CN/monitoring-usage.md#new-context-gates)下携带工具内容 |
-| `OTEL_LOG_RAW_API_BODIES` | 完整的 Anthropic Messages API 请求和响应 JSON 作为 `claude_code.api_request_body` 和 `claude_code.api_response_body` 日志事件。设置为 `1` 表示在 60 KB 处截断的内联体，或 `file:<dir>` 表示磁盘上的未截断体，事件中有 `body_ref` 路径。`CLAUDE_CODE_OTEL_CONTENT_MAX_LENGTH` 配置内联截断限制，需要 Claude Code v2.1.214 或更高版本。体包括整个对话历史记录，扩展思考内容被编辑。启用此项意味着同意上述三个变量将揭示的所有内容 |
+| `OTEL_LOG_RAW_API_BODIES` | 完整的 Anthropic Messages API 请求和响应 JSON，作为 `claude_code.api_request_body` 和 `claude_code.api_response_body` 日志事件。设置为 `1` 表示内联体，[默认在 60 KB 处截断](https://code.claude.com/docs/zh-CN/monitoring-usage.md#common-configuration-variables)；或设置为 `file:<dir>` 表示磁盘上的未截断体，事件中带有 `body_ref` 路径。体可能包括整个对话历史记录，扩展思考内容会被脱敏。启用此项意味着同意上述三个变量将揭示的所有内容 |
 
-除非您的可观测性管道被批准存储您的代理处理的数据，否则请不要设置这些。有关完整的属性列表和编辑行为，请参阅监控参考中的[安全和隐私](https://code.claude.com/docs/zh-CN/monitoring-usage.md#security-and-privacy)。
+除非您的可观测性管道被批准存储您的 Agent 处理的数据，否则请不要设置这些。如需同时在 [`plugin.name` 和 `skill.name`](https://code.claude.com/docs/zh-CN/monitoring-usage#cost-counter) 中隐藏第三方插件和 skill 名称，请设置 `OTEL_LOG_TOOL_DETAILS=0`。有关属性和脱敏行为，请参阅监控参考中的[安全和隐私](https://code.claude.com/docs/zh-CN/monitoring-usage.md#security-and-privacy)。
 
 ## 相关文档
 
@@ -245,4 +252,4 @@ const options = {
 
 * [跟踪成本和使用情况](https://code.claude.com/docs/zh-CN/agent-sdk/cost-tracking.md)：从消息流读取令牌和成本数据，无需外部后端。
 * [托管 Agent SDK](https://code.claude.com/docs/zh-CN/agent-sdk/hosting.md)：在容器中部署代理，您可以在环境级别设置 OpenTelemetry 变量。
-* [监控](https://code.claude.com/docs/zh-CN/monitoring-usage.md)：CLI 发出的每个环境变量、指标和事件的完整参考。
+* [监控](https://code.claude.com/docs/zh-CN/monitoring-usage.md)：CLI 的环境变量、指标和事件参考。

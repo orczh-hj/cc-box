@@ -1,8 +1,16 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
 
-# 使用 skills 扩展 agents
+# 使用 skill 扩展 Agent
 
 > 控制 Claude 在 Claude Agent SDK 会话中可以调用哪些 skills，按名称分派命令，以及编写会话发现的 skills
 
@@ -29,7 +37,7 @@ Agent Skills 通过专业能力扩展 Claude，Claude 会在相关时自动调�
 
 ## 在 Agent SDK 中使用 skill
 
-在 `query()` 上设置 `skills` 选项以控制会话中 Claude 可以调用哪些 skill。省略时，发现的 skill 启用且 Skill 工具可用，与 CLI 行为匹配。传递 `"all"` 以让 Claude 调用每个发现的 skill，传递 skill 名称列表以仅允许那些，或传递 `[]` 以让 Claude 不调用任何 skill。
+在 `query()` 上设置 `skills` 选项以控制 Claude 在主对话中可以调用哪些 skill。省略时，发现的 skill 启用且 Skill 工具可用，与 CLI 行为匹配。传递 `"all"` 以让 Claude 调用每个发现的 skill，传递 skill 名称列表以仅允许那些，或传递 `[]` 以让 Claude 不调用任何 skill。
 
 例如，要让 Claude 仅调用两个命名的 skill：
 
@@ -43,7 +51,7 @@ const options = { skills: ["pdf", "docx"] };
 
 ### 在会话中设置 skill
 
-当您设置 `skills` 时，SDK 自动将 Skill 工具添加到 `allowedTools`。如果您还传递显式 `tools` 列表，请在该列表中包含 `"Skill"`，以便 Claude 可以调用 skill。
+当您设置 `skills` 时，SDK 会自动将您启用的 skill 添加到 `allowedTools`。如果您还传递显式 `tools` 列表，请在该列表中包含 `"Skill"`，以便 Claude 可以调用 skill。
 
 配置后，Claude 自动从文件系统发现 skill 并在与用户请求相关时调用它们。
 
@@ -103,9 +111,9 @@ for await (const message of query({
 * **插件 skill**：`plugin:skill`
 * **`additionalDirectories` 或 `add_dirs` 中的名称冲突**：当这些目录之一中的 skill 与企业、个人或项目 skill，或与先前添加的目录中的 skill 名称冲突时，它会获得一个[带前缀的名称](https://code.claude.com/docs/zh-CN/skills.md#how-a-skill-gets-its-command-name)。请按该名称列出它。如果 `../api` 和 `../web` 中各有一个 `verify` skill，按此顺序添加，且没有其他 `verify` skill，则将它们列为 `verify` 和 `web:verify`。需要 Claude Code v2.1.309 或更高版本
 
-该列表仅接受确切的 skill 名称。如果一个条目不能作为确切名称工作，`query()` 会在会话开始前拒绝该列表。请参阅 [Invalid skill name error](#invalid-skill-name-error) 了解名称规则和每个 SDK 引发的错误。
+该列表仅接受确切的 skill 名称。如果一个条目不能作为确切名称工作，`query()` 会在会话开始前拒绝该列表。请参阅 [Invalid skill name 错误](#invalid-skill-name-error) 了解名称规则和每个 SDK 引发的错误。
 
-模型看不到未列出的 skill，Skill 工具会拒绝它们，而它们的文件保留在磁盘上，可通过 Read 和 Bash 访问。限制列表不会限制 [按名称分派](#dispatch-commands-by-name)。
+模型看不到未列出的 skill，Skill 工具会拒绝它们，而它们的文件保留在磁盘上，可通过 Read 和 Bash 访问。限制列表不会限制子代理或[按名称分派](#dispatch-commands-by-name)。
 
 要让 Claude 调用每个发现的 skill，传递 `skills: "all"` 而不是通配符。
 
@@ -157,11 +165,11 @@ asyncio.run(main())
 Available commands: ["clear", "compact", "context", "usage", "code-review", "verify", "security-check", ...]
 ```
 
-在其 frontmatter 中具有 [`user-invocable: false`](https://code.claude.com/docs/zh-CN/skills#control-who-invokes-a-skill) 的 skill 不会出现在此列表或 [确认 skills 已加载](#confirm-skills-loaded) 中的 `skills` 数组中。配置 [MCP servers](https://code.claude.com/docs/zh-CN/agent-sdk/mcp.md) 的会话也可以公开 [MCP prompts 作为命令](https://code.claude.com/docs/zh-CN/mcp.md#use-mcp-prompts-as-commands)。
+在其 frontmatter 中具有 [`user-invocable: false`](https://code.claude.com/docs/zh-CN/skills#control-who-invokes-a-skill) 的 skill 不会出现在此列表或 [确认 skills 已加载](#confirm-skills-loaded) 中的 `skills` 数组中。配置 [MCP 服务器](https://code.claude.com/docs/zh-CN/agent-sdk/mcp.md)的会话也可以公开 [MCP prompts 作为命令](https://code.claude.com/docs/zh-CN/mcp.md#use-mcp-prompts-as-commands)。
 
 ### 按名称分派命令
 
-通过在提示字符串中包含命令来发送命令，就像发送常规文本一样。分派不依赖于 `skills` 选项。发送 `/<name>` 会运行用户可调用的 skill，即使你的 `skills` 列表省略了它。作用于对话历史的命令，例如 `/compact`，需要先前的消息才能工作。
+要运行命令，请以 `/<name>` 作为提示词字符串的开头。分派不依赖于 `skills` 选项。即使您的 `skills` 列表中省略了某个用户可调用的 skill，发送 `/<name>` 也会运行它。作用于对话历史的命令（例如 `/compact`）需要有先前的消息才能工作。
 
 一个 `/<name>` 既不匹配会话中的命令也不匹配内置 Claude Code 命令不会导致查询失败。Claude Code 将提示作为普通消息发送给 Claude，并附注该命令未运行，因此查询花费一个模型轮次并返回 Claude 的回复。在 v2.1.274 之前，匹配不到任何内容的 `/<name>` 返回 `Unknown command: /<name>` 作为结果，不花费模型轮次。
 
@@ -169,7 +177,10 @@ Available commands: ["clear", "compact", "context", "usage", "code-review", "ver
 
 > [!NOTE]
 >
-> 命令可以像任何其他提示一样触及 `maxTurns` / `max_turns` 限制，以错误结果而不是 `success` 结束查询。有关错误结果合约，请参阅 [处理结果](https://code.claude.com/docs/zh-CN/agent-sdk/agent-loop.md#handle-the-result)。如果你的命令可能触及限制，请在 TypeScript 中用 `try`/`catch` 或在 Python 中用 `try`/`except` 包装循环，如 [单消息输入](https://code.claude.com/docs/zh-CN/agent-sdk/streaming-vs-single-mode.md#single-message-input) 中所示，或设置 `maxTurns` 足够高以完成工作。
+> 当命令达到 `maxTurns` / `max_turns` 限制时，查询会以错误结果而非 `success` 结束。有关错误结果的约定，请参阅 [处理结果](https://code.claude.com/docs/zh-CN/agent-sdk/agent-loop.md#handle-the-result)。如果您的命令可能达到该限制，请执行以下任一操作：
+>
+> * 将 `maxTurns` 设置得足够高，以便完成工作。
+> * 在 TypeScript 中用 `try`/`catch`，或在 Python 中用 `try`/`except` 包装 `query()` 循环。
 
 ### 使用 `/compact` 压缩历史
 
@@ -178,7 +189,7 @@ Available commands: ["clear", "compact", "context", "usage", "code-review", "ver
 ```typescript TypeScript theme={null}
 import { query } from "@anthropic-ai/claude-agent-sdk";
 
-// Compaction needs existing history, so have a conversation first
+// 压缩需要已有的历史，因此先进行一段对话
 try {
   for await (const message of query({
     prompt: "Explain what this project does",
@@ -189,12 +200,12 @@ try {
     }
   }
 } catch (error) {
-  // A single-shot query() throws after yielding an error result,
-  // so the follow-up query below still runs.
+  // 单次 query() 在产出错误结果后会抛出异常，
+  // 因此下面的后续查询仍会运行。
   console.error(`Session ended with an error: ${error}`);
 }
 
-// Compact the same conversation
+// 压缩同一个对话
 for await (const message of query({
   prompt: "/compact",
   options: { continue: true, maxTurns: 1 }
@@ -203,7 +214,7 @@ for await (const message of query({
     console.log("Compaction completed");
     console.log("Pre-compaction tokens:", message.compact_metadata.pre_tokens);
     console.log("Trigger:", message.compact_metadata.trigger);
-    // Example output:
+    // 示例输出：
     // Compaction completed
     // Pre-compaction tokens: 1842
     // Trigger: manual
@@ -217,7 +228,7 @@ from claude_agent_sdk import query, ClaudeAgentOptions, ResultMessage, SystemMes
 
 
 async def main():
-    # Compaction needs existing history, so have a conversation first
+    # 压缩需要已有的历史，因此先进行一段对话
     try:
         async for message in query(
             prompt="Explain what this project does",
@@ -226,11 +237,11 @@ async def main():
             if isinstance(message, ResultMessage) and message.subtype == "success":
                 print(message.result)
     except Exception as error:
-        # A single-shot query() raises after yielding an error result,
-        # so the follow-up query below still runs.
+        # 单次 query() 在产出错误结果后会引发异常，
+        # 因此下面的后续查询仍会运行。
         print(f"Session ended with an error: {error}")
 
-    # Compact the same conversation
+    # 压缩同一个对话
     async for message in query(
         prompt="/compact",
         options=ClaudeAgentOptions(continue_conversation=True, max_turns=1),
@@ -239,7 +250,7 @@ async def main():
             print("Compaction completed")
             print("Pre-compaction tokens:", message.data["compact_metadata"]["pre_tokens"])
             print("Trigger:", message.data["compact_metadata"]["trigger"])
-            # Example output:
+            # 示例输出：
             # Compaction completed
             # Pre-compaction tokens: 1842
             # Trigger: manual
@@ -256,7 +267,7 @@ asyncio.run(main())
 
 `/clear` 命令将对话重置为空上下文，因此后续提示以没有先前对话历史开始。先前的对话保留在磁盘上。你可以通过将其会话 ID 传递给 [`resume` 选项](https://code.claude.com/docs/zh-CN/agent-sdk/sessions#resume-by-id) 返回到该对话。
 
-`/clear` 在 [流式输入模式](https://code.claude.com/docs/zh-CN/agent-sdk/streaming-vs-single-mode.md) 中很有用，你在单个连接上发送多个提示。对于单次 `query()` 调用，每个调用已经以空上下文开始，因此发送 `/clear` 没有实际效果。改为启动新的 `query()`。
+`/clear` 在 [流式输入模式](https://code.claude.com/docs/zh-CN/agent-sdk/streaming-vs-single-mode.md) 中很有用，在该模式下您可以通过单个连接发送多个提示词。对于单次调用，请改为启动一个新的 `query()`，它会以空上下文开始。
 
 ## 创建 skills
 
@@ -459,7 +470,7 @@ ls ~/.claude/skills/*/SKILL.md
 
 **检查描述**：确保它具体且包含相关关键字。请参阅 [Agent Skills 最佳实践](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices#writing-effective-descriptions) 了解编写有效描述的指导。
 
-### Invalid skill name error
+### Invalid skill name 错误
 
 当你的 `skills` 列表中的名称不能作为确切 skill 名称工作时，`query()` 会在启动 Claude Code 进程前拒绝该列表。触发拒绝的名称包括：
 

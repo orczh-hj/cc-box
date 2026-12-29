@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -8,9 +16,11 @@
 
 > [!NOTE]
 >
-> 定时任务目前为研究预览版。其行为、限制和 API 接口可能会发生变化。
+> 本页介绍的 Claude Code 云端定时任务目前为研究预览版，包括在 Enterprise 套餐中。其行为、限制和 API 接口可能会发生变化。在已启用 [Chat 与 Cowork 统一](https://support.claude.com/en/articles/17444462-set-up-and-manage-the-new-unified-claude-experience-for-your-enterprise-organization)的 Enterprise 套餐中，claude.ai 聊天和 Claude Cowork 中的云端定时任务已正式发布。
+>
+> 在 Team 和 Enterprise 套餐中，无论使用哪一类任务，都必须打开 [**Organization settings > Capabilities > Remote sessions**](https://claude.ai/admin-settings/capabilities) 中的同一个定时任务开关。Owner 无法通过该开关只允许正式发布的那一类而阻止预览的那一类。
 
-云端定时任务（原名 Routine）是一个已保存的 Claude Code 配置：包含一个提示词、一个或多个仓库以及一组[连接器](https://code.claude.com/docs/zh-CN/mcp.md)，一次打包后即可自动运行。定时任务在 Anthropic 管理的云基础设施上执行，或在路由到您组织的[自托管环境](https://code.claude.com/docs/zh-CN/self-hosted-environments)时在该环境中执行，因此即使您的笔记本电脑已合上，它们也能继续工作。
+云端定时任务（原名 Routine）是一个已保存的 Claude Code 配置：包含一个提示词、一个或多个仓库以及一组[连接器](https://code.claude.com/docs/zh-CN/mcp.md#use-mcp-servers-from-claude-ai)，一次打包后即可自动运行。定时任务在 Anthropic 管理的云基础设施上执行，或在路由到您组织的[自托管环境](https://code.claude.com/docs/zh-CN/self-hosted-environments)时在该环境中执行，因此即使您的笔记本电脑已合上，它们也能继续工作。
 
 每个定时任务可以附加一个或多个触发器：
 
@@ -31,7 +41,7 @@
 >
 > 另有两项功能会在您的计算机上而非云端安排工作：[Desktop 定时任务](https://code.claude.com/docs/zh-CN/desktop-scheduled-tasks.md)和 [`/loop`](https://code.claude.com/docs/zh-CN/scheduled-tasks)。要在这三者之间进行选择，请参阅[比较调度选项](https://code.claude.com/docs/zh-CN/scheduled-tasks.md#compare-scheduling-options)。
 
-Team 和 Enterprise 的 Owner 可以通过 [**Organization settings > Capabilities > Remote sessions**](https://claude.ai/admin-settings/capabilities) 中的 **Scheduled tasks (Was Routines)** 开关为所有成员关闭定时任务。关闭该开关后，现有定时任务将停止运行，成员也无法创建新的定时任务。
+Team 和 Enterprise 的 Owner 可以通过 [**Organization settings > Capabilities > Remote sessions**](https://claude.ai/admin-settings/capabilities) 中的 **Scheduled tasks** 开关为所有成员关闭定时任务。关闭该开关后，现有定时任务将停止运行，成员也无法创建新的定时任务。
 
 如果您的 Enterprise 组织通过[自定义角色](https://support.claude.com/en/articles/13930452)管理您的访问权限，您还需要一个包含定时任务权限的角色。Owner 可以在 [**Organization settings > Roles**](https://claude.ai/admin-settings/roles) 中角色的 **Remote sessions** 部分添加该权限。
 
@@ -41,16 +51,16 @@ Team 和 Enterprise 的 Owner 可以通过 [**Organization settings > Capabiliti
 
 * **积压工作维护**：一个计划触发器每个工作日晚上在您的仓库中运行，并将您的问题跟踪器添加为连接器。定时任务读取自上次运行以来新开的问题，添加标签，并根据所引用的代码区域分配负责人。然后它会将摘要发布到 Slack，让团队以整理好的队列开始新的一天。
 * **警报分诊**：当错误超过阈值时，您的监控工具会调用定时任务的 API 端点，并将警报正文作为 `text` 传入。任务的提示词指示 Claude 调查触发负载中的警报，因此它会提取堆栈跟踪，并将其与仓库中的最近提交相关联。然后它会打开一个草稿 Pull Request，其中包含建议的修复方案和指回该警报的链接。值班人员只需审查该 PR，而不必从空白终端开始。
-* **定制代码审查**：一个 GitHub 触发器在 `pull_request.opened` 时运行。定时任务应用您团队自己的审查清单，并针对安全、性能和风格问题留下行内评论。它还会添加一条摘要评论，让人工审查者可以专注于设计，而不是机械性检查。
+* **定制代码审查**：一个 GitHub 触发器在 `pull_request.opened` 时运行。定时任务应用您自己的审查清单，并针对安全、性能和风格问题留下行内评论。它还会添加一条摘要评论，让人工审查者可以专注于设计，而不是机械性检查。
 * **部署验证**：您的 CD 流水线在每次生产部署后调用定时任务的 API 端点。任务针对新构建运行冒烟检查，扫描错误日志以查找回归问题，并在部署窗口关闭前向发布频道发布可行或不可行的结论。
 * **文档偏差检查**：一个计划触发器每周运行。定时任务扫描自上次运行以来合并的 PR，标记引用了已更改 API 的文档，并针对文档仓库打开更新 PR 供编辑审查。
 * **库移植**：一个 GitHub 触发器在 `pull_request.closed` 时运行，并筛选为某个 SDK 仓库中已合并的 PR。定时任务将该更改移植到另一种语言的对应 SDK 中并打开一个相应的 PR，使两个库保持同步，而无需人工重新实现每项更改。
 
 ## 创建定时任务
 
-您可以在 Web 端的 [claude.ai/code/routines](https://claude.ai/code/routines)、Desktop 应用或 CLI 中创建定时任务。这三个使用入口都写入同一个云端账户，因此您在其中一处创建的定时任务会立即显示在其他位置。在 Desktop 应用的 **Code** 标签页中，点击侧边栏中或侧边栏 **More** 菜单中的 **Scheduled**，然后点击 **New task**，并继续按照[从 Web 创建](#create-from-the-web)进行操作。
+您可以[从 Web 或 Desktop 应用](#create-from-the-web)创建定时任务，也可以[从 CLI](#create-from-the-cli) 创建。您在其中一处创建的任务会显示在全部三个位置。
 
-定时任务作为完整的 Claude Code 云端会话自主运行。会话会运行 shell 命令、使用 [skill](https://code.claude.com/docs/zh-CN/skills.md)，并调用您包含的任何连接器。在[项目](https://code.claude.com/docs/zh-CN/claude-projects.md#what-threads-pick-up-from-your-repositories)的线程之外，这些 skill 包括提交到所克隆仓库中的 skill。创建任务时无需选择权限模式：有关运行何时会停下来等待您，请参阅[运行期间的权限提示](#permission-prompts-during-a-run)。
+定时任务作为完整的 Claude Code 云端会话自主运行。会话会运行 shell 命令、使用 [skill](https://code.claude.com/docs/zh-CN/skills.md)，并调用您包含的任何连接器。这些 skill 包括提交到所克隆仓库中的 skill。对于项目中的任务，请查看[哪些线程会加载它们](https://code.claude.com/docs/zh-CN/claude-projects.md#what-threads-pick-up-from-your-repositories)。创建任务时无需选择权限模式：有关运行何时会停下来等待您，请参阅[运行期间的权限提示](#permission-prompts-during-a-run)。
 
 定时任务可以访问的内容由以下各项决定：
 
@@ -66,14 +76,13 @@ Team 和 Enterprise 的 Owner 可以通过 [**Organization settings > Capabiliti
 
 **1. 打开创建对话框**
 
-访问 [claude.ai/code/routines](https://claude.ai/code/routines) 并点击 **New task**，以打开 **New scheduled task** 对话框。继续之前，请留意以下界面：
+在浏览器中访问 [claude.ai/code/routines](https://claude.ai/code/routines)。在 Desktop 应用的 **Code** 标签页中，点击侧边栏中、其 **More** 菜单中或 **Your library** 中各标签页里的 **Scheduled**。
 
-* 如果按钮显示为 **New routine** 而不是 **New task**，请点击 **New routine**，并继续按照[完整页面表单](#full-page-form)进行操作。
-* 在 Desktop 应用中，如果打开了包含 **Local** 和 **Cloud** 的菜单，请转到[完整页面表单](#full-page-form)。
-* 如果打开了包含 **Create with Claude** 和 **Set up manually** 的菜单，请选择 **Set up manually** 以打开对话框。**Create with Claude** 则允许您在聊天中描述任务，由 Claude 为您创建。
+点击 **New task** 或 **New**，以打开 **New scheduled task** 对话框。继续之前，请留意以下界面：
+
+* 在 Desktop 应用中，如果打开了包含 **Local** 和 **Cloud** 的菜单，请选择 **Cloud**。
+* 如果打开了包含 **Set up manually** 的菜单，请选择 **Set up manually** 以打开对话框。
 * 如果打开的是完整页面而不是对话框，请转到[完整页面表单](#full-page-form)。
-
-如果对话框打开时已显示 **Repositories** 和 **Environment**，请参阅[该对话框有何不同](#dialog-with-repositories-and-environment-in-the-main-view)。否则，此对话框也可用于创建 claude.ai 聊天的定时任务。要将您的任务设为对话框中所称的 Claude Code 任务，请在后续步骤中选择一个仓库，或添加 GitHub 事件触发器或 API 触发器。此类任务会在云端会话中运行 Claude Code。
 
 **2. 命名任务并编写提示词**
 
@@ -99,19 +108,23 @@ Team 和 Enterprise 的 Owner 可以通过 [**Organization settings > Capabiliti
 
 **4. 选择仓库**
 
-展开 **Advanced settings**。在 **General** 标签页的 **Repository** 下，选择一个或多个供 Claude 在其中工作的 GitHub 仓库。
+在 **Trigger** 下方的 **Repository** 行中，选择一个或多个供 Claude 在其中工作的 GitHub 仓库。如果没有该行，请展开 **Advanced settings**，并在 **General** 标签页中找到 **Repository**。
+
+> [!NOTE]
+>
+> 如果该行显示 **Picking a repository makes this a Claude Code task**，请选择一个仓库，以便任务在[云端会话](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md)中运行 Claude Code。在这种情况下，如果您跳过仓库并仅添加计划触发器，则会创建一个用于 claude.ai 聊天的定时任务。
 
 每个仓库都会在运行开始时被克隆。Claude 会为其更改创建带有 `claude/` 前缀的分支。
 
 **5. 选择环境**
 
-选择仓库后，其下方会出现 **Cloud environment**。为任务选择一个[云环境](https://code.claude.com/docs/zh-CN/cloud-environments.md)。环境控制云端会话可以访问的内容：
+在 **Trigger** 下方找到 **Cloud environment**（如果没有，请在 **Advanced settings > General** 下查找），并为任务选择一个[云环境](https://code.claude.com/docs/zh-CN/cloud-environments.md)。如果已选中某个环境，您可以保留它或选择其他环境。环境控制云端会话可以访问的内容：
 
 * **Network access**：设置每次运行期间可用的互联网访问级别
 * **Environment variables**：提供 Claude 在每次运行期间可以使用的值。它们[对使用该环境的任何人都可见](https://code.claude.com/docs/zh-CN/cloud-environments.md#what-carries-over-from-your-setup)，因此在 Anthropic 托管的环境中，请改为将 Claude 在运行期间调用的 API 的密钥存储为[网络密钥](https://code.claude.com/docs/zh-CN/cloud-environments.md#add-network-secrets)。该部分还列出了永远不会获得密钥的请求
 * **Setup script**：安装任务所需的依赖和工具。结果会被[缓存](https://code.claude.com/docs/zh-CN/cloud-environments.md#environment-caching)，因此脚本不会在每个会话中重新运行
 
-系统提供了一个 **Default** 环境，具有 **Trusted** 网络访问，仅允许[默认允许列表](https://code.claude.com/docs/zh-CN/cloud-environments.md#default-allowed-domains)中的包注册表、云提供商 API、容器注册表和常见开发域名通过会话的网络。您添加到任务中的连接器通过 Anthropic 的服务器访问其服务，因此无需更改允许列表。
+[**Default** 环境](https://code.claude.com/docs/zh-CN/cloud-environments.md#the-default-environment)具有 **Limited** 网络访问，并勾选了 **Allow package managers**。其运行可以访问[默认允许列表](https://code.claude.com/docs/zh-CN/cloud-environments.md#default-allowed-domains)：包注册表、云提供商 API、容器注册表和常见开发域名。有关连接器何时需要将其主机加入允许列表，请参阅[网络访问](https://code.claude.com/docs/zh-CN/cloud-environments.md#network-access)。
 
 如果您的任务需要直接访问您自己的服务或该列表之外的域名，请在运行前编辑环境的[网络访问](https://code.claude.com/docs/zh-CN/cloud-environments.md#network-access)。要使用单独的环境，请先[创建一个](https://code.claude.com/docs/zh-CN/cloud-environments.md#configure-your-environment)。
 
@@ -121,7 +134,7 @@ Team 和 Enterprise 的 Owner 可以通过 [**Organization settings > Capabiliti
 
 **7. 检查连接器**
 
-切换到 **Advanced settings** 的 **Connectors** 标签页。默认包含您所有已连接的 [MCP 连接器](https://code.claude.com/docs/zh-CN/mcp.md)。请移除任务不需要的连接器：Claude 可以在运行期间使用所包含的连接器，包括写入操作。有关运行何时会停下来先询问您，请参阅[运行期间的权限提示](#permission-prompts-during-a-run)。
+展开 **Advanced settings** 并打开 **Connectors** 标签页。默认包含您所有已连接的 [MCP 连接器](https://code.claude.com/docs/zh-CN/mcp.md)。请移除任务不需要的连接器：Claude 可以在运行期间使用所包含的连接器，包括写入操作。有关运行何时会停下来先询问您，请参阅[运行期间的权限提示](#permission-prompts-during-a-run)。
 
 **8. 创建任务**
 
@@ -129,15 +142,9 @@ Team 和 Enterprise 的 Owner 可以通过 [**Organization settings > Capabiliti
 
 要查看某次运行执行了哪些操作，请在详情页的 **History** 列表中点击该运行。该运行会[以完整会话的形式打开](#view-and-interact-with-runs)（每次运行对应一个新会话），您可以在其中查看 Claude 执行了哪些操作、审查更改并创建 Pull Request。
 
-#### 主视图中包含 Repositories 和 Environment 的对话框
-
-按照[从 Web 创建的步骤](#create-from-the-web)操作，并在对话框的主视图中（而不是在 **Advanced settings** 下）填写各个字段。此对话框仅创建 Claude Code 任务。
-
-请在添加 GitHub 事件触发器之前选择仓库，因为在选择仓库之前该触发器不可用。
-
 #### 完整页面表单
 
-在 Desktop 应用中，如果打开了包含 **Local** 和 **Cloud** 的菜单，请选择 **Cloud**。随后会打开一个标题为 **New routine** 或 **New scheduled task** 的页面。填写其中的字段：
+如果打开的是标题为 **New scheduled task** 的页面而不是对话框，请填写其中的字段：
 
 * **Name**：输入一个名称。
 * **Instructions**：输入提示词。在同一个输入框中，选择模型、effort 级别（如果该模型提供）、仓库和环境。有关每一项所控制的内容，请参阅[从 Web 创建](#create-from-the-web)下的步骤。
@@ -148,7 +155,7 @@ Team 和 Enterprise 的 Owner 可以通过 [**Organization settings > Capabiliti
 
 ### 从 CLI 创建
 
-在任意会话中运行 `/schedule`，即可通过对话方式创建定时任务。您也可以直接传入描述，例如定期任务 `/schedule daily PR review at 9am` 或一次性任务 `/schedule clean up feature flag in one week`。Claude 会逐步收集与 Web 对话框相同的信息，然后将任务保存到您的账户。该命令也可以通过别名 `/routines` 使用。
+在 CLI 会话中运行 `/schedule`，即可通过对话方式创建定时任务。您也可以直接传入描述，例如定期任务 `/schedule daily PR review at 9am` 或一次性任务 `/schedule clean up feature flag in one week`。Claude 会逐步收集与 Web 对话框相同的信息，然后将任务保存到您的账户。该命令也可以通过别名 `/routines` 使用。
 
 成功启动时看起来像一次对话：Claude 会在保存前询问有关计划、仓库和提示词的后续问题。如果 Claude 反而回复说您需要进行身份验证，或者无法连接到您的远程 claude.ai 账户，则表示未创建定时任务；请参阅[故障排除](#troubleshooting)。
 
@@ -336,7 +343,7 @@ curl -X POST https://api.anthropic.com/v1/claude_code/routines/trig_01ABCDEFGHJK
 
 ### 查看运行并与之交互
 
-点击任意运行即可将其作为完整会话打开。在那里，您可以查看 Claude 执行了哪些操作、审查更改、创建 Pull Request 或继续对话。每个运行会话的用法与其他会话相同：使用会话标题旁边的下拉菜单对其进行重命名、归档或删除。
+点击任意运行即可将其作为完整会话打开。在那里，您可以查看 Claude 执行了哪些操作、审查更改、创建 Pull Request 或继续对话。要重命名、归档或删除该运行的会话，请使用会话标题旁边的 **⋯** 菜单。
 
 在任务详情页的 **History** 下，每个已结束运行所在行的末尾会显示其结果：运行失败时显示 **Error**，运行被取消时显示 **Cancelled**，运行成功时则两者都不显示。**Status** 筛选器将这三种结果分别称为 **Failed**、**Cancelled** 和 **Succeeded**。这些结果表示会话是如何结束的，而不表示 Claude 是否完成了提示词中描述的工作，因此请打开该运行并阅读其会话记录，以了解实际发生了什么。
 
@@ -344,7 +351,7 @@ curl -X POST https://api.anthropic.com/v1/claude_code/routines/trig_01ABCDEFGHJK
 * **Failed**：会话未正常结束。例如，它意外停止、因错误而结束，或在运行开始之前就已被归档
 * **Cancelled**：运行并未失败，但其会话已被归档。如果您归档了一个成功运行的会话，该运行会变为 **Cancelled**。任务本身无需做任何更改
 
-如果 **History** 下出现警告，请参阅[“The last run”警告](#the-last-run-didnt-start)。
+如果 **History** 下出现警告，请参阅[History 下的警告](#the-last-run-didnt-start)。
 
 ### 编辑和控制定时任务
 
@@ -354,6 +361,8 @@ curl -X POST https://api.anthropic.com/v1/claude_code/routines/trig_01ABCDEFGHJK
 * 使用页面顶部的开关暂停或恢复计划。已暂停的任务会保留其配置，但在您重新打开之前不会运行。
 * 打开任务名称旁边的菜单并选择 **Edit**，以更改名称、提示词、仓库、环境、连接器或任务的任何触发器。随后会打开 **Edit scheduled task** 对话框，其布局与[创建对话框](#create-from-the-web)相同。要添加触发器，请点击 **Trigger** 行中的 **+**。点击 **Save changes** 以应用您的编辑。API 令牌操作会立即生效，无需点击 **Save changes**。
 * 打开同一菜单并选择 **Delete** 以删除该任务。
+
+如果定时任务自行关闭（例如在[一次性运行](#schedule-a-one-off-run)之后），并且保持关闭状态达 30 天，该任务可能会被自动删除。
 
 ### 从 CLI 管理定时任务
 
@@ -379,7 +388,7 @@ curl -X POST https://api.anthropic.com/v1/claude_code/routines/trig_01ABCDEFGHJK
 
 定时任务可以在每次运行期间使用您已连接的 MCP 连接器来读取和写入外部服务。例如，一个对支持请求进行分诊的任务可能会从 Slack 频道读取内容，并在 Linear 中创建问题。
 
-连接器是您账户中的 [claude.ai 集成](https://code.claude.com/docs/zh-CN/mcp.md#use-mcp-servers-from-claude-ai)。您在 CLI 中使用 `claude mcp add` 在本地添加的 MCP 服务器存储在您的计算机上，而不是您的 claude.ai 账户中，因此它们不会出现在连接器列表中。要在定时任务中使用其中某个服务器：
+连接器是您账户中的 [claude.ai 集成](https://code.claude.com/docs/zh-CN/mcp.md#use-mcp-servers-from-claude-ai)。您在 CLI 中使用 `claude mcp add` 在本地添加的 MCP 服务器存储在您的计算机上，而不是您的 claude.ai 账户中，因此它们不会出现在连接器列表中。要在定时任务中使用其中某个服务器，请将其添加为连接器，或在仓库中声明它：
 
 * **作为连接器**：在 [claude.ai/customize/connectors](https://claude.ai/customize/connectors) 将其添加为连接器
 * **在仓库中**：对于只有一个仓库的定时任务，您也可以改为在已提交的 [`.mcp.json`](https://code.claude.com/docs/zh-CN/mcp#project-scope) 中声明该服务器，除非该任务在[项目](https://code.claude.com/docs/zh-CN/claude-projects.md#what-threads-pick-up-from-your-repositories)中以线程方式运行。如果是这种情况，请将该服务器添加为连接器。
@@ -396,26 +405,30 @@ curl -X POST https://api.anthropic.com/v1/claude_code/routines/trig_01ABCDEFGHJK
 
 当运行在 Anthropic 云端启动新会话时，该会话会以[自动模式](https://code.claude.com/docs/zh-CN/permission-modes.md#eliminate-prompts-with-auto-mode)开始，除非自动模式不可用。在自动模式下，分类器模型会允许或阻止原本需要等待您批准的操作。
 
-在以下等情况下，运行仍会停止并等待回答：
+运行仍可能停止并等待您回答权限提示，例如：
 
 * **即使在自动模式下也会提示的操作**：例如，与[询问规则](https://code.claude.com/docs/zh-CN/permissions.md#manage-permissions)匹配的操作。请参阅[自动模式如何评估操作](https://code.claude.com/docs/zh-CN/permission-modes.md#how-auto-mode-evaluates-actions)
-* **重复阻止**：一次阻止不会结束运行。一旦阻止次数达到自动模式的[重复阻止阈值](https://code.claude.com/docs/zh-CN/permission-modes.md#repeated-block-thresholds)，运行的会话中就会出现权限提示，并一直等待直到有人回答
+* **重复阻止**：一旦阻止次数达到自动模式的[重复阻止阈值](https://code.claude.com/docs/zh-CN/permission-modes.md#repeated-block-thresholds)，运行的会话中就可能出现权限提示
 
 如果自动模式不可用，例如您的组织已将其关闭或任务的模型不支持它，运行将保持其启动时的权限模式。要回答等待中的提示，请从任务的[详情页](#view-and-interact-with-runs)打开该运行。
 
-在[项目](https://code.claude.com/docs/zh-CN/claude-projects.md)中，运行可以继续某个线程，而不是启动新会话。该运行会保持线程当时所处的权限模式。该线程在创建时会以自动模式开始，除非自动模式不可用。要回答在该线程中等待的提示，请参阅[解除等待批准的线程的阻塞](https://code.claude.com/docs/zh-CN/claude-projects.md#unblock-a-thread-waiting-on-approval)。
+> [!NOTE]
+>
+> 如果您的组织[将某个连接器工具设置为 `ask`](https://code.claude.com/docs/zh-CN/mcp#organization-controls-on-connector-tools)，定时任务可能会在不使用该工具的情况下运行，而不是等待您的批准。如果任务需要该工具，请让 [Owner](https://code.claude.com/docs/zh-CN/server-managed-settings.md#access-control) 移除 `ask` 限制。
+
+在[项目](https://code.claude.com/docs/zh-CN/claude-projects.md)中，运行可以继续某个线程，而不是启动新会话。该运行会保持线程当时所处的权限模式。要回答在该线程中等待的权限提示，请参阅[解除等待批准的线程的阻塞](https://code.claude.com/docs/zh-CN/claude-projects.md#unblock-a-thread-waiting-on-approval)。
 
 ### 运行在未询问的情况下发布 Artifact 的情形
 
 在[自动模式](#permission-prompts-during-a-run)下的运行期间，一旦分类器允许发布，Claude 就会在不询问您的情况下发布 [Artifact](https://code.claude.com/docs/zh-CN/artifacts.md)。在某些情况下仍会先询问您，例如发布操作与[询问规则](https://code.claude.com/docs/zh-CN/permissions.md#manage-permissions)匹配时。在您[共享它](https://code.claude.com/docs/zh-CN/artifacts.md#share-an-artifact)之前，新的 Artifact 仅对您可见。下文的 [Accept edits 规则](#artifacts-in-accept-edits-mode)不适用于自动模式。
 
-如果定时任务的工作是保持某个页面处于最新状态，请为其提供一个您已经发布的 Artifact。
+要通过定时任务使某个页面保持最新，请为该任务提供一个您已经发布的 Artifact。如果某次运行未更新该 Artifact，请从任务的[详情页](#view-and-interact-with-runs)打开该运行，以回答权限提示或查看 Claude 无法更改的内容。
 
 #### Accept edits 模式下的 Artifact
 
-当定时任务的计划或 **Run now** 启动一次运行时，Claude 可以在不询问的情况下发布新的 [Artifact](https://code.claude.com/docs/zh-CN/artifacts.md)。在您[共享它](https://code.claude.com/docs/zh-CN/artifacts.md#share-an-artifact)之前，新的 Artifact 仅对您可见。如果发布操作为页面声明了运行时能力，例如[连接器调用](https://code.claude.com/docs/zh-CN/artifacts.md#pull-live-data-with-mcp-connectors)或[文件下载](https://code.claude.com/docs/zh-CN/artifacts.md#offer-a-file-download)，Claude 会先询问。
+当定时任务的计划或 **Run now** 启动一次运行时，Claude 可以在不询问的情况下发布新的 [Artifact](https://code.claude.com/docs/zh-CN/artifacts.md)。在您[共享它](https://code.claude.com/docs/zh-CN/artifacts.md#share-an-artifact)之前，新的 Artifact 仅对您可见。如果发布操作为页面声明了运行时能力，例如[连接器调用](https://code.claude.com/docs/zh-CN/artifacts.md#pull-live-data-with-mcp-connectors)或[文件下载](https://code.claude.com/docs/zh-CN/artifacts.md#offer-a-file-download)，Claude 要么会先询问，要么无法添加这些能力。
 
-在这些运行中，只有当以下所有条件都满足时，Claude 才会在不询问的情况下重新发布现有的 Artifact：
+在这些运行中，当以下所有条件均满足时，Claude 可以在不询问的情况下重新发布现有的 Artifact：
 
 * 您可以编辑该 Artifact，且它属于您自己的组织
 * 如果发布内容不止页面本身（例如附带支持文件），则您是该 Artifact 的所有者
@@ -425,13 +438,17 @@ curl -X POST https://api.anthropic.com/v1/claude_code/routines/trig_01ABCDEFGHJK
 * 发布操作未为页面声明运行时能力
 * 现有页面不持有任何超出页面范围的授权，例如[连接器调用](https://code.claude.com/docs/zh-CN/artifacts.md#pull-live-data-with-mcp-connectors)
 
-在所有其他情况下，包括由 API 或 GitHub 触发器启动的运行，Claude 都会先询问。
+在其他情况下，包括由 API 或 GitHub 触发器启动的运行，Claude 要么会先询问，要么无法进行该更改。
 
 ### 环境和网络访问
 
 每个定时任务都使用一个[云环境](https://code.claude.com/docs/zh-CN/cloud-environments.md)，用于控制网络访问、环境变量和设置脚本。任务在每次运行时都会继承该环境的网络策略。
 
-**Default** 环境使用 **Trusted** 网络访问，仅允许[默认允许列表](https://code.claude.com/docs/zh-CN/cloud-environments.md#default-allowed-domains)中的主机通过会话的网络。通过该路径向允许列表以外主机发出的请求会失败，并返回 `403` 和 `x-deny-reason: host_not_allowed`。MCP 连接器流量通过 Anthropic 的服务器路由，而不经过该路径，因此您添加到任务中的连接器无需将其主机添加到 **Allowed domains** 即可正常工作。请在[连接器](#connectors)下移除您不需要的任何连接器。
+> [!NOTE]
+>
+> 如果您的组织已应用统一 HIPAA 配置，则默认允许列表和本节中的步骤均不适用。请按照[统一 HIPAA 配置下的网络访问](https://code.claude.com/docs/zh-CN/cloud-environments.md#network-access-with-the-unified-hipaa-configuration)进行操作。启动新会话的运行会使用您在那里所做的更改。
+
+**Default** 环境使用 **Limited** 访问并勾选了 **Allow package managers**，因此其运行可以访问[默认允许列表](https://code.claude.com/docs/zh-CN/cloud-environments.md#default-allowed-domains)中的主机。向被阻止的主机发出的请求会失败，并返回[诸如 `403` 或 `ENOTFOUND` 之类的错误](https://code.claude.com/docs/zh-CN/errors#host-not-allowed-in-a-cloud-session)。
 
 要在您自己的某个环境中允许更多域名，请按照以下步骤操作。[组织共享环境](https://code.claude.com/docs/zh-CN/cloud-environments.md#organization-shared-environments)在此处以只读方式打开，因此需要由 Owner 在[管理设置](https://claude.ai/admin-settings)的 **Cloud environments** 页面中更改其网络访问。
 
@@ -441,15 +458,15 @@ curl -X POST https://api.anthropic.com/v1/claude_code/routines/trig_01ABCDEFGHJK
 
 **2. 打开环境选择器**
 
-前往 **Advanced settings > General > Cloud environment**，如果 **Advanced settings** 处于折叠状态，请先将其展开。点击显示您环境名称（例如 **Default**）的云图标。
+在 **Trigger** 下方找到 **Cloud environment**；如果它不在那里，请在 **Advanced settings > General** 下查找。点击显示您环境名称（例如 **Default**）的云图标。
 
 **3. 打开环境设置**
 
 将鼠标悬停在列表中的环境上，然后点击右侧出现的设置图标。
 
-**4. 更改网络访问级别**
+**4. 添加域名**
 
-在 **Edit cloud environment** 对话框中，将 **Network access** 更改为 **Custom**，并在 **Allowed domains** 中输入您的域名。勾选 **Also include default list of common package managers**，以便在自定义域名之外保留[默认允许列表](https://code.claude.com/docs/zh-CN/cloud-environments.md#default-allowed-domains)。如需不受限制的访问，请改为选择 **Full**。
+在 **Edit cloud environment** 对话框中，在 **Network access** 下选择 **Limited**，并在 **Allowed domains** 中输入您的域名。勾选 **Allow package managers**，以便在您自己的域名之外同时允许[默认允许列表](https://code.claude.com/docs/zh-CN/cloud-environments.md#default-allowed-domains)。如需不受限制的访问，请改为选择 **Full**。
 
 **5. 保存**
 
@@ -479,43 +496,48 @@ curl -X POST https://api.anthropic.com/v1/claude_code/routines/trig_01ABCDEFGHJK
 
 ## Routine 名称仍出现的位置
 
-定时任务以前称为 Routine，以下位置仍保留这一旧名称。它们指的都是同一项功能：
+定时任务以前称为 Routine，以下位置仍保留这一旧名称：
 
-* **应用**：在某些账户中，侧边栏条目和页面标题显示为 **Routines**，按钮显示为 **New routine**，其他标签也使用 routine 一词。如需在此处创建任务，请参阅[完整页面表单](#full-page-form)。
+* **使用[第三方提供商](https://code.claude.com/docs/zh-CN/third-party-integrations.md)的桌面应用**：在某些版本中，**Routines** 侧边栏条目、**New routine** 按钮以及其他标签
 * **网址**：`claude.ai/code/routines`
-* **CLI**：`/schedule` 的别名 `/routines`、该命令的描述，以及 Claude 在设置任务时的回复
+* **CLI**：`/schedule` 的别名 `/routines`
 * **API**：`/fire` 端点路径、其 beta 标头、其响应中的 `type`、`<routine-fire-payload>` 标签，以及 [Trigger a routine through the API](https://platform.claude.com/docs/en/api/claude-code/routines-fire) 参考页面
-* **组织设置**：**Scheduled tasks (Was Routines)** 开关
 
 ## 故障排除
 
 ### `/schedule` 返回 "Unknown command"
 
-当某项要求未满足时，CLI 会隐藏 `/schedule`：您输入时命令菜单会显示 `No commands match "/schedule"`。提交该命令会返回 `Unknown command: /schedule`，但下文注明会给出不同回复的情况除外。
+如果您在某项要求未满足时提交 `/schedule`，会看到 `Unknown command: /schedule`，或一条说明该命令为何不可用的消息。
 
 原因通常是以下之一：
 
-* 您使用 Console API 密钥、[Anthropic profile 或联合凭据](https://code.claude.com/docs/zh-CN/authentication.md#anthropic-profiles-and-federation-credentials)，或者 Amazon Bedrock、Google Cloud 的 Agent Platform 或 Microsoft Foundry 等云提供商进行身份验证。`/schedule` 需要使用 claude.ai 订阅登录。使用 Console API 密钥或 profile 且启用了功能标志获取时，提交 `/schedule` 会改为显示 `/schedule is available with Claude for Enterprise — ask your admin about migrating from API-key access`。使用云提供商登录时，您仍会看到 `Unknown command: /schedule`。如果您的 shell 中设置了 `ANTHROPIC_API_KEY` 或 `ANTHROPIC_AUTH_TOKEN`，或者 `settings.json` 中设置了 `apiKeyHelper`，请先将其移除，因为它们优先于 claude.ai 登录。profile 或联合凭据同样具有优先级，因此也请将其关闭
+* 您使用 Console API 密钥、[Anthropic profile 或联合凭据](https://code.claude.com/docs/zh-CN/authentication.md#anthropic-profiles-and-federation-credentials)，或者 Amazon Bedrock、Google Cloud 的 Agent Platform 或 Microsoft Foundry 等云提供商进行身份验证。`/schedule` 需要使用 claude.ai 订阅登录。使用 Console API 密钥或 profile 且启用了功能标志获取时，提交 `/schedule` 会显示 `/schedule is available with Claude for Enterprise — ask your admin about migrating from API-key access`。
+
+  如果您的 shell 中设置了 `ANTHROPIC_API_KEY` 或 `ANTHROPIC_AUTH_TOKEN`，或者 `settings.json` 中设置了 `apiKeyHelper`，请将其移除，因为它优先于 claude.ai 登录。如果您使用 profile 或联合凭据，也请将其关闭
 * 您已完全退出登录，没有 API 密钥或其他凭据。启用功能标志获取时，提交 `/schedule` 会显示 `/schedule requires a claude.ai subscription. Run /login to sign in with your claude.ai account.` 在 v2.1.268 之前，已退出登录的会话会显示与 Console API 密钥相同的 Claude for Enterprise 消息
 * 您处于云端会话中，此时提交 `/schedule` 会回复该命令在该环境中不可用。请改为在 [Web UI](https://claude.ai/code/routines) 中管理定时任务
-* 您组织的策略禁用了定时任务所需的[云端会话](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md)。在这种情况下，提交 `/schedule` 会改为回复 [`Cloud sessions are disabled by your organization's policy`](https://code.claude.com/docs/zh-CN/errors#cloud-sessions-are-disabled-by-your-organizations-policy)。在 v2.1.268 之前，它会返回 `Unknown command: /schedule`
+* 您组织的策略禁用了 `/schedule` 所需的[云端会话](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md)。在这种情况下，提交 `/schedule` 会改为回复 [`Cloud sessions are disabled by your organization's policy`](https://code.claude.com/docs/zh-CN/errors#cloud-sessions-are-disabled-by-your-organizations-policy)。在 v2.1.268 之前，它会返回 `Unknown command: /schedule`
 * Owner 为您的 Team 或 Enterprise 组织[关闭了定时任务](#routines-are-disabled-by-your-organizations-policy)。在 v2.1.227 之前，这种情况下命令仍会显示，而当 Claude 尝试创建或运行任务时，claude.ai 会拒绝该任务
 * 您的 Enterprise 组织通过[自定义角色](https://support.claude.com/en/articles/13930452)管理您的访问权限，而您的所有角色都不包含 **Remote sessions** 下的定时任务权限。请联系 Owner 将该权限添加到您的某个角色中
 
-如果原因在于您的 CLI 登录方式或您处于云端会话中，您仍可以在 [claude.ai/code/routines](https://claude.ai/code/routines) 创建和管理定时任务。您需要在该处使用 Pro、Max、Ultra、Team 或 Enterprise 账户。如果您的组织关闭了定时任务或云端会话，或者您的角色中缺少相应权限，您也无法在 Web 端创建定时任务。
+如果原因在于您的 CLI 登录方式或您处于云端会话中，您仍可以在 [claude.ai/code/routines](https://claude.ai/code/routines) 创建和管理定时任务。您需要在该处使用 Pro、Max、Ultra、Team 或 Enterprise 账户，并且您组织的设置和角色必须允许这样做。
 
-### "Routines are disabled by your organization's policy"
+### 您的组织已关闭定时任务
 
-您 Team 或 Enterprise 组织中的 Owner 可能已在 [**Organization settings > Capabilities > Remote sessions**](https://claude.ai/admin-settings/capabilities) 关闭了 **Scheduled tasks (Was Routines)** 开关。在 Claude Code v2.1.227 或更高版本中，同一开关还会在 CLI 中隐藏 `/schedule`。这是一项服务器端的组织设置，因此无法通过您的本地配置覆盖。请联系 Owner 为您的组织重新启用定时任务。
+您的组织已关闭云端定时任务，且您无法通过本地配置更改这一点。请询问您 Team 或 Enterprise 组织的 Owner 能否在 [**Organization settings > Capabilities > Remote sessions**](https://claude.ai/admin-settings/capabilities) 打开 **Scheduled tasks** 开关。
 
-### "The last run" 警告
+### 定时任务因使用额度通知而被关闭
 
-当 **History** 下的警告以 "The last run" 开头时，请在第一列中找到该警告，并按照其所在行的说明操作。之后的某次运行启动后，该警告即会清除。
+如果任务的模型在您的套餐中[需要使用额度](https://code.claude.com/docs/zh-CN/model-config.md#fable-and-usage-credits)，claude.ai 可能会跳过下一次运行并关闭该任务。在任务的[详情页面](#edit-and-control-scheduled-tasks)上，重新打开该任务以消耗使用额度，或在打开之前更改其模型。
+
+### History 下的警告
+
+下表列出了 **History** 下以 "The last run" 或 "This didn't run" 开头的警告所对应的后续步骤。之后的某次运行启动后，该警告即会清除。
 
 | 警告 | 处理方法 |
 | :- | :- |
-| "The last run didn't start because your organization had reached its limit on cloud sessions running at once." | 该任务无需更改。稍后点击 **Run now**，或等待下一次运行 |
-| "The last run didn't start because its cloud environment couldn't be found or used." | 在任务的详情页面上，打开其名称旁边的菜单，选择 **Edit**，然后找到[云环境选择器](#environments-and-network-access)。如果其中显示 **Unavailable environment**，说明该环境已被归档或您的账户已无法再使用该环境，请在此处选择另一个环境并保存更改。否则，请在详情页面上使用 **Run now** 重试，或在选择器中选择另一个环境并保存更改 |
+| "This didn't run"，后跟该次运行的时间，然后是 "You were at the limit for tasks Claude can work on at the same time." 或 "Your organization was at its limit for tasks Claude can work on at the same time." | 该任务无需更改。稍后点击 **Run now**，或等待下一次运行 |
+| "The last run didn't start because its environment couldn't be found or used." | 在任务的详情页面上，打开其名称旁边的菜单，选择 **Edit**，然后找到[云环境选择器](#environments-and-network-access)。如果其中显示 **Unavailable environment**，说明该环境已被归档或您的账户已无法再使用该环境，请在此处选择另一个环境并保存更改。否则，请在详情页面上使用 **Run now** 重试，或在选择器中选择另一个环境并保存更改 |
 | "The last run was blocked because it couldn't access something it needs, or your organization's policy doesn't allow it." | 检查您的 [GitHub 访问权限](#repositories-and-branch-permissions)是否涵盖该任务的仓库。如果已涵盖，请询问您 Claude 组织的 [Owner](https://code.claude.com/docs/zh-CN/server-managed-settings.md#access-control) 是否有策略阻止了该任务 |
 | "The last run didn't start because of a problem that's usually temporary." | 点击 **Run now** 重试，或等待下一次运行 |
 | "The last run didn't start because its repository or branch wasn't available." | 在 GitHub 上检查任务中的每个仓库是否都有[运行所基于的分支](#repositories-and-branch-permissions)。同时检查您的 [GitHub 访问权限](#repositories-and-branch-permissions)是否涵盖每个仓库，如果连接已过期，请重新连接 GitHub |
@@ -528,6 +550,6 @@ curl -X POST https://api.anthropic.com/v1/claude_code/routines/trig_01ABCDEFGHJK
 * [`/loop` 和会话内调度](https://code.claude.com/docs/zh-CN/scheduled-tasks)：在打开的 CLI 会话中安排本地任务
 * [Desktop 定时任务](https://code.claude.com/docs/zh-CN/desktop-scheduled-tasks.md)：在您的计算机上运行、可访问本地文件的本地定时任务
 * [云环境](https://code.claude.com/docs/zh-CN/cloud-environments.md)：为云端会话配置网络访问、环境变量和设置脚本
-* [Projects](https://code.claude.com/docs/zh-CN/claude-projects.md)：Claude 跨并行云端会话协调的持续性工作；从项目创建的定时任务会显示在其 **Scheduled tasks** 标签页上
+* [Projects](https://code.claude.com/docs/zh-CN/claude-projects.md)：Claude 跨并行云端会话协调的持续性工作；从项目创建的定时任务会显示在其 **Scheduled tasks** 视图中
 * [MCP 连接器](https://code.claude.com/docs/zh-CN/mcp.md)：连接 Slack、Linear 和 Google Drive 等外部服务
 * [GitHub Actions](https://code.claude.com/docs/zh-CN/github-actions.md)：在 CI 流水线中针对仓库事件运行 Claude

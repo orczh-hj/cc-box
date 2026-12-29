@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -10,18 +18,18 @@
 >
 > Claude 桌面应用的 Linux 支持处于测试版阶段。
 
-Linux 上的桌面应用提供与 macOS 和 Windows 相同的 Chat、Cowork 和 Claude Code 体验：并行会话、可视化差异审查、集成终端和编辑器以及实时应用预览。有关功能参考，请参阅[使用 Claude Code Desktop](https://code.claude.com/docs/zh-CN/desktop.md)。
+Linux 上的桌面应用为您提供 Chat、[Cowork](#cowork-requirements) 和 Claude Code。在桌面应用中，Claude Code 具有并行会话、可视化 diff 审查、集成终端和编辑器以及实时应用预览。有关功能参考，请参阅[使用 Claude Code Desktop](https://code.claude.com/docs/zh-CN/desktop.md)。
 
 ## 要求
 
 * 基于 Debian 的发行版：Ubuntu 22.04 或更高版本，或 Debian 12 或更高版本
 * x86\_64 或 arm64
 
-其他满足这些要求的基于 Debian 的发行版可能可以工作，但未经过官方测试。在非基于 Debian 的发行版上，例如 Fedora 或 Arch，请改为运行 [CLI](https://code.claude.com/docs/zh-CN/setup.md#system-requirements)。如果您在 WSL 2 上使用 Windows，请安装 Windows 桌面应用程序并在您的发行版内运行会话；请参阅 [Claude Code Desktop in WSL](https://code.claude.com/docs/zh-CN/desktop-wsl.md)。
+其他满足这些要求的基于 Debian 的发行版可能可以工作，但未经过官方测试。在非基于 Debian 的发行版上，例如 Fedora 或 Arch，请改为运行 [CLI](https://code.claude.com/docs/zh-CN/setup.md#system-requirements)。如果您在 Windows 上使用 WSL 2，请安装 Windows 桌面应用程序并在您的发行版内运行会话；请参阅 [Claude Code Desktop 在 WSL 中](https://code.claude.com/docs/zh-CN/desktop-wsl.md)。
 
 ### Cowork 要求
 
-Cowork 是桌面应用程序中用于 [Dispatch 和更长的代理工作](https://claude.com/docs/cowork/overview) 的部分。在 Linux 上，Cowork 在桌面应用程序使用 QEMU 和 KVM 托管的虚拟机中运行这些任务。要使用 Cowork，您的机器需要：
+Cowork 是桌面应用程序中用于[更长的代理工作](https://claude.com/docs/cowork/overview)的部分。在 Linux 上，Cowork 在桌面应用程序使用 QEMU 和 KVM 托管的虚拟机中运行这些任务。要使用 Cowork，您的机器需要：
 
 * **硬件虚拟化**：在您的固件设置中启用。没有它，Cowork 会报告"Cowork requires hardware virtualization (KVM)"。
 * **QEMU 和 UEFI 固件**：在 x86\_64 上为 `qemu-system-x86`、`ovmf` 和 `virtiofsd`，或在 arm64 上为 `qemu-system-arm`、`qemu-efi-aarch64` 和 `virtiofsd`。`apt install claude-desktop` 默认将它们作为推荐包安装。如果您使用 `--no-install-recommends` 安装，或您的系统是跳过推荐包的最小镜像，Cowork 会报告"Cowork requires QEMU"并显示要运行的 `apt install` 命令。Ubuntu 22.04 没有 `virtiofsd` 包；应用程序在那里使用捆绑的副本。
@@ -53,7 +61,7 @@ sudo curl -fsSLo /usr/share/keyrings/claude-desktop-archive-keyring.asc https://
 gpg --show-keys /usr/share/keyrings/claude-desktop-archive-keyring.asc
 ```
 
-gpg 打印的指纹应该是 `31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE`。如果 gpg 报告文件无法打开或不包含有效的 OpenPGP 数据，则下载失败或返回了错误的内容：确认您的网络可以访问 `downloads.claude.ai`，然后重新运行下载命令。
+gpg 打印的唯一指纹应该是 `31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE`。如果 gpg 报告文件无法打开或不包含有效的 OpenPGP 数据，则下载失败或返回了错误的内容。请确认您的网络可以访问 `downloads.claude.ai`，然后重新运行下载命令。
 
 注册存储库：
 
@@ -71,7 +79,7 @@ sudo apt update && sudo apt install claude-desktop
 
 从应用启动器启动 **Claude**，或从终端运行 `claude-desktop`，然后使用您的 Anthropic 账户登录。
 
-Linux 应用的登录方式与 macOS 和 Windows 上相同：使用 claude.ai 订阅或通过您组织的 SSO。如需使用 API 密钥身份验证，请使用 [CLI](https://code.claude.com/docs/zh-CN/quickstart.md)。如果要改为将 Desktop 与 Amazon Bedrock、Google Cloud 的 Agent Platform、Microsoft Foundry 或 LLM 网关配合使用，请参阅 [Claude Desktop on 3P](https://claude.com/docs/third-party/claude-desktop/overview)。有关这些部署中的代理服务器和自定义证书颁发机构，请参阅 [网络配置](https://code.claude.com/docs/zh-CN/network-config.md)。
+Linux 应用的登录方式与 macOS 和 Windows 上相同：使用 claude.ai 订阅或通过您组织的 SSO。如果要改为将 Desktop 与 Claude API 密钥、Amazon Bedrock、Google Cloud 的 Agent Platform、Microsoft Foundry 或 LLM 网关配合使用，请参阅 [Claude Desktop on 3P](https://claude.com/docs/third-party/claude-desktop/overview)。有关这些部署中的代理服务器和自定义证书颁发机构，请参阅 [网络配置](https://code.claude.com/docs/zh-CN/network-config.md)。
 
 ### 从下载的文件安装
 
@@ -143,7 +151,7 @@ sudo rm /etc/apt/sources.list.d/claude-desktop.list
 
 ### 您的登录信息不会在此设备上保存
 
-Claude Desktop 将您的登录信息保存在您桌面的密钥环中，例如 GNOME Keyring 或 KDE Wallet。如果它无法访问已解锁的密钥环，您的登录信息不会被保存，每次启动应用时您都需要重新登录。选择与您的系统相匹配的情况：
+Claude Desktop 将您的登录信息保存在您桌面的密钥环中，例如 GNOME Keyring 或 KDE Wallet。如果它无法访问已解锁的密钥环，您的登录信息不会被保存，每次启动应用时您都需要重新登录。您可以按以下方式修复这些密钥环问题：
 
 * **未安装密钥环，在 KDE Plasma 以外的桌面上**：如果您使用 `--no-install-recommends` 安装，或在跳过推荐软件包的最小镜像上，apt 没有安装密钥环。使用 `sudo apt install gnome-keyring` 安装 GNOME Keyring。
 * **KDE Plasma 同时安装了 GNOME Keyring**：KDE Wallet 随 Plasma 桌面一起提供。这两个密钥环会冲突，Claude Desktop 可能会显示此通知，即使 KDE Wallet 正常工作。使用 `sudo apt remove gnome-keyring` 删除额外的密钥环，然后重新启动您的计算机。
@@ -155,16 +163,15 @@ Claude Desktop 将您的登录信息保存在您桌面的密钥环中，例如 G
 
 如果 Cowork 显示以下消息之一，请修复它指出的要求，然后重新启动应用：
 
-* **Cowork 需要 QEMU**：安装消息列出的 [QEMU 和 UEFI 固件软件包](#cowork-requirements)。
-* **Cowork 需要硬件虚拟化 (KVM)**：在您的固件设置中打开[硬件虚拟化](#cowork-requirements)。
-* **Claude 没有权限使用虚拟化 (/dev/kvm)**：将您的用户添加到 [`kvm` 组](#cowork-requirements)，然后注销并重新登录。
-* **Cowork 需要 `vhost_vsock` 内核模块**：运行 `sudo modprobe vhost_vsock`，然后重新启动应用。这仅为当前启动加载模块。要在每次启动时加载它，请运行 `echo vhost_vsock | sudo tee /etc/modules-load.d/vhost_vsock.conf`。
+* **Cowork requires QEMU**：安装消息列出的 [QEMU 和 UEFI 固件软件包](#cowork-requirements)。
+* **Cowork requires hardware virtualization (KVM)**：在您的固件设置中打开[硬件虚拟化](#cowork-requirements)。
+* **Claude doesn't have permission to use virtualization (/dev/kvm)**：将您的用户添加到 [`kvm` 组](#cowork-requirements)，然后注销并重新登录。
+* **Cowork requires the `vhost_vsock` kernel module**：运行 `sudo modprobe vhost_vsock`，然后重新启动应用。这仅为当前启动加载模块。要在每次启动时加载它，请运行 `echo vhost_vsock | sudo tee /etc/modules-load.d/vhost_vsock.conf`。
 
 ## Linux 测试版中尚未包含的内容
 
 * **Computer Use**：[应用和屏幕控制](https://code.claude.com/docs/zh-CN/desktop.md#let-claude-use-your-computer)在 Linux 上不可用。
-* **Dictation**：语音输入在 Linux 桌面应用中不可用。请改用 CLI 中的[语音听写](https://code.claude.com/docs/zh-CN/voice-dictation.md)。
 * **Quick Entry 全局热键**：在 X11 上有效。在原生 Wayland 上，它需要您的桌面环境的 GlobalShortcuts 门户。
-* **Fedora 和 RHEL**：目前仅支持基于 Debian 的发行版。对其他发行版的支持将在未来推出。
+* **Fedora 和 RHEL**：目前仅支持基于 Debian 的发行版。
 
 对于桌面应用中尚未提供的任何功能，[CLI](https://code.claude.com/docs/zh-CN/quickstart.md) 运行相同的 Claude Code 引擎并支持更广泛的 Linux 发行版范围；请参阅[系统要求](https://code.claude.com/docs/zh-CN/setup.md#system-requirements)。

@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -43,11 +51,26 @@
 
 要使通过 `ANTHROPIC_BASE_URL` 访问的网关成为托管机器唯一可以使用的目标，请在同一托管设置文件中将 [`allowedProviders`](https://code.claude.com/docs/zh-CN/settings-reference#allowedproviders) 设置为 `["customEndpoint"]`，并将网关的 `ANTHROPIC_BASE_URL` 放在该文件的 `env` 块中。Claude Code 随后会拒绝指向其他任何地方的会话，包括直接指向 Anthropic 或开发人员自己的代理，并仅接受您在那里设置的值的 `ANTHROPIC_BASE_URL`。对于通过提供商特定端点变量（如 `ANTHROPIC_BEDROCK_BASE_URL`）访问的网关，`allowedProviders` 条目指定要固定的变量。需要 Claude Code v2.1.285 或更高版本。
 
+> [!NOTE]
+>
+> 当 Desktop 已登录 claude.ai 时，[直接在用户机器上运行](https://code.claude.com/docs/zh-CN/managed-settings.md#where-and-when-a-policy-applies)的 Cowork 会话计为 [`"anthropic"`](https://code.claude.com/docs/zh-CN/settings-reference#allowedproviders)。如果您在 MDM 策略或托管设置文件中从 `allowedProviders` 省略 `"anthropic"`，该会话将被拒绝。如果包含它，该列表也会允许直接发送到 Anthropic 的会话。
+
 ## 订阅和网关
 
 当[网关凭证变量](https://code.claude.com/docs/zh-CN/llm-gateway-connect.md#set-the-credential-variable)或 `apiKeyHelper` 处于活动状态时，请求会使用该凭证代替开发人员的 claude.ai 订阅登录，订阅的使用限制不适用于这些请求。Claude Code 在机器上保存了 claude.ai 登录信息，但不会在这些请求中发送它。该流量按令牌计费给拥有网关转发的凭证的人，例如您的组织的 Anthropic Console 账户，或当网关路由到那里时您的 Amazon Bedrock、Google Cloud 的 Agent Platform 或 Microsoft Foundry 账户。
 
-[`ANTHROPIC_BASE_URL`](https://code.claude.com/docs/zh-CN/llm-gateway-connect#set-the-base-url-and-credential)是指向 Claude Code 网关的变量。仅设置该变量，不设置网关凭证，不会替换订阅。请求仍然通过网关路由，但保存的 claude.ai 登录保持活动凭证，因此其使用限制和计费适用。将此流量转发给 Anthropic 的网关必须转发 `anthropic-beta` 中的 OAuth 功能；请参阅[请求头参考](https://code.claude.com/docs/zh-CN/llm-gateway-protocol.md#request-headers)。
+[`ANTHROPIC_BASE_URL`](https://code.claude.com/docs/zh-CN/llm-gateway-connect#set-the-base-url-and-credential) 是让 Claude Code 指向网关的变量。仅设置该变量，而不设置网关凭据或[公司账户登录](https://code.claude.com/docs/zh-CN/llm-gateway-rollout.md#set-up-sign-in-with-company-accounts)，不会替换订阅。请求仍然通过网关路由，但保存的 claude.ai 登录仍是活动凭据，因此其用量限制和计费适用。将此流量转发给 Anthropic 的网关必须转发 `Authorization` 以及 `anthropic-beta` 中的 OAuth 功能；请参阅[请求头参考](https://code.claude.com/docs/zh-CN/llm-gateway-protocol.md#request-headers)。
+
+## 在网关会话中保持动态工作流关闭
+
+如果您在 [Claude Code 管理设置](https://claude.ai/admin-settings/claude-code)页面上关闭了[动态工作流](https://code.claude.com/docs/zh-CN/workflows.md)，开发者仍然可以在 `ANTHROPIC_BASE_URL` 指向 LLM 网关的会话中运行它们。在这些会话中，`/status` 中的 `Organization policy` 行显示为 `not fetched with a custom ANTHROPIC_BASE_URL`。该变量可能来自开发者的 shell 或设置文件，包括仓库的 `.claude/settings.json`。
+
+要保持工作流关闭或阻止网关，请在[托管设置文件或 MDM 策略](https://code.claude.com/docs/zh-CN/managed-settings.md#delivery-mechanisms)中设置以下键之一：
+
+* **保持工作流关闭**：将 [`disableWorkflows`](https://code.claude.com/docs/zh-CN/settings-reference#disableworkflows) 设置为 `true`
+* **阻止网关**：将 [`allowedProviders`](https://code.claude.com/docs/zh-CN/settings-reference#allowedproviders) 设置为 `["anthropic"]`。随后，Claude Code 将拒绝启动使用 LLM 网关或云提供商（例如 Amazon Bedrock）的会话。需要 Claude Code v2.1.285 或更高版本。
+
+如果您从[多个来源](https://code.claude.com/docs/zh-CN/managed-settings.md#how-claude-code-combines-managed-sources)（例如文件和[服务器托管设置](https://code.claude.com/docs/zh-CN/server-managed-settings.md)）下发托管设置，请在每个来源中设置相同的键。
 
 ## 相关页面
 

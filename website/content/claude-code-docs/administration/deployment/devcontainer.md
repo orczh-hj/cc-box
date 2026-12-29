@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -19,7 +27,7 @@
 
 > [accordion] 开发容器如何与您的编辑器配合工作
 >
-> ![显示主机上的编辑器连接到 Docker 开发容器的图表。Claude Code、终端和构建工具在容器内运行。主机存储库绑定挂载到容器中作为工作区。](https://mintcdn.com/claude-code/YvJyjZfd9yMihr0i/images/devcontainer-architecture.svg?fit=max\&auto=format\&n=YvJyjZfd9yMihr0i\&q=85\&s=9017b1d16a446c6cc37ba562f35b9aae)
+> ![显示主机上的编辑器连接到 Docker 开发容器的图表。Claude Code、终端和构建工具在容器内运行。主机存储库绑定挂载到容器中作为工作区。](https://mintcdn.com/claude-code/gL7ZNMqlDOLl_1GR/images/devcontainer-architecture.svg?fit=max\&auto=format\&n=gL7ZNMqlDOLl_1GR\&q=85\&s=5d77e61d125620732a3ea86d5c298171)
 >
 > 开发容器作为 Docker 容器运行，可以在您的机器上或云主机（如 GitHub Codespaces）上运行。支持 Dev Containers 规范的编辑器（如 VS Code、GitHub Codespaces、JetBrains IDE 或 Cursor）连接到该容器：您可以像往常一样在编辑器中浏览和编辑文件，但集成终端、语言服务器和构建工具都在容器内运行，而不是在主机上。不支持开发容器的编辑器（如纯 Vim）不属于此工作流。
 >
@@ -71,7 +79,7 @@ Claude Code 功能在基础镜像未提供 Node.js 时会自行安装。如果�
 您在身份验证提示处看到的内容取决于您的提供商：
 
 * **Anthropic**：通过浏览器使用您的 Claude 或 Anthropic Console 账户登录
-* **[Amazon Bedrock、Google Cloud 的 Agent Platform 或 Microsoft Foundry](https://code.claude.com/docs/zh-CN/third-party-integrations.md)**：Claude Code 使用您的云提供商凭证，无需浏览器提示
+* **[Amazon Bedrock、Google Cloud 的 Agent Platform 或 Microsoft Foundry](https://code.claude.com/docs/zh-CN/third-party-integrations.md)**：Claude Code 使用您的云提供商凭据
 
 对于云提供商，通过 `containerEnv`、Codespaces 密钥或您的云的工作负载身份将凭证传递到容器中，而不是从主机挂载凭证文件。有关凭证链的详细信息，请参阅 [Amazon Bedrock](https://code.claude.com/docs/zh-CN/amazon-bedrock.md)、[Google Cloud 的 Agent Platform](https://code.claude.com/docs/zh-CN/google-vertex-ai.md) 或 [Microsoft Foundry](https://code.claude.com/docs/zh-CN/microsoft-foundry.md)，Claude Code 会读取这些信息。
 
@@ -96,7 +104,7 @@ Claude Code 功能在基础镜像未提供 Node.js 时会自行安装。如果�
 }
 ```
 
-将 `/home/node` 替换为容器的 `remoteUser` 的主目录。如果您已经设置了 `containerEnv`，例如在 [Enforce organization policy](#enforce-organization-policy) 中，请将 `CLAUDE_CONFIG_DIR` 添加到该对象，而不是添加第二个对象。
+将 `/home/node` 替换为容器的 `remoteUser` 的主目录。如果您已经设置了 `containerEnv`，例如在 [强制执行组织策略](#enforce-organization-policy) 中，请将 `CLAUDE_CONFIG_DIR` 添加到该对象，而不是添加第二个对象。
 
 > [!NOTE]
 >
@@ -106,20 +114,20 @@ Claude Code 功能在基础镜像未提供 Node.js 时会自行安装。如果�
 
 在 GitHub Codespaces 中，`~/.claude` 在停止和启动 codespace 时会保持，但在重建容器时仍会被清除，因此上面的配置也适用于此。
 
-要在 codespace 之间进行身份验证，请将 `ANTHROPIC_API_KEY` 或来自 [`claude setup-token`](https://code.claude.com/docs/zh-CN/authentication#generate-a-long-lived-token) 的 `CLAUDE_CODE_OAUTH_TOKEN` 存储为 [Codespaces 密钥](https://docs.github.com/en/codespaces/managing-your-codespaces/managing-your-account-specific-secrets-for-github-codespaces)。Codespaces 会自动将密钥作为环境变量提供给容器内部。
+要在 codespace 之间保留身份验证，请将 `ANTHROPIC_API_KEY` 或来自 [`claude setup-token`](https://code.claude.com/docs/zh-CN/authentication#generate-a-long-lived-token) 的 `CLAUDE_CODE_OAUTH_TOKEN` 存储为 [Codespaces 密钥](https://docs.github.com/en/codespaces/managing-your-codespaces/managing-your-account-specific-secrets-for-github-codespaces)。Codespaces 会自动将密钥作为环境变量提供给容器内部。
 
 ## 强制执行组织策略
 
 开发容器是应用组织策略的便利场所，因为相同的镜像和配置在每个工程师的机器上运行。
 
-Claude Code 在 Linux 上读取 `/etc/claude-code/managed-settings.json` 并在[设置层次结构](https://code.claude.com/docs/zh-CN/settings.md#settings-precedence)中以最高优先级应用它，因此那里的值会覆盖工程师在 `~/.claude` 或项目的 `.claude/` 目录中设置的任何内容。从您的 Dockerfile 复制文件到位：
+Claude Code 在 Linux 上读取 `/etc/claude-code/managed-settings.json` 并在[设置层次结构](https://code.claude.com/docs/zh-CN/settings.md#settings-precedence)中以最高优先级应用它。从您的 Dockerfile 复制文件到位：
 
 ```dockerfile Dockerfile theme={null}
 RUN mkdir -p /etc/claude-code
 COPY managed-settings.json /etc/claude-code/managed-settings.json
 ```
 
-因为 Dockerfile 存在于存储库中，任何具有写入权限的人都可以更改或删除此步骤。对于工程师无法通过编辑存储库文件来绕过的策略，请通过[服务器管理的设置](https://code.claude.com/docs/zh-CN/server-managed-settings.md)或您的 MDM 提供托管设置。有关可用的键和其他交付路径，请参阅[托管设置文件](https://code.claude.com/docs/zh-CN/managed-settings.md#delivery-mechanisms)。
+因为 Dockerfile 存在于仓库中，任何具有写入权限的人都可以更改或删除此步骤。要将策略保留在仓库之外，请改为通过[服务器管理的设置](https://code.claude.com/docs/zh-CN/server-managed-settings.md)提供托管设置。有关可用的键和其他交付路径，请参阅[托管设置文件](https://code.claude.com/docs/zh-CN/managed-settings.md#delivery-mechanisms)。
 
 要设置适用于容器中每个 Claude Code 会话的[环境变量](https://code.claude.com/docs/zh-CN/env-vars.md)，请将它们添加到 `devcontainer.json` 中的 `containerEnv`。以下示例选择退出遥测和错误报告，并防止 Claude Code 在安装后自动更新：
 
@@ -130,7 +138,7 @@ COPY managed-settings.json /etc/claude-code/managed-settings.json
 }
 ```
 
-`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` 也禁用了[远程控制](https://code.claude.com/docs/zh-CN/remote-control.md#requirements)和其他[需要功能标志获取的功能](https://code.claude.com/docs/zh-CN/env-vars.md#features-that-need-feature-flag-fetching)所依赖的功能标志评估，因此容器中的会话无法使用它们。
+`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` 也禁用了 [Remote Control](https://code.claude.com/docs/zh-CN/remote-control.md#requirements) 和其他[需要功能标志获取的功能](https://code.claude.com/docs/zh-CN/env-vars.md#features-that-need-feature-flag-fetching)所依赖的功能标志评估，因此容器中的会话无法使用它们。
 
 Dev Container Feature 始终安装最新的 Claude Code 版本。要为可重现的构建固定特定的 Claude Code 版本，请从您的 Dockerfile 使用 `npm install -g @anthropic-ai/claude-code@X.Y.Z` 安装它，而不是使用该功能，并在 `containerEnv` 中将 `DISABLE_AUTOUPDATER` 设置为 `1`。
 
@@ -148,7 +156,7 @@ Dev Container Feature 始终安装最新的 Claude Code 版本。要为可重现
 
 因为容器以非 root 用户身份运行 Claude Code 并将命令执行限制在容器内，您可以传递 `--dangerously-skip-permissions` 以进行无人值守操作。当以 root 身份启动时，CLI 会拒绝此标志，因此请确认 `remoteUser` 设置为非 root 账户。
 
-跳过权限提示会移除您在工具调用运行前审查它们的机会。Claude 仍然可以修改绑定挂载的工作区中的任何文件（这直接显示在您的主机上），并访问容器的网络策略允许的任何内容。将此标志与上面的[网络出站流量限制](#restrict-network-egress)配对，以限制绕过的会话可以访问的内容。
+跳过权限提示会移除您在工具调用运行前审查它们的机会。Claude 仍然可以修改绑定挂载的工作区中的任何文件（这直接显示在您的主机上），并访问容器的网络策略允许的任何内容。将此标志与上面的[网络出站流量限制](#restrict-network-egress)配对，以限制绕过权限的会话可以访问的内容。
 
 如果您想要更少的提示而不禁用安全检查，请考虑改为[自动模式](https://code.claude.com/docs/zh-CN/permission-modes.md#eliminate-prompts-with-auto-mode)，它有一个分类器在运行前审查操作。要完全防止工程师使用 `--dangerously-skip-permissions`，请在[托管设置](https://code.claude.com/docs/zh-CN/settings-reference.md#permission-settings)中将 `permissions.disableBypassPermissionsMode` 设置为 `"disable"`。
 
@@ -187,7 +195,7 @@ Dev Container Feature 始终安装最新的 Claude Code 版本。要为可重现
 Claude Code 在您的开发容器中运行后，下面的页面涵盖了组织推出的其余部分：选择身份验证路径、在存储库外交付托管策略、监控使用情况以及了解 Claude Code 存储和发送的内容。
 
 * [为您的组织设置 Claude Code](https://code.claude.com/docs/zh-CN/admin-setup.md)：选择身份验证提供商、决定策略如何到达设备以及规划推出
-* [服务器管理的设置](https://code.claude.com/docs/zh-CN/server-managed-settings.md)：从 claude.ai 管理控制台交付托管策略，以便工程师无法通过编辑存储库文件来绕过它
+* [服务器管理的设置](https://code.claude.com/docs/zh-CN/server-managed-settings.md)：从 claude.ai 管理控制台在仓库外交付托管策略
 * [监控使用情况和审计活动](https://code.claude.com/docs/zh-CN/monitoring-usage.md)：导出 OpenTelemetry 指标并查看您的团队正在运行的内容
 * [网络访问要求](https://code.claude.com/docs/zh-CN/network-config.md#network-access-requirements)：代理和防火墙的完整域允许列表
 * [遥测服务和选择退出](https://code.claude.com/docs/zh-CN/data-usage.md#telemetry-services)：Claude Code 默认发送的内容以及禁用它的环境变量

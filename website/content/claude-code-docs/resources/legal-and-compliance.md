@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -21,10 +29,10 @@
 
 ### 客户可以在其产品中提供 Claude Code 吗？
 
-除非我们已相互同意另行安排，否则在您的产品或服务中预安装或运行 Claude Code（例如在托管沙箱或其他代理基础设施中）需要同意我们的[商业条款](https://www.anthropic.com/legal/commercial-terms)并遵守以下条件：
+除非我们已相互同意另行安排，否则在您的产品或服务中预安装或运行 Claude Code（例如在托管沙箱或其他 Agent 基础设施中）需要同意我们的[商业条款](https://www.anthropic.com/legal/commercial-terms)并遵守以下条件：
 
 * **Claude Code 二进制文件不得被修改。** Claude Code 必须按照 Anthropic 发布的方式安装和运行，客户不得删除、禁用或限制其中内置的任何身份验证方法（包括允许使用 Claude 账户或用户自己的 API 密钥登录的方法）。
-* **客户不得代表其最终用户支付、转售或中介 Claude 使用。** 每个最终用户必须使用自己的 Anthropic API 密钥、Claude 订阅计划凭证或第三方推理提供商凭证（Amazon Bedrock、Google Cloud 的 Agent Platform、Microsoft Foundry）进行身份验证。该使用情况直接按照最终用户与 Anthropic 的协议或与适用提供商的协议向最终用户计费。
+* **客户不得代表其最终用户支付、转售或中介 Claude 使用。** 每个最终用户必须使用自己的 Anthropic API 密钥、Claude 订阅计划凭证或第三方推理提供商凭证（Amazon Bedrock、Google Cloud 的 Agent Platform、Microsoft Foundry）进行身份验证。该使用情况直接按照最终用户自己与 Anthropic 的协议或（对于第三方推理提供商）与适用提供商的协议向最终用户计费。
 
 **使用 Claude Code 名称和徽标。** 您可以用纯文本准确地说您的产品预安装了 Claude Code 或它运行 Claude Code。但您不能将 Claude Code 或 Anthropic 名称或徽标用作您自己的产品、功能或公司名称的一部分，在您自己的徽标中，或以任何暗示 Anthropic 构建、认可或与您的产品合作的方式使用。Anthropic 名称或徽标的任何其他使用受我们的[商标指南](https://www.anthropic.com/legal/trademark-guidelines)管制，需要我们的书面许可。
 
@@ -36,10 +44,10 @@ Claude Code 仍然受 Anthropic 的标准条款管制（请参阅上面的许可
 
 如果客户与 Anthropic 签订了业务关联协议（BAA），该 BAA 将在以下两种配置中扩展到 Claude Code，具体取决于您的组织可用的选项：
 
-* **HIPAA 配置**：Claude Code CLI 或 Claude Desktop 中的 Code 标签页，与 Claude for Enterprise 账户配合使用。组织必须已启用 HIPAA，并已将 HIPAA 配置应用于 Claude Code（本地模式）和 Cowork（本地模式）。请参阅[为符合 HIPAA 要求的组织设置 Claude Code（本地模式）](https://code.claude.com/docs/zh-CN/hipaa-setup.md)。
+* **HIPAA 配置**：Claude Code CLI 或 Claude Desktop 中 Code 标签页里的本地会话，与 Claude for Enterprise 账户配合使用。组织必须已启用 HIPAA，并已应用统一 HIPAA 配置，或应用适用于 Claude Code（本地模式）和 Cowork（本地模式）的早期配置。请参阅[为 HIPAA 就绪组织设置 Claude Code](https://code.claude.com/docs/zh-CN/hipaa-setup.md)。
 * **零数据保留**：为相关组织启用了[零数据保留（ZDR）](https://code.claude.com/docs/zh-CN/zero-data-retention.md)的 Claude Code。ZDR 并非对所有组织都可用。
 
-在 HIPAA 配置下，云端会话、Remote Control、Claude 移动应用中的 Claude Code，以及通过第三方云提供商或网关路由的 Claude Code 均不在涵盖范围内。请查阅[实施指南](https://trust.anthropic.com/resources?s=l1wrssd9hsbi4gak0tp5a6\&name=%5Banthropic%5D-hipaa-ready-offering-implementation-guide)，了解符合条件的服务的完整列表。
+只有在应用了统一 HIPAA 配置且 Owner 已开启该功能之后，BAA 才涵盖云端会话和 Remote Control。在 HIPAA 配置下，Claude 移动应用中的 Claude Code，以及通过第三方云提供商或网关路由的 Claude Code 均不在涵盖范围内。请查阅[实施指南](https://trust.anthropic.com/resources?s=l1wrssd9hsbi4gak0tp5a6\&name=%5Banthropic%5D-hipaa-ready-offering-implementation-guide)，了解符合条件的服务的完整列表。
 
 ## 使用政策
 

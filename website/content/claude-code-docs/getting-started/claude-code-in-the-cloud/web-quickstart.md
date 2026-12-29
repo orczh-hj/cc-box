@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -8,11 +16,11 @@
 
 > [!NOTE]
 >
-> 云端会话可在 Pro、Max、Ultra 和 Team 计划上使用，以及拥有高级席位或 Chat + Claude Code 席位的企业用户。
+> 云端会话可在 Pro、Max、Ultra 和 Team 套餐上使用，也适用于拥有[包含 Claude Code 的席位](https://support.claude.com/en/articles/11845131-use-claude-code-with-your-team-or-enterprise-plan)的 Enterprise 用户。
 
-云会话在云基础设施上运行 Claude Code，而不是在您的机器上，默认由 Anthropic 管理。此快速入门从浏览器中的 [claude.ai/code](https://claude.ai/code) 启动一个会话。您也可以从 Claude 移动应用、Desktop 应用或终端使用 `claude --cloud` 启动一个会话。
+云端会话在云基础设施上运行 Claude Code，默认由 Anthropic 管理。此快速入门从浏览器中的 [claude.ai/code](https://claude.ai/code) 启动一个会话。您也可以从 Claude 移动应用、Desktop 应用或终端使用 `claude --cloud` 启动一个会话。
 
-您需要一个 GitHub 仓库来[开始使用](#connect-github)。Claude 将其克隆到隔离的虚拟机中，进行更改，并为您推送一个分支以供审查。会话在设备间持久化，因此您在笔记本电脑上开始的任务稍后可以从手机上审查。每个会话都会与您的其他 Claude 和 Claude Code 用量一起计入您计划的用量限制，云端虚拟机不会单独收费。
+Claude 将您选择的 [GitHub 仓库](#connect-github)克隆到隔离的虚拟机中，进行更改，并为您推送一个分支以供审查。会话在设备间持久化，因此您在笔记本电脑上开始的任务稍后可以从手机上审查。每个会话都会与您的其他 Claude 和 Claude Code 用量一起计入您套餐的用量限制，云端虚拟机不会单独收费。
 
 云会话适用于：
 
@@ -32,19 +40,19 @@
 3. **工作**：Claude 分析代码、进行更改、运行测试并检查其工作。您可以全程观看和指导，或者离开，当完成时返回。
 4. **推送分支**：当 Claude 到达停止点时，它将其分支推送到 GitHub。您审查差异、留下内联注释、创建 PR 或发送另一条消息以继续。
 
-推送分支时会话不会关闭。PR 创建和进一步编辑都在同一对话中进行。
+PR 创建和进一步编辑都在同一对话中进行。
 
 ## 比较运行 Claude Code 的方式
 
 Claude Code 在任何地方的行为都相同。改变的是会话运行的位置以及您的本地配置是否可用：
 
-| | Cloud session | Local session | Local session with [Remote Control](https://code.claude.com/docs/zh-CN/remote-control.md) |
+| | 云端会话 | 本地会话 | 使用 [Remote Control](https://code.claude.com/docs/zh-CN/remote-control.md) 的本地会话 |
 | :- | :- | :- | :- |
-| **代码运行在** | Cloud VM，默认由 Anthropic 管理 | 您的机器 | 您的机器 |
-| **您从以下位置启动它** | claude.ai/code、Claude 移动应用、选择了 **Cloud** 的 Desktop 应用，或 `claude --cloud` | 您的终端、您的 IDE，或选择了 **Local** 的 Desktop 应用 | 您的终端、VS Code 扩展，或 Desktop 应用 |
+| **代码运行在** | 云端 VM，默认由 Anthropic 管理 | 您的机器 | 您的机器 |
+| **您从以下位置启动它** | claude.ai/code、Claude 移动应用、选择了 **Cloud** 的 Desktop 应用，或 `claude --cloud` | 您的终端、您的 IDE，或选择了 **Local** 的 Desktop 应用 | 您的终端、VS Code 扩展、Desktop 应用，或[您的手机或浏览器](https://code.claude.com/docs/zh-CN/remote-control.md#start-a-new-session-from-your-phone-or-browser) |
 | **您从以下位置聊天** | claude.ai、移动应用，或 Desktop 应用 | 您启动它的位置 | claude.ai 或移动应用，以及您启动它的位置 |
 | **使用您的本地配置** | 否，仅限仓库 | 是 | 是 |
-| **需要 GitHub** | 是，或通过 `--cloud` [捆绑本地仓库](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md#send-local-repositories-without-github) | 否 | 否 |
+| **需要 GitHub** | 对于 GitHub 仓库为是，除非 `--cloud` [捆绑您的本地仓库](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md#send-local-repositories-without-github) | 否 | 否 |
 | **断开连接时继续运行** | 是 | 否 | 当会话在您的机器上保持打开时 |
 | **[权限模式](https://code.claude.com/docs/zh-CN/permission-modes.md)** | 接受编辑、Plan、自动 | 终端中的所有模式；请参阅 [切换权限模式](https://code.claude.com/docs/zh-CN/permission-modes.md#switch-permission-modes) 了解 IDE 和 Desktop 应用 | 从 claude.ai 和移动应用中的手动、接受编辑、Plan 或自动 |
 | **网络访问** | 每个环境可配置 | 您的机器网络 | 您的机器网络 |
@@ -57,7 +65,11 @@ Claude Code 在任何地方的行为都相同。改变的是会话运行的位�
 
 > [!NOTE]
 >
-> 在 Team 和 Enterprise 计划上，**Sign in with GitHub** 步骤仅在您的 Claude 组织的[所有者](https://code.claude.com/docs/zh-CN/server-managed-settings.md#access-control)在[**Organization settings > Connectors**](https://claude.ai/admin-settings/connectors)处打开 GitHub 连接器后才有效。在此之前，该步骤显示"GitHub access is required for Claude Code cloud sessions"而不是登录按钮。连接器打开后，重新加载 [claude.ai/code](https://claude.ai/code)并从第一步重新开始。第二个切换开关[Quick setup](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md#quick-setup-for-team-and-enterprise)位于[**Organization settings > Claude Code**](https://claude.ai/admin-settings/claude-code)，是可选的：打开它后，`/web-setup` 可以工作，入门流程会为成员创建环境。
+> 在 Team 和 Enterprise 套餐上，只有在您的 Claude 组织的 [Owner](https://code.claude.com/docs/zh-CN/server-managed-settings.md#access-control) 在[**Organization settings > Connectors**](https://claude.ai/admin-settings/connectors)处打开 GitHub 连接器后，才能在浏览器中连接 github.com。在此之前，您可能会看到"GitHub access is required for Claude Code cloud sessions"而不是登录按钮。连接器打开后，重新加载 [claude.ai/code](https://claude.ai/code)。
+
+当您在浏览器中连接 GitHub 时，如果您拥有的 GitHub 账户安装了 [Claude GitHub App](https://github.com/apps/claude)，Claude 还可以将这些账户关联到您的 Claude 组织。在 Team 和 Enterprise 计划上，您的 Claude 组织的 Owner 可以[查看已关联的账户](https://code.claude.com/docs/zh-CN/admin-setup.md#connected-github-accounts)，包括您的个人 GitHub 账户。
+
+按照以下步骤在浏览器中连接 GitHub：
 
 **1. 访问 claude.ai/code**
 
@@ -65,36 +77,40 @@ Claude Code 在任何地方的行为都相同。改变的是会话运行的位�
 
 **2. 使用 GitHub 登录**
 
-登录后，claude.ai/code 会提示您连接 GitHub。按照提示操作，claude.ai/code 会将您发送到 GitHub 的授权页面。批准授权请求，GitHub 会将您返回到 claude.ai/code。云端会话可以与现有 GitHub 仓库配合使用。要启动新项目，请先[在 GitHub 上创建一个包含 README 的仓库](https://github.com/new)。
+当 claude.ai/code 要求您连接 GitHub 时，请继续前往 GitHub 并批准授权请求。
 
-通过此连接，会话可以克隆任何公共存储库，但只有在 Claude GitHub App 安装在私有存储库上时，才能在私有存储库中工作。[安装 Claude GitHub App](https://github.com/apps/claude/installations/new) 到您想要使用其私有存储库的每个 GitHub 账户或组织。在 GitHub 组织上，组织所有者可能需要批准安装。安装应用还会启用[Auto-fix](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md#auto-fix-pull-requests)，这让 Claude 能够响应这些存储库中拉取请求的 CI 失败和审查评论。
+**3. 安装 Claude GitHub App**
 
-连接时，如果您拥有的 GitHub 账户安装了 Claude GitHub App，Claude 还会将这些账户关联到您的 Claude 组织。在 Team 和 Enterprise 计划上，管理员可以在[已连接的 GitHub 账户列表](https://code.claude.com/docs/zh-CN/admin-setup.md#connected-github-accounts)中看到这些账户。
+会话可以克隆任何公共仓库。要在私有仓库中工作，请在拥有这些仓库的每个 GitHub 账户或组织上[安装 Claude GitHub App](https://github.com/apps/claude/installations/new)。GitHub 组织所有者可能需要批准安装。
 
-如果入门流程在此时提示您安装 Claude GitHub App，而您想稍后再做，请单击**Skip**。
+如果 claude.ai/code 要求您安装该应用，而您想稍后再做，请单击 **Skip** 按钮。
 
-**3. 设置您的默认环境**
+**4. 设置您的 Default 环境**
 
-[云环境](https://code.claude.com/docs/zh-CN/cloud-environments.md)是保存的配置，控制会话期间 Claude 拥有的网络访问权限以及会话启动时运行的内容。连接 GitHub 后发生的情况取决于您的计划：
+[云环境](https://code.claude.com/docs/zh-CN/cloud-environments.md)是保存的配置，控制会话期间 Claude 拥有的网络访问权限以及会话启动时运行的内容。连接 GitHub 后发生的情况取决于您的套餐：
 
 * **Pro、Max 和 Ultra**：您会自动获得一个名为**Default**的环境。
-* **Team 和 Enterprise**：入门流程显示**Create your first cloud environment**表单。保持预填充的名称和网络访问不变，然后单击**Create & finish**以创建**Default**环境。如果所有者已打开[Quick setup](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md#quick-setup-for-team-and-enterprise)，入门流程会为您创建**Default**。
+* **Team 和 Enterprise**：在某些组织中，claude.ai/code 会为您创建**Default**。如果您看到的是**Create your first cloud environment**表单，请保持预填充的名称和网络访问不变，然后单击**Create & finish**按钮以创建**Default**环境。
 
-**Default** 使用[`Trusted` 网络访问](https://code.claude.com/docs/zh-CN/cloud-environments#access-levels)：会话可以访问[常见包注册表](https://code.claude.com/docs/zh-CN/cloud-environments.md#default-allowed-domains)和其他允许列表中的域，以及通过会话网络的其他任何内容都无法访问。有关无需任何配置即可使用的内容，请参阅[已安装的工具](https://code.claude.com/docs/zh-CN/cloud-environments.md#installed-tools)。
+**Default** 使用[**Limited** 网络访问](https://code.claude.com/docs/zh-CN/cloud-environments.md#access-levels)：会话可以访问[常见包注册表](https://code.claude.com/docs/zh-CN/cloud-environments.md#default-allowed-domains)和其他允许列表中的域。有关无需任何配置即可使用的内容，请参阅[已安装的工具](https://code.claude.com/docs/zh-CN/cloud-environments.md#installed-tools)。
 
 对于第一个项目，**Default** 环境可以按原样使用。要更改其网络访问、添加环境变量或在会话启动前运行[设置脚本](https://code.claude.com/docs/zh-CN/cloud-environments.md#setup-scripts)，请[编辑它或创建其他环境](https://code.claude.com/docs/zh-CN/cloud-environments.md#configure-your-environment)。
 
 ### 从终端连接
 
-如果您已经使用 GitHub CLI (`gh`)，可以从终端为云端会话连接 GitHub。这需要[Claude Code CLI](https://code.claude.com/docs/zh-CN/quickstart.md)。在 Team 和 Enterprise 计划上，只有在所有者打开[Quick setup](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md#quick-setup-for-team-and-enterprise)后，`/web-setup` 才可用。
+如果您已经使用 GitHub CLI (`gh`)，可以从终端为云端会话连接 GitHub。这需要[Claude Code CLI](https://code.claude.com/docs/zh-CN/quickstart.md)。在 Team 和 Enterprise 套餐上，只有在 Owner 打开[Quick setup](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md#quick-setup-for-team-and-enterprise)后，`/web-setup` 才可用。
 
-运行 `/web-setup` 时，Claude Code 读取 `gh auth token` 打印的令牌，要求您确认，并将令牌发送给 Anthropic。Anthropic 使用您的 claude.ai 账户加密存储它，您的云会话使用它进行 GitHub 访问，直到您[删除它](#remove-the-web-setup-token)。您自己启动的云会话随后可以访问该令牌可以访问的任何存储库，无需安装 Claude GitHub App。[项目](https://code.claude.com/docs/zh-CN/claude-projects.md#set-up-github-access)中的线程仍然需要该应用。
+当您确认 `/web-setup` 提示时，Claude Code 会将您的 `gh` 令牌发送给 Anthropic。Anthropic 在您的 claude.ai 账户下加密存储它，您的云端会话使用它进行 GitHub 访问，直到它过期或您[删除它](#remove-the-web-setup-token)。您自己启动的云端会话随后可以访问该令牌可以访问的任何仓库，无需 Claude GitHub App。
 
 如果您已经在浏览器中连接了 GitHub，`/web-setup` 会警告您继续将替换您的云会话的该连接。
 
 > [!NOTE]
 >
-> 启用了[零数据保留](https://code.claude.com/docs/zh-CN/zero-data-retention.md)或应用了 [HIPAA 配置](https://code.claude.com/docs/zh-CN/hipaa-setup.md)的组织无法使用 `/web-setup` 或其他云端会话功能。使用[客户管理的加密密钥](https://platform.claude.com/docs/en/manage-claude/cmek)（CMEK）的组织也无法启动云端会话。如果未安装 GitHub CLI 或未进行身份验证，Claude Code 会打开浏览器入门流程。
+> 启用了[零数据保留](https://code.claude.com/docs/zh-CN/zero-data-retention.md)的组织无法使用 `/web-setup` 或其他云端会话功能。使用[客户管理的加密密钥](https://platform.claude.com/docs/en/manage-claude/cmek)（CMEK）的组织也无法启动云端会话。
+>
+> 如果您的组织应用了 [HIPAA 配置](https://code.claude.com/docs/zh-CN/hipaa-setup.md)，则无法使用 `/web-setup`。应用[统一 HIPAA 配置](https://code.claude.com/docs/zh-CN/hipaa-setup.md#cloud-sessions-and-remote-control-under-the-hipaa-configuration)后，Owner 可以打开云端会话，因此请询问 Owner 是否已应用该配置以及云端会话是否已打开。
+
+如果未安装 GitHub CLI 或未进行身份验证，Claude Code 会打开浏览器入门流程。
 
 **1. 使用 GitHub CLI 进行身份验证**
 
@@ -116,7 +132,9 @@ gh auth login
 /web-setup
 ```
 
-确认提示以将您的 `gh` 令牌发送到您的 Claude 账户。成功后，Claude Code 打印 `Connected as <your-github-username>` 并在您的浏览器中打开 [claude.ai/code](https://claude.ai/code)。如果您还没有云环境，`/web-setup` 会创建一个具有 Trusted 网络访问且没有设置脚本的环境。您可以[稍后编辑环境或添加变量](https://code.claude.com/docs/zh-CN/cloud-environments.md#configure-your-environment)。`/web-setup` 完成后，您可以使用 [`--cloud`](https://code.claude.com/docs/zh-CN/claude-code-on-the-web#from-terminal-to-cloud) 从终端启动云会话，或使用 [`/schedule`](https://code.claude.com/docs/zh-CN/routines) 设置定期任务。
+确认提示以将您的 `gh` 令牌发送到您的 Claude 账户。成功后，Claude Code 打印 `Connected as <your-github-username>` 并在您的浏览器中打开 [claude.ai/code](https://claude.ai/code)。如果您保存的 `gh` 令牌每隔几小时续期一次，Claude Code v2.1.349 或更高版本会跳过该提示，改为打开一个页面供您连接 GitHub。
+
+如果您还没有云环境，`/web-setup` 会在发送令牌后尝试创建 [**Default** 环境](https://code.claude.com/docs/zh-CN/cloud-environments.md#the-default-environment)。新环境具有 **Limited** 网络访问且没有设置脚本。打开[环境选择器](https://code.claude.com/docs/zh-CN/cloud-environments.md#configure-your-environment)可以查看、编辑该环境或添加环境变量。`/web-setup` 完成后，您可以使用 [`--cloud`](https://code.claude.com/docs/zh-CN/claude-code-on-the-web#from-terminal-to-cloud) 从终端启动云端会话，或使用 [`/schedule`](https://code.claude.com/docs/zh-CN/routines) 设置定期任务。
 
 #### 删除 `/web-setup` 令牌
 
@@ -130,16 +148,16 @@ gh auth login
 
 **1. 选择仓库和分支**
 
-从 [claude.ai/code](https://claude.ai/code) 或 Claude 移动应用中的 Code 选项卡，单击输入框下方的仓库选择器，并为 Claude 选择要在其中工作的仓库。您可以添加多个仓库以在一个会话中跨它们工作。
+从 [claude.ai/code](https://claude.ai/code) 或 Claude 移动应用中的 Code 选项卡，单击输入框下方的仓库选择器，并为 Claude 选择要在其中工作的仓库。如果 claude.ai/code 中的输入框位于窗口中间，请打开其下方的第一个控件（文件夹菜单），然后打开 **Repositories** 子菜单。您可以添加多个仓库以在一个会话中跨它们工作。
 
-在 claude.ai/code 中，若要从功能分支而不是默认分支启动 Claude，请在仓库选择器后面的控件中更改分支。
+在 claude.ai/code 中，若要从功能分支而不是默认分支启动 Claude，请在仓库选择器后面的控件中更改分支。若要在 claude.ai/code 中不使用仓库启动，请在仓库选择器中选择 **No repository** 或 **Start from scratch** 选项。
 
 **2. 选择权限模式**
 
-[权限模式控件](https://code.claude.com/docs/zh-CN/permission-modes.md#switch-permission-modes)显示会话将在其中运行的权限模式：
+[权限模式控件](https://code.claude.com/docs/zh-CN/permission-modes.md#switch-permission-modes)显示会话将在其中运行的权限模式。在 claude.ai/code 中，请在输入框的 **+** 菜单中选择 **Permission mode** 选项，然后选择一种权限模式：
 
-* **Auto**：分类器审查 Claude 的操作，而不是询问您。当您的组织允许自动模式且所选模型支持它时出现
-* **Accept edits**：Claude 进行更改并推送分支而无需停止以获得批准
+* **Auto**：分类器审查 Claude 的操作，而不是询问您。除非您的组织关闭了[自动模式](https://code.claude.com/docs/zh-CN/permission-modes.md#eliminate-prompts-with-auto-mode)，否则会显示此选项。在 claude.ai/code 上，如果它显示为灰色，请选择支持自动模式的模型
+* **Accept edits**：Claude 可以运行大多数 shell 命令并进行大多数文件编辑，而无需询问您
 * **Plan**：Claude 提出方法并等待您批准后再编辑文件
 
 云会话不提供 Manual 或 Bypass 权限。请参阅[权限模式的完整列表](https://code.claude.com/docs/zh-CN/permission-modes.md#available-modes)了解每种权限允许的操作。
@@ -148,7 +166,7 @@ gh auth login
 
 输入您想要的内容的描述并按 Enter。要具体：
 
-* 命名文件或函数："Add a README with setup instructions" 或 "Fix the failing auth test in `tests/test_auth.py`" 比 "fix tests" 更好
+* 指明文件或函数："Add a README with setup instructions" 或 "Fix the failing auth test in `tests/test_auth.py`" 比 "fix tests" 更好
 * 如果您有错误输出，请粘贴它
 * 描述预期行为，而不仅仅是症状
 
@@ -179,18 +197,17 @@ https://claude.ai/code?prompt=Fix%20the%20login%20bug&repositories=acme/webapp
 
 Claude 将其更改推送到分支后，聊天旁边面板中的 **Changes** 卡片会显示整个会话中添加和删除的行，例如 `+42 -18`。点击这些计数以打开差异视图。
 
-* 您也可以点击会话标题栏中的 **Changes**，或标题栏 **⋮** 菜单中的该选项。
-* 若面板处于隐藏状态，要显示它，请点击会话标题栏中的 **Show session rail** 图标，或标题栏 **⋮** 菜单中的该选项。
-
-差异默认将会话的更改与其基础分支进行比较。要与不同的分支进行比较，选择**Compare against**并选择一个。与基础分支比较时，diff 可能会[遗漏尚未推送的更改](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md#troubleshoot-a-missing-file-in-the-diff-view)。
+* 若面板处于隐藏状态，要显示它，请点击会话标题栏中的 **Activity panel** 或 **Show session rail**。
+  * 如果这两个按钮都看不到，请打开标题栏的 **⋯** 菜单。选择 **View options** 或 **More > View options**，然后选择 **Show session rail**。
+* 要与其他分支进行比较或查找缺失的文件，请参阅[审查更改](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md#review-changes)。
 
 **2. 留下内联注释**
 
-将鼠标悬停在 diff 中的某一行上，点击其行号旁出现的 **+** 以打开注释框，然后输入您的反馈并按 Enter。注释排队直到您发送下一条消息，然后它们与其捆绑。Claude 看到"at `src/auth.ts:47`, don't catch the error here"与您的主要指令一起，因此您不必描述问题在哪里。
+将鼠标悬停在 diff 中的某一行上，点击其行号旁出现的 **+** 以打开注释框，然后输入您的反馈并按 Enter。发送下一条消息即可将这些注释提供给 Claude。Claude 会看到每条注释及其位置。
 
 **3. 创建拉取请求**
 
-当 diff 看起来正确时，如果 **Changes** 卡片不在视图中，请[重新显示面板](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md#review-changes)，然后从该卡片创建 Pull Request 或草稿：
+如果 **Changes** 卡片不在视图中，请[重新显示面板](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md#review-changes)。从该卡片创建 Pull Request 或草稿：
 
 * 点击 **Create PR**。Claude Code 会使用生成的标题和描述创建 Pull Request。
 * 若要改为打开草稿，请右键点击 **Create PR**，选择 **Create draft PR** 以更改该按钮的行为，然后点击该按钮
@@ -203,17 +220,17 @@ Claude 将其更改推送到分支后，聊天旁边面板中的 **Changes** 卡
 
 ### 连接 GitHub 后没有仓库出现
 
-如果您在浏览器中连接了 GitHub，会话可以克隆任何公共仓库，但私有仓库仅在 Claude GitHub App 安装在拥有该仓库的账户或组织上，且安装的仓库访问权限包括该仓库时才会出现。[安装 Claude GitHub App](https://github.com/apps/claude/installations/new)，或要求组织所有者安装或批准它。
+如果您在浏览器中连接了 GitHub，私有仓库仅在 Claude GitHub App 有权访问它时才会出现。在拥有该仓库的账户或组织上[安装该 App](https://github.com/apps/claude/installations/new)，并授予该 App 对该仓库的访问权限，或要求组织所有者安装或批准它。
 
 如果您使用 `/web-setup` 连接，会话可以访问您的 `gh` 令牌可以访问的每个仓库。在您的 shell 中运行 `gh repo view OWNER/REPO` 以检查您的 GitHub CLI 登录是否可以看到该仓库，如果您自连接以来已切换 `gh` 账户，请再次运行 `/web-setup`。
 
 ### 页面仅显示 GitHub 登录按钮
 
-云会话需要连接的 GitHub 账户。通过上面的浏览器流程连接，或如果您使用 GitHub CLI，从您的终端运行 `/web-setup`。如果您根本不想连接 GitHub，请参阅 [Remote Control](https://code.claude.com/docs/zh-CN/remote-control.md) 以在您自己的机器上运行 Claude Code 并从浏览器或手机监控它。
+要在云端会话中处理 GitHub 仓库，请[连接您的 GitHub 账户](#connect-github)，或者如果您使用 GitHub CLI，从您的终端运行 `/web-setup`。如果您根本不想连接 GitHub，请参阅 [Remote Control](https://code.claude.com/docs/zh-CN/remote-control.md) 以在您自己的机器上运行 Claude Code 并从浏览器或手机监控它。
 
 ### "Claude Code isn't available on your account"
 
-您在所选组织中的席位不包括 Claude Code。如果您属于另一个组织，请点击该页面上的**切换组织**。否则，请要求组织的所有者为您分配一个[包括 Claude Code 的席位](https://support.claude.com/en/articles/11845131-use-claude-code-with-your-team-or-enterprise-plan)。
+您在所选组织中的席位不包括 Claude Code。如果您属于另一个组织，请点击该页面上的 **Switch organization**。否则，请要求组织的 Owner 为您分配一个[包括 Claude Code 的席位](https://support.claude.com/en/articles/11845131-use-claude-code-with-your-team-or-enterprise-plan)。
 
 ### `/web-setup` 说 "Not signed in to Claude"
 
@@ -227,28 +244,32 @@ Claude 将其更改推送到分支后，聊天旁边面板中的 **Changes** 卡
 
 `/web-setup` 在 Claude Code CLI 内运行，而不是在您的 shell 中。首先启动 `claude`，然后在提示符处输入 `/web-setup`。
 
-如果您在 Claude Code 内输入它，命令菜单显示 `No commands match "/web-setup"`，或提交它返回 `Unknown command: /web-setup`，该命令被隐藏是因为未满足要求。原因通常是您使用 API 密钥或第三方提供商而不是 claude.ai 订阅进行身份验证。运行 `/login` 以使用您的 claude.ai 账户登录。
+如果 Claude Code 的命令菜单显示 `No commands match "/web-setup"`，或提交 `/web-setup` 返回 `Unknown command: /web-setup` 或提示其不可用，则说明该命令已被隐藏。原因通常是您使用 API 密钥或第三方提供商进行了身份验证。请移除任何[优先级高于 `/login` 登录的凭据](https://code.claude.com/docs/zh-CN/authentication#authentication-precedence)，重启 Claude Code，然后运行 `/login` 并使用您的 claude.ai 账户登录。
 
-在 Team 和 Enterprise 套餐上，该命令默认被隐藏：[快速设置开关](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md#quick-setup-for-team-and-enterprise)处于关闭状态，直到所有者将其打开。在其关闭期间，请改为[从浏览器连接 GitHub](#connect-github)。
+在 Team 和 Enterprise 套餐上，该命令默认被隐藏：[Quick setup 开关](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md#quick-setup-for-team-and-enterprise)处于关闭状态，直到 Owner 将其打开。在其关闭期间，请改为[从浏览器连接 GitHub](#connect-github)。
 
 该命令在另外两种情况下也被隐藏：
 
-* 管理员为您的组织禁用了云会话。在这种情况下，提交 `/web-setup` 返回 [`Cloud sessions are disabled by your organization's policy`](https://code.claude.com/docs/zh-CN/errors#cloud-sessions-are-disabled-by-your-organizations-policy)。在 v2.1.268 之前，这种情况也返回 `Unknown command: /web-setup`。
-* 您的 Enterprise 组织启用了[零数据保留](https://code.claude.com/docs/zh-CN/zero-data-retention.md)，或应用了 [HIPAA 配置](https://code.claude.com/docs/zh-CN/hipaa-setup.md)。任一情况都会使云会话不可用。
+* 您组织的 `allow_remote_sessions` 策略处于关闭状态。在这种情况下，提交 `/web-setup` 返回 [`Cloud sessions are disabled by your organization's policy`](https://code.claude.com/docs/zh-CN/errors#cloud-sessions-are-disabled-by-your-organizations-policy)。在 v2.1.268 之前，这种情况也返回 `Unknown command: /web-setup`。
+* 您的 Enterprise 组织启用了[零数据保留](https://code.claude.com/docs/zh-CN/zero-data-retention.md)，或应用了 [HIPAA 配置](https://code.claude.com/docs/zh-CN/hipaa-setup.md)。
 
 ### 使用 `--cloud` 时出现 "Could not create a cloud environment" 或 "No cloud environment available"
 
-云会话功能如果您没有云环境，会自动创建一个默认的云环境。如果您看到 "Could not create a cloud environment"，自动创建失败。如果您看到 "No cloud environment available"，您的 CLI 早于自动创建。在任何一种情况下，在 Claude Code CLI 中运行 `/web-setup`，或从 [claude.ai/code](https://claude.ai/code) 的[环境选择器](https://code.claude.com/docs/zh-CN/cloud-environments.md#configure-your-environment)添加环境。
+如果您的组织已[关闭个人环境](https://code.claude.com/docs/zh-CN/cloud-environments.md#if-your-organization-turned-off-personal-environments)，请选择[组织共享](https://code.claude.com/docs/zh-CN/cloud-environments.md#organization-shared-environments)或[自托管](https://code.claude.com/docs/zh-CN/self-hosted-environments)环境。
 
-### 设置脚本失败
+否则，如果您没有云环境，云端会话功能会自动创建一个默认的云环境。如果您看到 "Could not create a cloud environment"，自动创建失败。如果您看到 "No cloud environment available"，您的 CLI 早于自动创建。在任何一种情况下，请从 [claude.ai/code](https://claude.ai/code) 的[环境选择器](https://code.claude.com/docs/zh-CN/cloud-environments.md#configure-your-environment)添加环境。
 
-设置脚本以非零状态退出，这会阻止会话启动。常见原因：
+### Setup script failed
 
-* 包安装失败，因为注册表不在您的[网络访问级别](https://code.claude.com/docs/zh-CN/cloud-environments.md#access-levels)中。`Trusted` 涵盖大多数包管理器；`None` 阻止它们全部。
+[设置脚本](https://code.claude.com/docs/zh-CN/cloud-environments.md#setup-scripts)以非零状态退出，因此会话未能启动，或者虽已启动但缺少脚本未能安装的内容。如果会话已启动，您可以继续在其中工作。
+
+常见原因：
+
+* 包安装失败，因为注册表不在您的[网络访问级别](https://code.claude.com/docs/zh-CN/cloud-environments.md#access-levels)中。勾选了 **Allow package managers** 的 **Limited** 涵盖大多数包管理器；**None** 会阻止它们的公共注册表。
 * 脚本引用在新鲜克隆中不存在的文件或路径。
 * 在本地工作的命令在 Ubuntu 上需要不同的调用。
 
-要调试，在脚本顶部添加 `set -x` 以查看哪个命令失败。对于非关键命令，附加 `|| true` 以便它们不会阻止会话启动。
+要调试，在脚本顶部添加 `set -x` 以查看哪个命令失败。对于非关键命令，附加 `|| true`，以免它们导致脚本失败。修复原因后，启动新会话以便脚本再次运行。如果未能启动的是[云端定时任务](https://code.claude.com/docs/zh-CN/routines.md)的一次运行，请在该任务的详情页面上点击 **Run now**，而不是启动新会话。
 
 ### 新会话在设置期间挂起或超时
 
@@ -257,7 +278,7 @@ Claude 将其更改推送到分支后，聊天旁边面板中的 **Changes** 卡
 要解决此问题，修剪脚本使其可靠地在五分钟内完成：
 
 * 使用 `&` 和最后的 `wait` 并行运行独立安装，而不是按顺序运行它们。
-* 将最大的下载移出设置脚本，进入[SessionStart hook](https://code.claude.com/docs/zh-CN/cloud-environments.md#setup-scripts-vs-sessionstart-hooks)，在后台启动它们，以便会话在它们完成时变得可用。
+* 将最大的下载移出设置脚本，进入[SessionStart hook](https://code.claude.com/docs/zh-CN/cloud-environments.md#setup-scripts-vs-sessionstart-hooks)，在后台启动它们，以便在这些下载完成之前会话就可以使用。
 * 从设置脚本中删除长重试睡眠，因为停滞的重试循环会计入预算。
 
 ### 关闭选项卡后会话继续运行
@@ -266,9 +287,9 @@ Claude 将其更改推送到分支后，聊天旁边面板中的 **Changes** 卡
 
 ## 后续步骤
 
-现在您可以提交和审查任务，这些页面涵盖接下来的内容：从您的终端启动云会话、安排定期工作以及给 Claude 常设指令。
+以下页面介绍了完成第一个任务之后您可以做的事情：
 
-* [使用 Claude Code on the web](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md)：完整参考，包括将会话传送到您的终端、会话共享和自动修复拉取请求
+* [在云端使用 Claude Code](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md)：将会话 Teleport 到您的终端、共享会话以及自动修复 Pull Request
 * [配置云环境](https://code.claude.com/docs/zh-CN/cloud-environments.md)：网络访问级别、环境变量和云会话的设置脚本
 * [云端定时任务](https://code.claude.com/docs/zh-CN/routines.md)：按计划、通过 API 调用或响应 GitHub 事件自动化工作
 * [CLAUDE.md](https://code.claude.com/docs/zh-CN/memory.md)：给 Claude 持久指令和上下文，在每个会话开始时加载

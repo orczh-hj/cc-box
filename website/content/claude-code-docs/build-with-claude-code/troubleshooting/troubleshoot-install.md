@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -10,7 +18,7 @@
 
 ## 查找您的错误
 
-将您看到的错误消息或症状与解决方案相匹配：
+下表列出了安装和登录时的错误消息及症状，并为每种情况提供了解决方法：
 
 | 您看到的内容 | 解决方案 |
 | :- | :- |
@@ -29,10 +37,12 @@
 | 安装期间 `EACCES: permission denied` | [修复安装目录的权限](#permission-errors-during-installation) |
 | `TLS connect error` 或 `SSL/TLS secure channel` | [更新 CA 证书](#tls-or-ssl-connection-errors) |
 | `CRYPT_E_NO_REVOCATION_CHECK` 或 `CRYPT_E_REVOCATION_OFFLINE` | [绕过被阻止的吊销检查](#tls-or-ssl-connection-errors) |
-| `Failed to fetch version` 或无法访问下载服务器 | [检查网络和代理设置](#check-network-connectivity) |
+| `Failed to fetch version` 或无法访问下载服务器 | [检查网络和代理设置](#check-network-connectivity)，如果是证书错误，请[配置企业 CA 证书](#tls-or-ssl-connection-errors) |
 | `The connection dropped while downloading the update` 或 `Download timed out: exceeded the total deadline` | [再次运行更新或设置您的代理](#the-connection-dropped-while-downloading-the-update) |
+| `Failed to get latest version`、`Failed to get manifest` 或 `Failed to download binary` | [找出该消息背后的错误并修复它](#windows-install-script-download-errors) |
 | `Release verification failed for Claude Code` | [再次运行 `claude update` 或 `claude install`](#release-verification-failed) |
 | 会话页脚中以红色显示 `Auto-update failed · Run claude doctor` | [从您的 shell 运行 `claude update`](#auto-update-failed) |
+| `claude update` 或 `claude install` 报告 `did not return a version` | 要查看下载服务器返回的内容，请运行 `curl -s https://downloads.claude.ai/claude-code-releases/latest`。在 PowerShell 中，请输入 `curl.exe` 而不是 `curl`。如果输出不是版本号，请在您的网络过滤器或代理中允许 `downloads.claude.ai` 通过。然后重试更新或安装 |
 | `irm is not recognized` 或 `The token '&&' is not a valid statement separator` | [对您的 shell 使用正确的命令](#wrong-install-command-on-windows) |
 | `Cask 'claude-code' is unavailable: No Cask with this name exists` | [更新 Homebrew](#homebrew-cask-unavailable-or-outdated) |
 | `Cask 'claude-code@latest' is not installed` | [升级您已安装的 cask](#cask-is-not-installed) |
@@ -51,14 +61,17 @@
 | `Invoke-Expression` 或 `iex` 解析错误引用 HTML 标签或 CSS，或 `ParserError` 与 `ParseException` | [安装脚本返回 HTML](#install-script-returns-html-instead-of-a-shell-script) |
 | `running scripts is disabled on this system` 或 `PSSecurityException` | [允许 npm shims 运行](#running-scripts-is-disabled-on-this-system) |
 | `Error: claude native binary not installed` | [完成 npm 安装](#native-binary-not-found-after-npm-install) |
+| `npm skipped the install script` | [修复 npm 12 安装](#fix-an-npm-12-install) |
+| npm 安装或更新期间出现 `Native package "<name>" not found in full` | 再次运行安装。如果磁盘已满，请先释放空间 |
 | 更新或重新安装期间 `npm error code ENOTEMPTY` | [删除剩余的包目录](#npm-enotempty-during-update-or-reinstall) |
 | 在 Windows 上更新后 `'claude' is not recognized` | [从其备份恢复 `claude.exe`](#claude-exe-missing-after-an-update-on-windows) |
 | 在 Windows 上，安装命令打印脚本文本，但没有任何内容安装 | [运行完整的安装命令](#wrong-install-command-on-windows) |
 | `App unavailable in region` | Claude Code 在您的国家/地区不可用。请参阅[支持的国家/地区](https://www.anthropic.com/supported-countries)。 |
 | `unable to get local issuer certificate` | [配置企业 CA 证书](#tls-or-ssl-connection-errors) |
-| `OAuth error` 或 `403 Forbidden` | [修复身份验证](#login-and-authentication) |
+| `OAuth error`、`That doesn't look like the full code` 或 `403 Forbidden` | [修复身份验证](#login-and-authentication) |
 | `Claude Code access has not been granted for this account` | [获取包含 Claude Code 的角色](#claude-code-access-has-not-been-granted-for-this-account) |
-| 设置期间 `Unable to connect to Anthropic services` | 请参阅[错误参考](https://code.claude.com/docs/zh-CN/errors.md#unable-to-connect-to-anthropic-services)中的 Unable to connect to Anthropic services |
+| `That code wasn't accepted` | 重新登录并粘贴新的代码 |
+| 设置期间 `Unable to connect to Anthropic services` | 请参阅错误参考中的 [Unable to connect to Anthropic services](https://code.claude.com/docs/zh-CN/errors.md#unable-to-connect-to-anthropic-services) |
 | `Could not load the default credentials` 或 `Could not load credentials from any providers` | [Amazon Bedrock、Google Cloud 的 Agent Platform 或 Microsoft Foundry 凭据](#bedrock-agent-platform-or-foundry-credentials-not-loading) |
 | `ChainedTokenCredential authentication failed` 或 `CredentialUnavailableError` | [Amazon Bedrock、Google Cloud 的 Agent Platform 或 Microsoft Foundry 凭据](#bedrock-agent-platform-or-foundry-credentials-not-loading) |
 | `API Error: 500`、`529 Overloaded`、`429` 或上面未列出的其他 4xx 和 5xx 错误 | 请参阅[错误参考](https://code.claude.com/docs/zh-CN/errors.md) |
@@ -67,7 +80,7 @@
 
 > [!TIP]
 >
-> 如果您宁愿完全跳过终端，[Claude Code Desktop 应用](https://code.claude.com/docs/zh-CN/desktop-quickstart.md)可让您通过图形界面安装和使用 Claude Code。为 [macOS](https://claude.ai/api/desktop/darwin/universal/dmg/latest/redirect?utm_source=claude_code\&utm_medium=docs) 或 [Windows](https://claude.com/download?utm_source=claude_code\&utm_medium=docs) 下载它，无需任何命令行设置即可开始编码。在 Linux 上，按照 [Linux 安装说明](https://code.claude.com/docs/zh-CN/desktop-linux.md)使用 apt 安装应用。
+> 如果您宁愿完全跳过终端，[Claude Code Desktop 应用](https://code.claude.com/docs/zh-CN/desktop-quickstart.md)可让您通过图形界面安装和使用 Claude Code。为 [macOS](https://claude.ai/claude-code/desktop-download?platform=mac\&utm_source=claude_code\&utm_medium=docs) 或 [Windows](https://claude.ai/claude-code/desktop-download?platform=win\&utm_source=claude_code\&utm_medium=docs) 下载它，无需任何命令行设置即可开始编码。在 Linux 上，按照 [Linux 安装说明](https://code.claude.com/docs/zh-CN/desktop-linux.md)使用 apt 安装应用。
 
 ## 运行诊断检查
 
@@ -94,11 +107,11 @@
 * `403`：通常是代理或网络过滤器阻止该主机，或 Claude Code [在您的地区不可用](https://www.anthropic.com/supported-countries)
 * `5xx`：通常是临时服务问题；等待几分钟后重试
 
-如果您看不到任何输出、`Could not resolve host` 或连接超时，您的网络正在阻止连接。常见原因：
+如果您看不到任何输出，或者安装程序显示 `Could not resolve host` 或连接超时，则表示连接失败，请检查以下原因：
 
 * 企业防火墙或代理阻止 `downloads.claude.ai`
 * 区域网络限制：尝试 VPN 或替代网络
-* TLS/SSL 问题：更新您系统的 CA 证书，或检查是否配置了 `HTTPS_PROXY`
+* TLS/SSL 问题：请参阅 [TLS 或 SSL 连接错误](#tls-or-ssl-connection-errors)
 
 如果您在企业代理后面，在安装前设置 `HTTPS_PROXY` 和 `HTTP_PROXY` 为您的代理地址。如果您不知道代理 URL，请向您的 IT 团队询问，或检查您的浏览器代理设置。
 
@@ -113,6 +126,10 @@
 > ```
 
 > [tab] Windows PowerShell
+>
+> 在 Windows PowerShell 5.1（Windows 附带的版本）中，请确保您的代理也已在 Windows 的**设置 > 网络和 Internet > 代理**页面上设置。安装脚本会通过该代理进行下载。
+>
+> 然后在新的 PowerShell 窗口中运行以下命令：
 >
 > ```powershell theme={null}
 > $env:HTTP_PROXY = 'http://proxy.example.com:8080'
@@ -211,7 +228,7 @@
 >
 > ```powershell theme={null}
 > $currentPath = [Environment]::GetEnvironmentVariable('PATH', 'User')
-> [Environment]::SetEnvironmentVariable('PATH', "$currentPath;$env:USERPROFILE\.local\bin", 'User')
+> [Environment]::SetEnvironmentVariable('PATH', ("$currentPath;$env:USERPROFILE\.local\bin" -replace ';+', ';').TrimStart(';'), 'User')
 > ```
 >
 > 重启您的终端以使更改生效。
@@ -274,7 +291,7 @@
 > ls -la ~/.local/bin/claude
 > ```
 >
-> 一个本机安装显示一个指向 `~/.local/share/claude/versions/` 的符号链接。您在此路径创建的脚本或符号链接是自定义启动程序，[自动更新会将其保留在原位](https://code.claude.com/docs/zh-CN/setup.md#auto-updates)。
+> 一个本机安装显示一个指向 `~/.local/share/claude/versions/` 的符号链接。如果您在此路径放置了自己的启动程序，请参阅[自定义启动程序](https://code.claude.com/docs/zh-CN/setup.md#custom-launchers)。
 >
 > 如果任一 `ls` 命令打印 `No such file or directory`，这不是错误。这意味着该位置没有安装任何内容，因此继续进行下一个检查。
 >
@@ -329,7 +346,7 @@ npm uninstall -g @anthropic-ai/claude-code
 > Remove-Item -Recurse -Force "$env:USERPROFILE\.claude\local"
 > ```
 
-在 macOS 上删除 Homebrew 安装。如果您安装了 `claude-code@latest` cask，请替换该名称：
+在 macOS 上删除 Homebrew 安装。如果您安装了 `claude-code@latest` cask，请改用该名称：
 
 ```bash theme={null}
 brew uninstall --cask claude-code
@@ -356,19 +373,25 @@ winget uninstall Anthropic.ClaudeCode
 
 如果您设置了 `XDG_DATA_HOME`、`XDG_STATE_HOME` 或 `XDG_CACHE_HOME`，安装将使用这些位置来代替 `~/.local/share`、`~/.local/state` 和 `~/.cache`。如果您设置了 [`CLAUDE_CONFIG_DIR`](https://code.claude.com/docs/zh-CN/env-vars)，全局配置文件将位于该目录下，而不是您的主目录下。
 
-检查目录是否可写：
+在 Bash 或 Zsh 中，创建缺失的目录并检查每个目录是否可写：
 
 ```bash theme={null}
-test -w ~/.local/bin && echo "writable" || echo "not writable"
-test -w ~/.claude && echo "writable" || echo "not writable"
+for dir in ~/.claude/downloads ~/.local/bin ~/.local/share/claude ~/.local/state/claude ~/.cache/claude; do
+  mkdir -p "$dir" && test -w "$dir" && echo "writable: $dir" || echo "not writable: $dir"
+done
 ```
 
-如果任一目录不可写，请创建安装目录并将您的用户设置为所有者：
+如果某个目录不可写，或者安装错误指出的路径位于其中某个目录内，请获取所有这些目录的所有权。
+
+第一条 `chown` 用于 `~/.local/bin` 及其父目录，第二条用于安装目录及其内容：
 
 ```bash theme={null}
-sudo mkdir -p ~/.local/bin
-sudo chown -R $(whoami) ~/.local
+sudo mkdir -p ~/.claude/downloads ~/.local/bin ~/.local/share/claude ~/.local/state/claude ~/.cache/claude
+sudo chown -h $(whoami) ~/.claude ~/.local ~/.local/bin ~/.local/share ~/.local/state ~/.cache
+sudo chown -R $(whoami) ~/.claude/downloads ~/.local/share/claude ~/.local/state/claude ~/.cache/claude
 ```
+
+然后再次运行[安装命令](https://code.claude.com/docs/zh-CN/setup.md#install-claude-code)。
 
 ### 验证二进制文件是否有效
 
@@ -388,7 +411,7 @@ sudo chown -R $(whoami) ~/.local
 > Get-Command claude | Select-Object Source
 > ```
 
-在 Linux 上，检查缺失的共享库。如果 `ldd` 显示缺失的库，您可能需要安装系统包。在 Alpine Linux 和其他基于 musl 的发行版上，请参阅 [Alpine Linux setup](https://code.claude.com/docs/zh-CN/setup.md#alpine-linux-and-musl-based-distributions)。
+在 Linux 上，检查缺失的共享库。如果 `ldd` 显示缺失的库，您可能需要安装系统包。在 Alpine Linux 和其他基于 musl 的发行版上，请参阅 [Linux musl 或 glibc 二进制文件不匹配](#linux-musl-or-glibc-binary-mismatch)。
 
 ```bash theme={null}
 ldd "$(command -v claude)" | grep "not found"
@@ -566,13 +589,19 @@ brew list --cask | grep claude-code
    irm https://claude.ai/install.ps1 | iex
    ```
 
-3. **检查代理或防火墙干扰**：执行 TLS 检查的公司代理可能会导致这些错误，包括 `unable to get local issuer certificate` 和 `SELF_SIGNED_CERT_IN_CHAIN`。对于安装步骤，使安装下载信任您的公司代理的 CA：
+3. **检查代理或防火墙干扰**：执行 TLS 检查的公司代理可能会导致这些错误，包括 `unable to get local issuer certificate`、`unable to verify the first certificate` 和 `SELF_SIGNED_CERT_IN_CHAIN`。使安装下载信任您的公司代理的 CA：
 
    > [tab] macOS/Linux
    >
+   > 为安装脚本的 `curl` 下载设置 `CURL_CA_BUNDLE`，并为脚本随后运行的 `claude install` 命令设置 [`NODE_EXTRA_CA_CERTS`](https://code.claude.com/docs/zh-CN/network-config#custom-ca-certificates)。如果您没有包含代理根 CA 证书的 PEM 文件，请向您的 IT 团队索取。此示例将两者都设置为您的代理的 CA 文件，并在同一终端中运行脚本：
+   >
    > ```bash theme={null}
-   > curl --cacert /path/to/corporate-ca.pem -fsSL https://claude.ai/install.sh | bash
+   > export CURL_CA_BUNDLE=/path/to/corporate-ca.pem
+   > export NODE_EXTRA_CA_CERTS=/path/to/corporate-ca.pem
+   > curl -fsSL https://claude.ai/install.sh | bash
    > ```
+   >
+   > 如果安装仍因上述证书错误之一而失败，请向您的 IT 团队索取同时包含公共根证书和代理完整 CA 链的文件。然后将这两个变量都设置为该文件。
 
    > [tab] Windows PowerShell
    >
@@ -596,8 +625,6 @@ brew list --cask | grep claude-code
    > $env:NODE_EXTRA_CA_CERTS = 'C:\path\to\corporate-ca.pem'
    > ```
 
-   如果您没有证书文件，请向您的 IT 团队索取。您也可以尝试直接连接来确认代理是原因。
-
 4. **在 Windows 上，解决被阻止的撤销检查**。错误 `CRYPT_E_NO_REVOCATION_CHECK (0x80092012)` 和 `CRYPT_E_REVOCATION_OFFLINE (0x80092013)` 意味着 curl 到达了服务器，但您的网络阻止了证书撤销查询，这在公司防火墙后很常见。如果失败的命令是下载 `install.cmd` 的 `curl`，请从命令提示符重新运行它，添加 `--ssl-revoke-best-effort`：
    ```batch theme={null}
    curl --ssl-revoke-best-effort -fsSL https://claude.ai/install.cmd -o install.cmd && install.cmd && del install.cmd
@@ -610,7 +637,20 @@ brew list --cask | grep claude-code
 
 ### `Failed to fetch version from downloads.claude.ai`
 
-安装程序无法访问下载服务器。这通常意味着 `downloads.claude.ai` 在您的网络上被阻止。请参阅[检查网络连接](#check-network-connectivity)。
+消息末尾给出了原因。如果是证书错误，例如 `unable to verify the first certificate`，请参阅 [TLS 或 SSL 连接错误](#tls-or-ssl-connection-errors)。对于任何其他原因，请参阅[检查网络连接](#check-network-connectivity)。
+
+### `Failed to get latest version`、`Failed to get manifest` 或 `Failed to download binary`
+
+这些消息表示 Windows 安装脚本在从 `downloads.claude.ai` 获取版本号、清单或二进制文件时停止。在 PowerShell 中，具体错误位于消息的第一个冒号之后；在 CMD 中，具体错误位于消息上方打印的 `curl` 行中。
+
+如果原因是文件被锁定、TLS 错误或您的网络，请先修复该原因，然后再次运行安装命令：
+
+* **`The process cannot access the file`**：[清除 Claude Code 下载文件夹](#the-process-cannot-access-the-file-during-windows-install)
+* **TLS 或证书错误，例如 `SSL/TLS secure channel` 或 `schannel`**：按照 [TLS 或 SSL 连接错误](#tls-or-ssl-connection-errors)操作
+* **`Failed to get latest version` 附带的任何其他错误**：运行[检查网络连接](#check-network-connectivity)中的检查，并修复其显示的任何问题
+* **`Failed to get manifest` 或 `Failed to download binary` 附带的任何其他错误**：再次运行安装命令
+
+如果同一具体错误再次出现，请[报告问题](#still-stuck)。
 
 ### The connection dropped while downloading the update
 
@@ -620,7 +660,7 @@ brew list --cask | grep claude-code
 The connection dropped while downloading the update (attempt 3/3: aborted). Check your network — proxies sometimes cut off large downloads.
 ```
 
-括号中的文本指出了失败的是哪一次尝试以及底层网络错误。`claude update` 会在 stderr 上于该消息之前打印 `Error: Failed to install native update`。
+括号中的文本指出了失败的是哪一次尝试以及底层网络错误。`claude update` 会在该消息之前加上 `Failed to install native update`。
 
 保持连接但未在 10 分钟内完成的下载则会失败并显示 `Download timed out: exceeded the total deadline`。Claude Code 不会重试超时的下载，因为一个慢到无法在截止时间内完成的连接，立即重试也同样无法完成。以下步骤适用于这两条消息。
 
@@ -643,7 +683,7 @@ Release verification failed for Claude Code <version> (<reason>). The update was
 
 根据消息中括号内的值采取相应的步骤：
 
-* **以 `sidecar_fetch_` 开头的值**：从您的 shell 再次运行相同的命令。如果 `claude update` 打印以 `Successfully updated from` 开头的行，则表示更新成功；如果 `claude install` 打印 `Claude Code successfully installed!`，则表示安装成功。
+* **以 `sidecar_fetch_` 开头的值**：从您的 shell 再次运行相同的命令。如果 `claude update` 打印以 `to version <new version>` 结尾的行，则表示更新成功；如果 `claude install` 打印 `Claude Code successfully installed!`，则表示安装成功。
 * **任何其他值**：稍后再次尝试相同的命令
 
 无论是哪个值，如果该消息反复出现，请[报告问题](#still-stuck)并附上完整消息。
@@ -733,7 +773,7 @@ Remove-Item -Recurse -Force "$env:USERPROFILE\.claude\downloads"
 irm https://claude.ai/install.ps1 | iex
 ```
 
-### `claude.exe` 在 Windows 更新后丢失
+### Windows 上更新后 `claude.exe` 丢失
 
 如果您的终端在 Claude Code 在 Windows 上更新后报告 `'claude' is not recognized`，请检查 `%USERPROFILE%\.local\bin` 是否仍然包含 `claude.exe`。如果该目录根本不在您的 PATH 上，请改为参阅[验证您的 PATH](#verify-your-path)。要在 Windows 上更新，Claude Code 将现有的 `claude.exe` 重命名为备份，并将新版本移动到其位置。如果将新版本移动到位失败，Claude Code 也无法重命名备份，则该目录保留备份但没有 `claude.exe`。
 
@@ -807,11 +847,9 @@ Claude Code needs roughly 512MB of free memory to install. Free up memory, then 
 
 ### 在 Docker 中安装挂起
 
-在 Docker 容器中安装 Claude Code 时，以 root 身份安装到 `/` 可能会导致挂起。
-
 **解决方案：**
 
-1. **在运行安装程序之前设置工作目录**。从 `/` 运行时，安装程序扫描整个文件系统，这会导致过度的内存使用。设置 `WORKDIR` 将扫描限制在小目录：
+1. **在运行安装程序之前设置工作目录**：
    ```dockerfile theme={null}
    WORKDIR /tmp
    RUN curl -fsSL https://claude.ai/install.sh | bash
@@ -872,7 +910,7 @@ Git for Windows 是可选的。Claude Code 在没有 Git Bash 时使用 [PowerSh
 1. 默认安装位置 `C:\Program Files\Git` 和 `C:\Program Files (x86)\Git`。
 2. 您的 `PATH` 上的 `git`，使用该 Git 安装中的 `bin\bash.exe`。
 
-在第 2 步中，Claude Code 跳过位于您启动 Claude Code 的文件夹中的 `git`，或在包含 `node_modules` 或虚拟环境文件夹（如 `.venv` 或 `env`）的路径下方的 `git`，例如当您从 `C:\dev\env\myproject` 启动时的 `C:\dev\env\myproject\Git`。这防止 Claude Code 运行项目放在那里的可执行文件。如果您的 Git 在这样的位置，请将 `CLAUDE_CODE_GIT_BASH_PATH` 指向它。
+在第 2 步中，Claude Code 跳过位于您启动 Claude Code 的文件夹中的 `git`，或位于该文件夹下方、路径包含 `node_modules` 或虚拟环境文件夹（如 `.venv` 或 `env`）的 `git`，例如当您从 `C:\dev\env\myproject` 启动时的 `C:\dev\env\myproject\Git`。这防止 Claude Code 运行项目放在那里的可执行文件。如果您的 Git 在这样的位置，请将 `CLAUDE_CODE_GIT_BASH_PATH` 指向它。
 
 **要将 Claude Code 指向特定的 Git 安装**，通过在 PowerShell 中运行 `where.exe git` 找到它，然后将该安装中的 `bin\bash.exe` 路径设置为您的[settings.json 文件](https://code.claude.com/docs/zh-CN/settings.md)中的 `CLAUDE_CODE_GIT_BASH_PATH`：
 
@@ -902,13 +940,11 @@ Windows 在"开始"菜单中包括两个 PowerShell 条目：`Windows PowerShell
 
 ### Linux musl 或 glibc 二进制不匹配
 
-如果在安装后看到有关缺失共享库的错误，例如 `libstdc++.so.6` 或 `libgcc_s.so.1`，安装程序可能为您的系统下载了错误的二进制变体。
+如果在安装后看到有关缺失共享库的错误，例如 `ld-linux-x86-64.so.2` 或 `ld-linux-aarch64.so.1`，安装程序可能为您的系统下载了错误的二进制变体。
 
 ```text theme={null}
-Error loading shared library libstdc++.so.6: No such file or directory
+Error loading shared library ld-linux-x86-64.so.2: No such file or directory
 ```
-
-这可能发生在安装了 musl 交叉编译包的基于 glibc 的系统上，导致安装程序将系统误检测为 musl。
 
 **解决方案：**
 
@@ -920,11 +956,7 @@ Error loading shared library libstdc++.so.6: No such file or directory
 
 2. **如果您在 glibc 上但获得了 musl 二进制文件**，删除安装并重新安装。您也可以使用 `https://downloads.claude.ai/claude-code-releases/{VERSION}/manifest.json` 处的清单手动下载正确的二进制文件。使用 `ldd --version` 和 `ls /lib/libc.musl*` 的输出提交 [GitHub 问题](https://github.com/anthropics/claude-code/issues)。
 
-3. **如果您实际上在 musl 上**，例如 Alpine Linux，请安装所需的包：
-   ```bash theme={null}
-   apk add libgcc libstdc++ ripgrep
-   ```
-   在 Alpine 上，`ripgrep` 在社区仓库中。如果 `apk` 报告包丢失，请参阅 [Alpine Linux 设置](https://code.claude.com/docs/zh-CN/setup.md#alpine-linux-and-musl-based-distributions)。
+3. **如果您在 musl 上但获得了 glibc 二进制文件**，请[删除安装](https://code.claude.com/docs/zh-CN/setup.md#uninstall-claude-code)。在 Alpine Linux 上，请先安装 [Alpine Linux 设置](https://code.claude.com/docs/zh-CN/setup.md#alpine-linux-and-musl-based-distributions)中列出的包。然后运行[安装命令](https://code.claude.com/docs/zh-CN/setup.md#install-claude-code)，它会安装 musl 二进制文件。
 
 ### `Illegal instruction`
 
@@ -997,7 +1029,7 @@ claude() {
 
 如果您在 WSL 内使用 `npm install -g` 安装了 Claude Code，这些问题适用。如果您使用了[本机安装程序](https://code.claude.com/docs/zh-CN/setup.md)，请跳过本部分。在 npm 12 上，请按照[修复 npm 12 安装](#fix-an-npm-12-install)中的说明进行安装。
 
-**OS 或平台检测问题。** 如果 npm 在安装期间报告平台不匹配，WSL 可能正在选择 Windows `npm`。首先运行 `npm config set os linux`，然后使用 `npm install -g @anthropic-ai/claude-code --force` 安装。不要使用 `sudo`。
+**OS 或平台检测问题。** 如果 npm 在安装期间报告平台不匹配，请首先运行 `npm config set os linux`，然后使用 `npm install -g @anthropic-ai/claude-code@latest --force` 安装。不要使用 `sudo`。
 
 **运行 `claude` 时 `exec: node: not found`。** 您的 WSL 环境可能使用 Node.js 的 Windows 安装。使用 `which npm` 和 `which node` 确认：以 `/mnt/c/` 开头的路径是 Windows 二进制文件，而 Linux 路径以 `/usr/` 开头。要修复此问题，请通过您的 Linux 发行版的包管理器或通过 [`nvm`](https://github.com/nvm-sh/nvm) 安装 Node。
 
@@ -1015,7 +1047,7 @@ export NVM_DIR="$HOME/.nvm"
 source ~/.nvm/nvm.sh
 ```
 
-如果 nvm 已加载但 Windows 路径仍然优先，请显式预置您的 Linux Node 路径：
+如果 nvm 已加载但 Windows 路径仍然优先，请显式将您的 Linux Node 路径添加到 PATH 开头：
 
 ```bash theme={null}
 export PATH="$HOME/.nvm/versions/node/$(node -v)/bin:$PATH"
@@ -1042,14 +1074,21 @@ curl -fsSL https://claude.ai/install.sh | bash
 ```text theme={null}
 Error: claude native binary not installed.
 
-Either postinstall did not run (--ignore-scripts, some pnpm configs)
-or the platform-native optional dependency was not downloaded
-(--omit=optional).
+Claude Code's install script didn't run, or the binary wasn't downloaded.
+npm 12 and later skip install scripts by default. If your organization
+restricts install scripts, ask before you run these commands.
 
-Run the postinstall manually (adjust path for local vs global install):
+For a global npm install, close Claude Code and reinstall the latest version:
+  npm i -g @anthropic-ai/claude-code --allow-scripts=@anthropic-ai/claude-code
+
+With ignore-scripts on, run the script yourself:
+  node "$(npm root -g)/@anthropic-ai/claude-code/install.cjs"
+
+For a local install, run this in the folder you installed to:
   node node_modules/@anthropic-ai/claude-code/install.cjs
 
-Or reinstall without --ignore-scripts / --omit=optional.
+To fix future updates too, or for pnpm and --omit=optional, see:
+  https://code.claude.com/docs/en/troubleshoot-install#native-binary-not-found-after-npm-install
 ```
 
 在 Windows 上，`bin/claude.exe` 是相同的 shell 脚本占位符而不是真实可执行文件，因此 PowerShell 和 CMD 报告他们无法运行该文件，而不是打印此消息。
@@ -1058,7 +1097,9 @@ Or reinstall without --ignore-scripts / --omit=optional.
 
 * **npm 12 默认跳过 postinstall 步骤。** 当您使用 npm 12 安装或更新 Claude Code 时，npm 仍会在不运行该步骤的情况下完成安装。请参阅[修复 npm 12 安装](#fix-an-npm-12-install)。
 * **可选依赖项被禁用。** 从您的 npm install 命令中删除 `--omit=optional`，从 pnpm 中删除 `--no-optional`，或从 yarn 中删除 `--ignore-optional`，并检查 `.npmrc` 不设置 `optional=false`。然后重新安装。本机二进制文件仅作为可选依赖项交付，因此如果跳过它，没有 JavaScript 回退，再次运行 `install.cjs` 无法放置从未下载的二进制文件。
-* **安装脚本被禁用。** `--ignore-scripts` 和某些 pnpm 配置跳过 postinstall 步骤但仍然下载平台包。运行 `node node_modules/@anthropic-ai/claude-code/install.cjs`，如消息所示，或不使用该标志重新安装。如果 postinstall 在您的环境中根本无法运行，`node node_modules/@anthropic-ai/claude-code/cli-wrapper.cjs` 找到下载的包并启动它，代价是每次启动时额外的 Node 进程。如果包装器改为打印 `Could not find native binary package`，平台包从未被下载，因此首先修复上面的可选依赖项原因。
+* **安装脚本被禁用。** `--ignore-scripts` 和某些 pnpm 配置跳过 postinstall 步骤但仍然下载平台包。运行 `node node_modules/@anthropic-ai/claude-code/install.cjs`（对于全局安装，请相应调整路径），或不使用该标志重新安装。
+
+  如果 postinstall 在您的环境中根本无法运行，`node node_modules/@anthropic-ai/claude-code/cli-wrapper.cjs` 找到下载的包并启动它，代价是每次启动时额外的 Node 进程。如果包装器改为打印 `Could not find native binary package`，平台包从未被下载，因此首先修复上面的可选依赖项原因。
 * **不支持的平台。** 为 `darwin-arm64`、`darwin-x64`、`linux-x64`、`linux-arm64`、`linux-x64-musl`、`linux-arm64-musl`、`win32-x64` 和 `win32-arm64` 发布预构建二进制文件。Claude Code 不为其他平台提供二进制文件；请参阅[系统要求](https://code.claude.com/docs/zh-CN/setup.md#system-requirements)。在 FreeBSD 上，安装程序将平台报告为不支持。在 v2.1.205 之前，它将 FreeBSD 视为 Linux 并下载了无法运行的二进制文件。
 * **公司 npm 镜像缺少平台包。** 确保您的注册表除了元包外还镜像所有八个 `@anthropic-ai/claude-code-*` 平台包。
 
@@ -1084,7 +1125,7 @@ Or reinstall without --ignore-scripts / --omit=optional.
   3. 重新安装：
 
      ```bash theme={null}
-     npm install -g @anthropic-ai/claude-code
+     npm install -g @anthropic-ai/claude-code@latest
      ```
 
      如果此命令或第 1 步因 `EACCES` 失败，请切换到本机安装程序，而不是使用 `sudo` 重新运行。Claude Code 在自我更新时不使用 `sudo` 运行 npm，因此自动更新也会以同样的方式失败。
@@ -1095,7 +1136,7 @@ Or reinstall without --ignore-scripts / --omit=optional.
 
 ### npm `ENOTEMPTY` 更新或重新安装期间的错误
 
-当您在现有安装上运行 `npm install -g @anthropic-ai/claude-code` 时，npm 在移动旧包目录时可能会失败：
+当您在现有安装上运行 `npm install -g @anthropic-ai/claude-code@latest` 时，npm 在移动旧包目录时可能会失败：
 
 ```text theme={null}
 npm error code ENOTEMPTY
@@ -1129,7 +1170,7 @@ npm error ENOTEMPTY: directory not empty, rename '...'
 然后重新安装。在 npm 12 上，请按照[修复 npm 12 安装](#fix-an-npm-12-install)操作。否则，请运行：
 
 ```bash theme={null}
-npm install -g @anthropic-ai/claude-code
+npm install -g @anthropic-ai/claude-code@latest
 ```
 
 使用 `claude --version` 确认，它打印版本号，例如 `2.1.211 (Claude Code)`。
@@ -1148,7 +1189,9 @@ npm install -g @anthropic-ai/claude-code
 
 如果浏览器在登录期间不会自动打开，按 `c` 将 OAuth URL 复制到您的剪贴板，然后手动将其粘贴到浏览器中。当 URL 在狭窄或 SSH 终端中跨行换行且无法直接点击时，这也有效。
 
-### OAuth 错误：无效代码
+### That doesn't look like the full code
+
+如果您看到 `That doesn't look like the full code`，请从浏览器复制完整的登录代码（包括中间的 `#`），然后重新粘贴。
 
 如果您看到 `OAuth error: Invalid code. Please make sure the full code was copied`，登录代码已过期或在复制粘贴期间被截断。
 
@@ -1164,7 +1207,7 @@ npm install -g @anthropic-ai/claude-code
 
 * **Claude Pro/Max/Ultra 用户**：在 [claude.ai/settings](https://claude.ai/settings) 验证您的订阅是否有效
 * **Anthropic Console 用户**：确认您的账户具有"Claude Code"或"Developer"角色。管理员在 Console 的 Members 页面 [platform.claude.com/settings/members](https://platform.claude.com/settings/members) 中分配此角色。
-* **在代理后面**：企业代理可能干扰 API 请求。有关代理设置，请参阅 [network configuration](https://code.claude.com/docs/zh-CN/network-config.md)。
+* **在代理后面**：企业代理可能干扰 API 请求。有关代理设置，请参阅 [网络配置](https://code.claude.com/docs/zh-CN/network-config.md)。
 
 ### Claude Code 访问权限尚未为此账户授予
 
@@ -1172,32 +1215,12 @@ npm install -g @anthropic-ai/claude-code
 
 要获得访问权限：
 
-1. 请您的 Claude 组织的所有者将授予 Claude Code 访问权限的自定义角色分配给您的某个组，或将您的角色从"Custom"更改为标准角色（如"User"）。所有者在组织的[角色设置](https://claude.ai/admin-settings/roles)中管理角色。
-2. 所有者进行更改后，运行 `claude` 并再次登录。
+1. 请您的 Claude 组织的 Owner 将授予 Claude Code 访问权限的自定义角色分配给您的某个组，或将您的角色从"Custom"更改为标准角色（如"User"）。Owner 在组织的[角色设置](https://claude.ai/admin-settings/roles)中管理角色。
+2. Owner 进行更改后，运行 `claude` 并再次登录。
 
-### 此组织已被禁用，但有活跃订阅
+### 有活跃订阅时出现 This organization has been disabled
 
-如果您看到 `API Error: 400 ... "This organization has been disabled"`，尽管有活跃的 Claude 订阅，`ANTHROPIC_API_KEY` 环境变量正在覆盖您的订阅。这通常发生在来自前一个雇主或项目的旧 API 密钥仍在您的 shell 配置文件中设置时。
-
-当 `ANTHROPIC_API_KEY` 存在且您已批准它时，Claude Code 使用该密钥而不是您的订阅的 OAuth 凭据。在使用 `-p` 标志的非交互模式下，当存在时始终使用该密钥。有关完整的解决顺序，请参阅 [authentication precedence](https://code.claude.com/docs/zh-CN/authentication.md#authentication-precedence)。
-
-要改用您的订阅，请取消设置环境变量并从您的 shell 配置文件中删除它：
-
-> [tab] macOS/Linux
->
-> ```bash theme={null}
-> unset ANTHROPIC_API_KEY
-> claude
-> ```
-
-> [tab] Windows PowerShell
->
-> ```powershell theme={null}
-> Remove-Item Env:ANTHROPIC_API_KEY
-> claude
-> ```
-
-检查 `~/.zshrc`、`~/.bashrc` 或 `~/.profile` 中的 `export ANTHROPIC_API_KEY=...` 行并删除它们以使更改永久生效。在 Windows 上，检查您的 PowerShell 配置文件（位于 `$PROFILE`）和您的用户环境变量中的 `ANTHROPIC_API_KEY`。在 Claude Code 内运行 `/status` 以确认哪种身份验证方法处于活跃状态。
+API 拒绝了该请求，因为 Claude Code 发送的凭据属于一个已被禁用的组织。该凭据可能是覆盖您订阅登录的 API 密钥。要查找并替换它，请参阅错误参考中的 [This organization has been disabled](https://code.claude.com/docs/zh-CN/errors.md#this-organization-has-been-disabled)。
 
 ### OAuth 登录在 WSL2、SSH 或容器中失败
 
@@ -1236,19 +1259,30 @@ claude
 
 运行 `/login` 重新身份验证。如果这经常发生，检查您的系统时钟是否准确，因为令牌验证取决于正确的时间戳。
 
-一台机器上的并行会话共享已保存的登录并协调其续期，以便只有一个进程一次刷新令牌。有关在其中一个会话中重新登录后其他会话的行为，请参阅[未登录](https://code.claude.com/docs/zh-CN/errors.md#not-logged-in)。
+如果您反复看到 `Login expired`，请检查还有什么在使用您已保存的登录：
+
+* **复制的登录**：如果您将已保存的登录（例如 [`.credentials.json` 文件](https://code.claude.com/docs/zh-CN/authentication#credential-management)）复制到了另一台机器，请在每台机器上运行 `/login`，并且不要再次复制它。
+* **其他程序**：如果您运行了 Claude Code 以外可以使用您已保存登录的程序，例如显示您用量的工具，请退出该程序并运行 `/login`。如果不再被注销，请阻止该程序再次启动。
+
+一台机器上的并行会话共享已保存的登录并协调其续期，以便一次只有一个进程刷新令牌。有关在其中一个会话中重新登录后其他会话的行为，请参阅 [Not logged in](https://code.claude.com/docs/zh-CN/errors.md#not-logged-in)。
 
 在 v2.1.211 之前，从睡眠状态唤醒机器可能导致两个会话使用相同令牌续期，这会撤销已保存的登录并提示每个打开的会话立即再次登录。
 
 在 macOS 上，Claude Code 将凭据保存到登录 Keychain。当 Keychain 拒绝写入时，例如当它在 SSH 会话中被锁定或其密码与您的账户密码不同步时，Claude Code 改为将您的登录保存到纯文本 `~/.claude/.credentials.json` 文件。Console 登录创建 API 密钥会失败，直到 Keychain 再次可写。
 
-要使 Keychain 再次可写并将您的登录移回加密的 Keychain：
+要使 Keychain 再次可写并将您的登录移回加密的 Keychain，请按照以下步骤操作：
 
 **1. 检查 Keychain 访问**
 
-运行 `claude doctor` 检查 Keychain 访问。当 Keychain 拒绝写入时，报告列出以 `macOS Keychain is not writable` 开头的警告，后跟建议的修复。当报告未列出 Keychain 警告时，Keychain 可写，您可以跳到最后一步。
+在您运行 Claude Code 的 shell 中，运行 `claude doctor` 并查找以 `macOS Keychain is not writable` 开头的警告。报告显示的内容决定您的下一步：
+
+* **没有此类警告**：跳到最后一步
+* **警告中的修复说明为 `Unlocking the Keychain won't help`**：按照该修复操作。如果该 shell 处于沙箱中，请在沙箱外重新执行这些步骤，以将您的登录移回
+* **警告给出其他修复**：继续下一步
 
 **2. 解锁 Keychain**
+
+运行以下命令解锁登录 Keychain：
 
 ```bash theme={null}
 security unlock-keychain ~/Library/Keychains/login.keychain-db
@@ -1262,7 +1296,25 @@ security unlock-keychain ~/Library/Keychains/login.keychain-db
 
 **4. 注销并重新登录**
 
-一旦 Keychain 再次可写，Claude Code 在下次写入凭据时将凭据移回。要立即强制执行，请运行 `/logout` 然后 `/login`。注销会删除所有存储的凭据，包括纯文本文件的内容、已保存的 MCP 服务器登录和插件敏感值，因此预期之后需要重新授权 MCP 服务器和重新输入插件密钥。再次登录会将您的登录存储在 Keychain 中。
+> [!WARNING]
+>
+> 注销时，Claude Code 会从 Keychain 和纯文本文件中删除凭据，例如您的登录、已保存的 MCP 服务器登录和插件密钥。
+
+一旦 Keychain 再次可写，请运行 `/logout`，然后运行 `claude` 并再次登录，以将您的登录存储在 Keychain 中。之后，重新授权您的 MCP 服务器并重新输入插件密钥。
+
+#### 在网络主目录上登录失败
+
+当请求失败并显示 `API Error: 401`，且您的[配置目录](https://code.claude.com/docs/zh-CN/claude-directory.md)位于网络文件系统上时，请检查该文件系统或您在其上的配额是否已满。如果没有剩余空间，Claude Code 将无法把新的或续期的登录保存到纯文本 [`.credentials.json` 文件](https://code.claude.com/docs/zh-CN/authentication#credential-management)，而 `claude auth login` 仍可能打印 `Login successful.`
+
+**1. 在文件系统上腾出空间**
+
+删除存放 `~/.claude` 或您在 [`CLAUDE_CONFIG_DIR`](https://code.claude.com/docs/zh-CN/env-vars) 中设置的目录的文件系统上不再需要的文件。
+
+**2. 再次登录**
+
+在 Claude Code 输入框中运行 `/login`，或在您的 shell 中运行 `claude auth login`。
+
+在 v2.1.318 之前，当 Claude Code 在已满的网络文件系统上保存登录文件时，可能会用空文件替换仍然有效的已存储登录。之后的命令随后会报告 `Not logged in`。
 
 ### Bedrock、Agent Platform 或 Foundry 凭据未加载
 
@@ -1297,4 +1349,4 @@ az login
 1. 检查 [GitHub repository](https://github.com/anthropics/claude-code/issues) 以了解已知问题，或使用您的操作系统、您运行的安装命令和完整错误输出打开新问题
 2. 如果 `claude --version` 有效但其他内容有问题，运行 `claude doctor` 以获取自动诊断报告
 3. 如果您可以启动会话，在 Claude Code 内使用 `/feedback` 报告问题
-4. 如果问题与您的账户而非安装有关，例如登录循环、无法识别的订阅或被禁用的组织，请联系 Anthropic 支持：在 [claude.ai](https://claude.ai)（Console 用户：[platform.claude.com](https://platform.claude.com)）登录，点击左下角的您的首字母缩写，然后选择**获取帮助**。有关完整流程，请参阅 [How to get support](https://support.claude.com/en/articles/9015913-how-to-get-support)。
+4. 如果问题与您的账户而非安装有关，例如登录循环、无法识别的订阅或被禁用的组织，请联系 Anthropic 支持。有关具体步骤，请参阅 [How to get support](https://support.claude.com/en/articles/9015913-how-to-get-support)。

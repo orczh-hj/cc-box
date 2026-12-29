@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -6,7 +14,9 @@
 
 > 修复 Claude Code 中的高 CPU 或内存使用、挂起、自动压缩抖动和搜索问题，并找到其他问题的正确页面。
 
-本页涵盖 Claude Code 运行后的性能、稳定性和搜索问题。对于其他问题，请从与您遇到的问题相匹配的页面开始：
+本页涵盖 Claude Code 运行后的性能、稳定性和搜索问题。
+
+下表列出了涵盖其他问题的页面：
 
 | 症状 | 转到 |
 | :- | :- |
@@ -21,7 +31,7 @@
 | `API Error: 5xx`、`529 Overloaded`、`429`、请求验证错误 | [错误参考](https://code.claude.com/docs/zh-CN/errors.md) |
 | `model not found` 或 `you may not have access to it` | [错误参考](https://code.claude.com/docs/zh-CN/errors.md#theres-an-issue-with-the-selected-model) |
 | Claude 运行的命令失败，显示 `Disk full:`、`Disk quota used up:`、`Nearly out of inodes:`、`The command was not started:`、`Your disk quota is full`、`is full (ENOSPC)` 或 `Command output was lost` | [错误参考](https://code.claude.com/docs/zh-CN/errors.md#disk-quota-or-temp-filesystem-is-full) |
-| VS Code 扩展未连接或未检测到 Claude | [VS Code 集成](https://code.claude.com/docs/zh-CN/vs-code.md#fix-common-issues) |
+| VS Code 扩展未连接或未检测到 Claude | [VS Code 集成](https://code.claude.com/docs/zh-CN/vs-code-troubleshooting.md#fix-common-issues) |
 | VS Code 或 SDK 应用中出现 `Claude Code process exited with code 1` | [错误参考](https://code.claude.com/docs/zh-CN/errors.md#claude-code-process-exited-with-code-n) |
 | JetBrains 插件或 IDE 未检测到 | [JetBrains 集成](https://code.claude.com/docs/zh-CN/jetbrains.md#troubleshooting) |
 | 高 CPU 或内存、响应缓慢、挂起、搜索找不到文件 | [性能和稳定性](#performance-and-stability)下方 |
@@ -39,7 +49,7 @@ Claude Code 设计用于大多数开发环境，但在处理大型代码库时�
 1. 定期使用 `/compact` 以减少上下文大小。如果它返回 `Not enough messages to compact.`，则对话的轮次太少而无法总结；即使上下文已满，单个大粘贴填充它时也可能发生这种情况
 2. 在主要任务之间关闭并重启 Claude Code
 3. 考虑将大型构建目录添加到您的 `.gitignore` 文件
-4. 使用 [`claude --safe-mode`](https://code.claude.com/docs/zh-CN/cli-reference#cli-flags) 重启以检查插件、MCP 服务器或 hook 是否是源头。它禁用会话的所有自定义；如果使用量下降，请参阅[调试您的配置](https://code.claude.com/docs/zh-CN/debug-your-config.md#test-against-a-clean-configuration)以找出是哪一个
+4. 使用 [`claude --safe-mode`](https://code.claude.com/docs/zh-CN/cli-reference#cli-flags) 重启以检查插件、MCP 服务器或 hook 是否是源头。如果使用量下降，请参阅[调试您的配置](https://code.claude.com/docs/zh-CN/debug-your-config.md#test-against-a-clean-configuration)以找出是哪一个
 
 如果会话的堆内存超过 2.5GB，会出现严重内存使用警告。要释放内存，请重启 Claude Code 并运行 [`claude --continue`](https://code.claude.com/docs/zh-CN/cli-reference#cli-flags) 以在新进程中恢复对话。
 
@@ -66,16 +76,17 @@ Claude Code 设计用于大多数开发环境，但在处理大型代码库时�
 
 ### 自动压缩停止并出现抖动错误
 
-如果您看到 `Autocompact is thrashing: the context refilled to the limit...`，自动压缩成功，但文件或工具输出立即多次将上下文窗口重新填充到限制。Claude Code 停止重试以避免在没有取得进展的循环上浪费 API 调用。
+如果您看到 `Autocompact is thrashing: the context refilled to the limit...`，说明自动压缩成功，但上下文随即连续多次重新填充到限制。原因之一是大型文件或工具输出。
 
 要恢复：
 
 1. 要求 Claude 以较小的块读取超大文件，例如特定行范围或函数，而不是整个文件
 2. 运行 `/compact`，重点是删除大输出，例如 `/compact keep only the plan and the diff`
-3. 将大文件工作移到 [subagent](https://code.claude.com/docs/zh-CN/sub-agents.md)，以便它在单独的上下文窗口中运行
-4. 如果早期对话不再需要，运行 `/clear`
+3. 将大文件工作移到[子代理](https://code.claude.com/docs/zh-CN/sub-agents.md)，以便它在单独的上下文窗口中运行
+4. 在 Claude Code 输入框中运行 `/autocompact`。如果您看到 `auto (400k tokens)`，请运行 `/autocompact 1M` 以[将自动压缩窗口提高到 1M](https://code.claude.com/docs/zh-CN/model-config.md#compaction-near-400k-on-a-1m-model)，然后重新发送您的提示词
+5. 如果早期对话不再需要，运行 `/clear`
 
-如果在 `/clear` 之后错误再次出现，请运行 [`/context`](https://code.claude.com/docs/zh-CN/debug-your-config) 并将 `Messages` 行与其上方的行进行比较：
+如果在 `/clear` 之后错误再次出现，请运行 [`/context`](https://code.claude.com/docs/zh-CN/debug-your-config#see-what-loaded-into-context) 并将 `Messages` 行与其上方的行进行比较：
 
 * **`Messages` 是最大的行**：新对话中的文件或工具输出正在重新填满窗口，因此请再次执行步骤 1 到 3
 * **其他行加起来更大**：会话启动时加载的内容留下的工作空间太少，因此请[精简启动时加载的内容](https://code.claude.com/docs/zh-CN/errors.md#prompt-is-too-long)
@@ -87,7 +98,7 @@ Claude Code 设计用于大多数开发环境，但在处理大型代码库时�
 1. 按 Ctrl+C 尝试取消当前操作
 2. 如果无响应，您可能需要关闭终端并重新启动
 
-重新启动不会丢失您的对话。在同一目录中运行 `claude --resume` 以继续会话。
+在同一目录中运行 `claude --resume` 以继续会话。
 
 ### 编辑器集成终端中的文本乱码或损坏
 
@@ -121,9 +132,9 @@ echo $VTE_VERSION
 
 ### 复制的文本在 SSH 上无法到达您的本地剪贴板
 
-当 Claude Code 通过 SSH 在远程机器上运行时，它无法在您的本地机器上运行剪贴板工具。在 tmux 外，当您在[全屏渲染](https://code.claude.com/docs/zh-CN/fullscreen.md)中选择文本或运行 `/copy` 时，Claude Code 会将文本作为 OSC 52 转义序列发送到您的终端。您的终端决定是否将其放在您的剪贴板上。`/copy` 报告 `Copied to clipboard`，无论文本是否到达，在 tmux 外，选择通知读取 `sent N chars via OSC 52`。
+当 Claude Code 通过 SSH 在远程机器上运行时，它无法在您的本地机器上运行剪贴板工具。在 tmux 外，当您在[全屏渲染](https://code.claude.com/docs/zh-CN/fullscreen.md)中选择文本或运行 `/copy` 时，Claude Code 会将文本作为 OSC 52 转义序列发送到您的终端。您的终端决定是否将其放在您的剪贴板上。
 
-某些终端不对 OSC 52 进行操作。iTerm2 忽略它，直到您打开**Settings > General > Selection > Applications in terminal may access clipboard**，macOS Terminal.app 不支持它。
+某些终端不对 OSC 52 进行操作。iTerm2 忽略它，直到您打开**Settings > General > Selection > Applications in terminal may access clipboard**，macOS Terminal.app 不支持它。无论是 `/copy` 消息还是 `sent N chars via OSC 52` 通知，都不能确认文本已到达。
 
 要在没有 OSC 52 的情况下获取文本：
 
@@ -132,7 +143,9 @@ echo $VTE_VERSION
 
 ### 搜索和发现问题
 
-如果搜索工具、`@file` 提及、自定义代理或自定义 skills 找不到文件，捆绑的 `ripgrep` 二进制文件可能无法在您的系统上运行。安装您平台的 `ripgrep` 包并告诉 Claude Code 改用它：
+如果搜索工具或 `@file` 提及找不到文件，捆绑的 `ripgrep` 二进制文件可能无法在您的系统上运行。
+
+安装您平台的 `ripgrep` 包并告诉 Claude Code 改用它：
 
 > [tab] macOS
 >
@@ -152,7 +165,7 @@ echo $VTE_VERSION
 > apk add ripgrep
 > ```
 >
-> `ripgrep` 在 Alpine 的社区存储库中。如果 `apk` 报告包缺失，请参阅 [Alpine Linux 设置](https://code.claude.com/docs/zh-CN/setup.md#alpine-linux-and-musl-based-distributions)。
+> `ripgrep` 位于 Alpine 的 community 仓库中。
 
 > [tab] Arch
 >
@@ -166,7 +179,7 @@ echo $VTE_VERSION
 > winget install BurntSushi.ripgrep.MSVC
 > ```
 
-然后在您的 shell [环境](https://code.claude.com/docs/zh-CN/env-vars.md)中或在您的 [`settings.json`](https://code.claude.com/docs/zh-CN/settings-reference#all-settings) 的 `env` 块中将 `USE_BUILTIN_RIPGREP` 设置为 `0`：
+然后在您的 shell [环境](https://code.claude.com/docs/zh-CN/env-vars.md#set-variables-in-your-shell)中或在您的 [`settings.json`](https://code.claude.com/docs/zh-CN/settings-reference#env) 的 `env` 块中将 `USE_BUILTIN_RIPGREP` 设置为 `0`：
 
 ```json theme={null}
 {
@@ -180,11 +193,7 @@ echo $VTE_VERSION
 
 ### WSL 上的搜索速度缓慢或结果不完整
 
-在 WSL 上[跨文件系统工作](https://learn.microsoft.com/en-us/windows/wsl/filesystems)时的磁盘读取性能损失可能导致使用 Claude Code 在 WSL 上时搜索匹配数少于预期。搜索仍然有效，但返回的结果少于本机文件系统。
-
-> [!NOTE]
->
-> `claude doctor` 在这种情况下将搜索显示为正常。
+在 WSL 上[跨文件系统工作](https://learn.microsoft.com/en-us/windows/wsl/filesystems)时的磁盘读取性能损失可能导致使用 Claude Code 在 WSL 上时搜索匹配数少于预期。
 
 **解决方案：**
 
@@ -201,6 +210,6 @@ echo $VTE_VERSION
 1. 运行 `/doctor` 进行设置检查，运行 `/mcp` 检查 MCP 服务器状态
 2. 在 Claude Code 中使用 `/feedback` 命令直接向 Anthropic 报告问题
 3. 检查 [GitHub 存储库](https://github.com/anthropics/claude-code) 以了解已知问题
-4. 直接向 Claude 询问其功能和特性。Claude 可以内置访问其文档。
+4. 直接向 Claude 询问其功能和特性
 
-如有账户、账单或订阅问题，请改为联系 Anthropic 支持：登录 [claude.ai](https://claude.ai)（Console 用户：[platform.claude.com](https://platform.claude.com)），点击左下角的您的首字母缩写，然后选择**获取帮助**。请参阅[如何获取支持](https://support.claude.com/en/articles/9015913-how-to-get-support)了解完整流程，包括每个计划中谁可以联系人工代理。
+如有账户、计费或订阅问题，请改为联系 Anthropic 支持。请参阅[如何获取支持](https://support.claude.com/en/articles/9015913-how-to-get-support)了解具体步骤，以及每个套餐中谁可以联系人工客服。

@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -6,11 +14,11 @@
 
 > 在终端中安装 Claude Code，完成登录，并使用 CLI 探索您的代码库、进行第一次代码更改。
 
-本快速入门介绍终端中的 Claude Code：安装 CLI、在第一个会话中登录，以及在您自己的项目中使用它完成常见的开发任务。
-
 > [!NOTE]
 >
 > 默认配置下，Claude Code 需要能够访问 claude.ai 和 Anthropic API 等端点才能完成安装、登录和正常使用。在中国大陆的网络环境中，这些端点可能无法直接访问。开始前，请先确认所在网络能够连通这些服务。企业代理配置以及 Amazon Bedrock 等第三方提供商的网络要求，请参阅[网络配置](https://code.claude.com/docs/zh-CN/network-config.md#network-access-requirements)。
+
+本快速入门介绍终端中的 Claude Code：安装 CLI、在第一个会话中登录，以及在您自己的项目中使用它完成常见的开发任务。
 
 ## 开始前
 
@@ -25,23 +33,13 @@
 > 以下情况在其他页面中介绍：
 >
 > * **从未使用过终端**：请从[终端指南](https://code.claude.com/docs/zh-CN/terminal-guide)开始
-> * **希望在终端以外的地方使用 Claude Code**：Claude Code 也可在[网页](https://claude.ai/code)、[桌面应用](https://code.claude.com/docs/zh-CN/desktop.md)、[VS Code](https://code.claude.com/docs/zh-CN/vs-code.md) 和 [JetBrains IDE](https://code.claude.com/docs/zh-CN/jetbrains.md)、[Slack](https://code.claude.com/docs/zh-CN/slack.md) 中使用，以及通过 [GitHub Actions](https://code.claude.com/docs/zh-CN/github-actions.md) 和 [GitLab](https://code.claude.com/docs/zh-CN/gitlab-ci-cd.md) 在 CI/CD 中使用。查看[所有界面](https://code.claude.com/docs/zh-CN/overview.md#use-claude-code-everywhere)。
+> * **希望在终端以外的地方使用 Claude Code**：Claude Code 也可在[网页](https://claude.ai/code)、[桌面应用](https://code.claude.com/docs/zh-CN/desktop.md)、[VS Code](https://code.claude.com/docs/zh-CN/vs-code.md) 和 [JetBrains IDE](https://code.claude.com/docs/zh-CN/jetbrains.md) 中使用，以及通过 [GitHub Actions](https://code.claude.com/docs/zh-CN/github-actions.md) 和 [GitLab](https://code.claude.com/docs/zh-CN/gitlab-ci-cd.md) 在 CI/CD 中使用。查看[所有界面](https://code.claude.com/docs/zh-CN/overview.md#use-claude-code-everywhere)。
 
 ## 步骤 1：安装 Claude Code
 
 要安装 Claude Code，请打开终端并运行适用于您的系统的命令。如果您之前没有使用过终端，[终端指南](https://code.claude.com/docs/zh-CN/terminal-guide)会展示如何打开终端并粘贴命令。
 
-> [tab] CC-Box（推荐）
->
-> CC-Box 是一个开源的 Claude Code 多终端管理器，在原生终端体验之上提供多会话并行、跨会话状态总览和工作流辅助。安装 CC-Box 时可以自动为你安装 Claude Code CLI，无需手动运行安装命令。
->
-> 从 [ccbox.orczh.top](https://ccbox.orczh.top/) 下载安装包（支持 Windows 和 macOS），安装后在应用内完成 Claude Code 的安装即可开始使用。
->
-> > [!NOTE]
-> >
-> > CC-Box 是社区维护的第三方工具，与 Anthropic 无关。它直接运行 Claude Code CLI，输入行为与原生终端一致，可随时回到纯 CLI 使用。
-
-> [tab] 原生安装
+> [tab] 原生安装（推荐）
 >
 > **macOS、Linux、WSL：**
 >
@@ -123,11 +121,11 @@ claude
 您可以使用以下任一账户类型登录：
 
 * [Claude Pro、Max、Ultra、Team 或 Enterprise](https://claude.com/pricing?utm_source=claude_code\&utm_medium=docs\&utm_content=quickstart_login)（推荐）
-* [Claude Console](https://platform.claude.com/)（使用预付额度的 API 访问）。首次登录时，系统会在 Console 中自动创建一个"Claude Code"工作区，用于集中跟踪费用。
+* [Claude Console](https://platform.claude.com/)（使用预付额度的 API 访问）
 * [Amazon Bedrock、Google Cloud's Agent Platform 或 Microsoft Foundry](https://code.claude.com/docs/zh-CN/third-party-integrations.md)（企业云服务提供商）
 * 自托管的 [Claude apps gateway](https://code.claude.com/docs/zh-CN/claude-apps-gateway)（如果您的组织部署了该网关）：管理员会预先配置网关 URL，`/login` 将直接打开 **Cloud gateway** 界面，供您使用企业 SSO 登录
 
-登录后，您的凭据会被保存，无需再次登录。如需了解更多信息，请参阅[凭据管理](https://code.claude.com/docs/zh-CN/authentication.md#credential-management)。
+Claude Code 会保存您的登录信息。如需了解更多信息，请参阅[凭据管理](https://code.claude.com/docs/zh-CN/authentication.md#credential-management)。
 
 随后将显示 Claude Code 提示符，其上方会显示版本、当前模型和工作目录。输入 `/help` 查看可用命令，或输入 `/resume` 继续之前的对话。如需稍后切换账户或重新进行身份验证，请在运行中的会话内输入 `/login`。
 
@@ -271,7 +269,7 @@ review my changes and suggest improvements
 
 | 命令 | 功能 | 示例 |
 | - | - | - |
-| `/clear` | 清除对话历史 | `/clear` |
+| `/clear` | 开始新对话。可使用 `/resume` 恢复之前的对话。 | `/clear` |
 | `/help` | 显示可用命令 | `/help` |
 | `/exit` 或 Ctrl+D 两次 | 退出 Claude Code | `/exit` |
 

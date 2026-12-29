@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -20,7 +28,7 @@ Claude Agent SDK 为每次与 Claude 的交互提供详细的令牌使用信息�
 >
 > SDK 建模的一个计费规则是 [数据驻留定价](https://platform.claude.com/docs/en/about-claude/pricing#data-residency-pricing)。当响应的 `usage` 报告 `inference_geo: "us"` 时，SDK 将该响应令牌的列表价格乘以 1.1。网络搜索等按请求收费的费用不会被乘以该系数。需要 TypeScript Agent SDK v0.3.239 或更高版本，或 Python Agent SDK v0.2.144 或更高版本。
 >
-> 使用这些字段进行开发洞察和大致预算编制。对于权威计费，请使用 [使用情况和成本 API](https://platform.claude.com/docs/en/build-with-claude/usage-cost-api) 或 [Claude 控制台](https://platform.claude.com/usage) 中的使用情况页面。不要向最终用户计费或根据这些字段触发财务决策。
+> 使用这些字段进行开发洞察和大致预算编制。对于权威计费，请参阅 [管理组织的成本](https://code.claude.com/docs/zh-CN/costs.md#manage-costs-for-your-organization)。不要向最终用户计费或根据这些字段触发财务决策。
 
 ## 理解令牌使用情况
 
@@ -33,13 +41,15 @@ TypeScript 和 Python SDK 使用不同的字段名称公开相同的使用数据
 
 成本跟踪取决于理解 SDK 如何限定使用数据的范围：
 
-* **`query()` 调用：** SDK 的 `query()` 函数的一次调用。单个调用可以涉及多个步骤：Claude 响应、使用工具、获取结果并再次响应。每个调用在末尾产生一个 [`result`](https://code.claude.com/docs/zh-CN/agent-sdk/typescript#sdkresultmessage) 消息，除了在 [流式输入模式](https://code.claude.com/docs/zh-CN/agent-sdk/streaming-vs-single-mode.md) 中，其中一个 `query()` 调用承载多个用户轮次，每个轮次发出自己的 `result` 消息。
+* **`query()` 调用：** SDK 的 `query()` 函数的一次调用。单个调用可以涉及多个步骤：Claude 回复、使用工具、获取结果并再次回复。每个调用在末尾产生一个 [`result`](https://code.claude.com/docs/zh-CN/agent-sdk/typescript#sdkresultmessage) 消息，但在以下情况下会产生多个：
+  * 在[流式输入模式](https://code.claude.com/docs/zh-CN/agent-sdk/streaming-vs-single-mode.md)中，一个 `query()` 调用承载多个用户轮次，每个轮次发出自己的 `result` 消息。
+  * 在单消息输入模式中，最后一个轮次之后仍在运行的后台工作（例如后台命令或[子代理](https://code.claude.com/docs/zh-CN/agent-sdk/subagents.md)）可能会额外添加一个 `result` 消息。
 * **步骤：** `query()` 调用中的单个请求/响应周期。每个步骤产生具有令牌使用情况的助手消息。
 * **会话：** 由会话 ID 链接的一系列 `query()` 调用（通过 `resume` 选项）。已恢复调用的结果报告会话的整体支出，而不仅仅是该调用自己的支出。有关总计如何结转的信息，请参阅 [跨多个调用累积成本](#accumulate-costs-across-multiple-calls)。
 
 下图显示了单个 `query()` 调用的消息流，在每个步骤报告令牌使用情况，在末尾报告累积估计：
 
-![Diagram showing a query producing two steps of messages. Step 1 has four assistant messages sharing the same ID and usage (count once), Step 2 has one assistant message with a new ID, and the final result message shows the estimated total\_cost\_usd.](https://mintcdn.com/claude-code/ikqp3_70mqIahteV/images/agent-sdk/message-usage-flow.svg?fit=max\&auto=format\&n=ikqp3_70mqIahteV\&q=85\&s=68497aee338e01cc745323af7aea378e)
+![此图表显示一次查询产生两个步骤的消息。步骤 1 有四条共享相同 ID 和使用情况的助手消息（只计算一次），步骤 2 有一条带新 ID 的助手消息，最终结果消息显示估计的 total\_cost\_usd。](https://mintcdn.com/claude-code/gL7ZNMqlDOLl_1GR/images/agent-sdk/message-usage-flow.svg?fit=max\&auto=format\&n=gL7ZNMqlDOLl_1GR\&q=85\&s=e2f05de043872c7b2392ccb4992cf090)
 
 **1. 每个步骤产生助手消息**
 
@@ -47,7 +57,7 @@ TypeScript 和 Python SDK 使用不同的字段名称公开相同的使用数据
 
 **2. 结果消息提供累积估计**
 
-当 `query()` 调用完成时，SDK 发出一个结果消息，其中包含 `total_cost_usd` 和累积 `usage`，在 TypeScript 中类型为 [`SDKResultMessage`](https://code.claude.com/docs/zh-CN/agent-sdk/typescript#sdkresultmessage)，在 Python 中类型为 [`ResultMessage`](https://code.claude.com/docs/zh-CN/agent-sdk/python#resultmessage)。如果您只需要估计的总计，您可以忽略按步骤的使用情况并读取此单个值。
+Agent 循环以一个包含 `total_cost_usd` 的结果消息结束，该消息在 TypeScript 中类型为 [`SDKResultMessage`](https://code.claude.com/docs/zh-CN/agent-sdk/typescript#sdkresultmessage)，在 Python 中类型为 [`ResultMessage`](https://code.claude.com/docs/zh-CN/agent-sdk/python#resultmessage)。如果您只需要估计的总计，可以忽略按步骤的使用情况，并读取最后一个非零的 `total_cost_usd` 值。
 
 如果您进行多个独立的 `query()` 调用，每个结果仅反映该单个调用的成本。恢复会话的调用也计算会话的早期支出。
 
@@ -76,8 +86,9 @@ TypeScript 和 Python SDK 使用不同的字段名称公开相同的使用数据
 
 ## 获取查询的总成本
 
-结果消息在 TypeScript 中被类型化为 [`SDKResultMessage`](https://code.claude.com/docs/zh-CN/agent-sdk/typescript#sdkresultmessage)，在 Python 中被类型化为 [`ResultMessage`](https://code.claude.com/docs/zh-CN/agent-sdk/python#resultmessage)，标记了 `query()` 调用的代理循环的结束。它包含 `total_cost_usd`，即该调用中所有步骤的累积估计成本。恢复会话的调用也会计算会话的早期支出。读取该值时适用两个注意事项：
+结果消息在 TypeScript 中被类型化为 [`SDKResultMessage`](https://code.claude.com/docs/zh-CN/agent-sdk/typescript#sdkresultmessage)，在 Python 中被类型化为 [`ResultMessage`](https://code.claude.com/docs/zh-CN/agent-sdk/python#resultmessage)，它包含 `total_cost_usd`，即 `query()` 调用截至目前所有步骤的估计成本。恢复会话的调用也会计算会话的早期支出。读取该值时适用以下注意事项：
 
+* 一次调用可能产生[多个结果](#understand-token-usage)，每个结果都带有该调用的累计总额，因此请读取最后一个非零值。
 * 在 Python 中，该字段被类型化为可选的，因此在读取之前请检查它不是 `None`。
 * 成功和错误结果都包含它，尽管 [会话崩溃](#recover-totals-after-a-session-crash) 的最终结果可能会将其设为零。
 
@@ -91,9 +102,14 @@ TypeScript 和 Python SDK 使用不同的字段名称公开相同的使用数据
 | `total_cost_usd` | 已包含。计算子代理请求以及顶级循环 |
 | `modelUsage` / `model_usage` | 已包含。计算子代理请求以及顶级循环，按模型分解 |
 
-在 [单消息输入模式](https://code.claude.com/docs/zh-CN/agent-sdk/streaming-vs-single-mode.md#single-message-input) 中，当后台子代理在最后一轮结束时仍在运行时，Claude Code 会等待它们，直到 [退出时的后台任务](https://code.claude.com/docs/zh-CN/headless.md#background-tasks-at-exit) 中描述的上限，然后再发出结果。结果的 `total_cost_usd`、`duration_api_ms` 和 `modelUsage`，或在 Python 中的 `model_usage`，包括在该等待期间完成的工作。
+在 [单消息输入模式](https://code.claude.com/docs/zh-CN/agent-sdk/streaming-vs-single-mode.md#choose-single-shot-or-streaming-input) 中，Claude Code 会等待在最后一轮结束时仍在运行的后台子代理。
 
-以下示例遍历来自 `query()` 调用的消息流，并在 `result` 消息到达时打印总成本：
+最后一条 `result` 消息包含的内容取决于该等待如何结束：
+
+* **子代理完成**：`total_cost_usd`、`duration_api_ms` 和 `modelUsage`（在 Python 中为 `model_usage`）包括它们的工作。
+* **Claude Code 先停止它们，例如在达到[等待上限](https://code.claude.com/docs/zh-CN/headless.md#background-tasks-at-exit)时**：相同字段可能会遗漏它们在最后一轮之后的支出。
+
+以下示例在单消息输入模式下遍历来自 `query()` 调用的消息流，并在每次 `result` 消息到达时打印累计成本总额：
 
 ```typescript TypeScript theme={null}
 import { query } from "@anthropic-ai/claude-agent-sdk";
@@ -101,14 +117,14 @@ import { query } from "@anthropic-ai/claude-agent-sdk";
 try {
   for await (const message of query({ prompt: "Summarize this project" })) {
     if (message.type === "result") {
-      console.log(`Total cost: $${message.total_cost_usd}`);
+      console.log(`Running total: $${message.total_cost_usd}`);
     }
   }
 } catch (error) {
-  // A single-shot query() throws after yielding an error result. If the
-  // failure was an error result, it still carried total_cost_usd and the
-  // branch above has already run; connection or process failures yield
-  // no result message.
+  // 单次 query() 在产生错误结果后会抛出异常。如果
+  // 失败是错误结果，它仍然带有 total_cost_usd，且
+  // 上面的分支已经运行；连接或进程失败不会产生
+  // 结果消息。
   console.error(`Session ended with an error: ${error}`);
 }
 ```
@@ -122,11 +138,11 @@ async def main():
     try:
         async for message in query(prompt="Summarize this project"):
             if isinstance(message, ResultMessage):
-                print(f"Total cost: ${message.total_cost_usd or 0}")
+                print(f"Running total: ${message.total_cost_usd or 0}")
     except Exception as error:
-        # A single-shot query() raises after yielding an error result. If the
-        # failure was an error result, the branch above has already run;
-        # connection or process failures yield no result message.
+        # 单次 query() 在产生错误结果后会引发异常。如果
+        # 失败是错误结果，上面的分支已经运行；
+        # 连接或进程失败不会产生结果消息。
         print(f"Session ended with an error: {error}")
 
 
@@ -147,7 +163,7 @@ asyncio.run(main())
 >
 > 去重后的每步值对于输入和缓存令牌是准确的。每步 `output_tokens` 是一个占位符，因此请 [从结果消息中读取输出令牌](#read-output-tokens-from-the-result-message)。
 
-以下示例累积所有步骤中的输入令牌，仅计数一次每个唯一的主循环消息 ID 并跳过子代理消息，并从结果消息中读取输出总数，该消息涵盖主循环：
+以下示例累积所有步骤中的输入 token。它对每个唯一的主循环消息 ID 仅计数一次，并跳过子代理消息。它还会累加每条结果消息中的输出总数，该总数涵盖该结果所在轮次的主循环：
 
 ```typescript theme={null}
 import { query } from "@anthropic-ai/claude-agent-sdk";
@@ -161,21 +177,21 @@ try {
     if (message.type === "assistant" && !message.parent_tool_use_id) {
       const msgId = message.message.id;
 
-      // Parallel tool calls share the same ID, only count once
+      // 并行工具调用共享相同的 ID，只计数一次
       if (!seenIds.has(msgId)) {
         seenIds.add(msgId);
         totalInputTokens += message.message.usage.input_tokens;
       }
     }
     if (message.type === "result") {
-      // Per-step output_tokens is a placeholder; the result message
-      // carries the accumulated output total.
-      resultOutputTokens = message.usage.output_tokens;
+      // 每步 output_tokens 是一个占位符；每条结果消息
+      // 携带其所在轮次的输出总数，且一次调用可能产生多条结果消息。
+      resultOutputTokens += message.usage.output_tokens;
     }
   }
 } catch (error) {
-  // A single-shot query() throws after yielding an error result, so the
-  // input total below still reflects the steps that ran before the failure.
+  // 单次 query() 在产出错误结果后会抛出异常，因此下面的
+  // 输入总数仍反映失败前已运行的步骤。
   console.error(`Session ended with an error: ${error}`);
 }
 
@@ -208,9 +224,9 @@ try {
     }
   }
 } catch (error) {
-  // A single-shot query() throws after yielding an error result. If the
-  // failure was an error result, the per-model breakdown above has already
-  // printed; connection or process failures yield no result message.
+  // 单次 query() 在产出错误结果后会抛出异常。如果
+  // 失败是一个错误结果，上面的按模型细分已经
+  // 打印出来；连接或进程故障不会产生结果消息。
   console.error(`Session ended with an error: ${error}`);
 }
 ```
@@ -219,19 +235,19 @@ try {
 
 每个 `query()` 调用都会在其结果中返回 `total_cost_usd`。如何组合这些值取决于调用是否共享一个会话：
 
-* **独立调用，没有 `resume` 或 `continue` 选项**：每个结果仅涵盖其自己的调用，因此您需要自己添加总计，如下面的示例所做的那样。
-* **恢复同一会话的调用**：Claude Code 在进程正常退出时将会话的总计保存到其[记录](https://code.claude.com/docs/zh-CN/sessions.md#where-transcripts-are-stored)，并在稍后的调用恢复或分叉会话时恢复它们。每个结果已经包括会话的早期支出。读取会话的最新结果以获得会话总计；对结果求和会重复计算恢复的支出。在 v2.1.277 之前，通过 SDK 或 `claude -p` 恢复的会话将其总计从零开始，因此每个调用的结果仅涵盖该调用。
+* **独立调用，没有 `resume` 或 `continue` 选项**：每个调用的结果仅涵盖该调用本身，因此您需要自己将每个调用的最后一个总计相加，如下面的示例所做的那样。
+* **恢复同一会话的调用**：Claude Code 在进程正常退出时将会话的总计保存到其[会话记录](https://code.claude.com/docs/zh-CN/sessions.md#where-transcripts-are-stored)，并在稍后的调用恢复或分叉会话时恢复它们。每个结果已经包括会话的早期支出。读取会话的最新结果以获得会话总计；对结果求和会重复计算恢复的支出。在 v2.1.277 之前，通过 SDK 或 `claude -p` 恢复的会话将其总计从零开始，因此每个调用的结果仅涵盖该调用。
 
 无论哪种情况，合并后的数值仍然是[客户端估算值](#estimates-not-billing)。
 
 在流式输入模式下，按照[在流式输入模式下跟踪成本](#track-costs-in-streaming-input-mode)中的说明读取每个调用的总计。对于以崩溃结束的调用，请参阅[在会话崩溃后恢复总计](#recover-totals-after-a-session-crash)。
 
-以下示例按顺序运行两个 `query()` 调用，将每个调用的 `total_cost_usd` 添加到运行总计中，并打印每个调用和合并的成本：
+以下示例按顺序运行两个 `query()` 调用，将每个调用的最后一个 `total_cost_usd` 添加到运行总计中，并打印每个调用和合并的成本：
 
 ```typescript TypeScript theme={null}
 import { query } from "@anthropic-ai/claude-agent-sdk";
 
-// Track cumulative cost across multiple query() calls
+// 跟踪多个 query() 调用的累积成本
 let totalSpend = 0;
 
 const prompts = [
@@ -240,20 +256,25 @@ const prompts = [
 ];
 
 for (const prompt of prompts) {
+  // 一个调用可能产生多个结果，每个结果上的 total_cost_usd 都是
+  // 该调用的累计总计。保留最后一个而不是将它们相加，并
+  // 跳过因崩溃而归零的结果。
+  let callCost = 0;
   try {
     for await (const message of query({ prompt })) {
-      if (message.type === "result") {
-        totalSpend += message.total_cost_usd;
-        console.log(`This call: $${message.total_cost_usd}`);
+      if (message.type === "result" && message.total_cost_usd > 0) {
+        callCost = message.total_cost_usd;
       }
     }
   } catch (error) {
-    // A single-shot query() throws after yielding an error result. If the
-    // failure was an error result, this call's cost was already counted;
-    // connection or process failures yield no result message. Continue
-    // with the next prompt.
+    // 单次 query() 在产生错误结果后会抛出异常。如果
+    // 失败是错误结果，其成本已包含在 callCost 中；
+    // 连接或进程故障不会产生结果消息。继续
+    // 处理下一个提示词。
     console.error(`Call failed: ${error}`);
   }
+  totalSpend += callCost;
+  console.log(`This call: $${callCost}`);
 }
 
 console.log(`Total spend: $${totalSpend.toFixed(4)}`);
@@ -265,7 +286,7 @@ import asyncio
 
 
 async def main():
-    # Track cumulative cost across multiple query() calls
+    # 跟踪多个 query() 调用的累积成本
     total_spend = 0.0
 
     prompts = [
@@ -274,18 +295,22 @@ async def main():
     ]
 
     for prompt in prompts:
+        # 一个调用可能产生多个结果，每个结果上的 total_cost_usd 都是
+        # 该调用的累计总计。保留最后一个而不是将它们相加，
+        # 并跳过因崩溃而归零的结果。
+        call_cost = 0.0
         try:
             async for message in query(prompt=prompt):
-                if isinstance(message, ResultMessage):
-                    cost = message.total_cost_usd or 0
-                    total_spend += cost
-                    print(f"This call: ${cost}")
+                if isinstance(message, ResultMessage) and message.total_cost_usd:
+                    call_cost = message.total_cost_usd
         except Exception as error:
-            # A single-shot query() raises after yielding an error result. If
-            # the failure was an error result, this call's cost was already
-            # counted; connection or process failures yield no result message.
-            # Continue with the next prompt.
+            # 单次 query() 在产生错误结果后会引发异常。如果
+            # 失败是错误结果，其成本已包含在 call_cost 中；
+            # 连接或进程故障不会产生结果消息。
+            # 继续处理下一个提示词。
             print(f"Call failed: {error}")
+        total_spend += call_cost
+        print(f"This call: ${call_cost}")
 
     print(f"Total spend: ${total_spend:.4f}")
 
@@ -301,15 +326,13 @@ asyncio.run(main())
 
 Claude Code 从 API 在响应开始时报告的使用情况构建每条助手消息，因此消息的 `output_tokens` 仅是 API 在 `message_start` 时报告的计数，在生成响应之前。一个 API 响应可以产生多条助手消息，每条消息都携带相同的占位符。
 
-API 在响应结束时报告真实输出计数，Claude Code 将其添加到结果消息中。从结果的 `usage` 中读取输出令牌，或从 `modelUsage` 中读取以获得按模型的细分。
-
-要在流式传输响应时观察输出计数的增长，请设置 `includePartialMessages`，或在 Python 中设置 `include_partial_messages`，并从每个 `message_delta` 流事件中读取 `usage`，在 TypeScript 中类型为 [`SDKPartialAssistantMessage`](https://code.claude.com/docs/zh-CN/agent-sdk/typescript#sdkpartialassistantmessage)，在 Python 中为 [`StreamEvent`](https://code.claude.com/docs/zh-CN/agent-sdk/python#streamevent)。
+API 在响应结束时报告真实输出计数，Claude Code 将其添加到结果消息中。要获取一次调用的主循环输出 token，请将其所有结果中的 `usage.output_tokens` 相加，因为每个结果仅涵盖其自身的轮次。要获得包含子代理的按模型细分，请读取 `modelUsage`（在 Python 中为 `model_usage`），它与 `total_cost_usd` 一样是运行总计。
 
 ### 跟踪失败对话的成本
 
 成功和错误结果消息都包括 `usage` 和 `total_cost_usd`；在 Python 中两个字段都是可选类型，因此在读取之前检查它们不是 `None`。
 
-如果对话中途失败，您仍然消耗了到失败点为止的令牌。从每条结果消息中读取成本数据，无论其 `subtype` 是 `success` 还是错误子类型之一。在某些错误结果上，`usage` 报告的值少于调用花费的值：
+如果对话中途失败，您仍然消耗了到失败点为止的 token。除了 `success` 结果之外，还要从带有错误 `subtype` 的结果中读取成本数据。在某些错误结果上，`usage` 报告的值少于调用花费的值：
 
 * **`error_during_execution` 在 [会话崩溃后](#recover-totals-after-a-session-crash)**：每个成本字段可能都被清零。
 * **`error_max_budget_usd`**：`usage` 省略了超出预算的响应，而 `total_cost_usd` 和 `modelUsage` 包括它。
@@ -318,15 +341,14 @@ API 在响应结束时报告真实输出计数，Claude Code 将其添加到结�
 
 ### 会话崩溃后恢复总计
 
-当 Claude Code 进程崩溃时，它会发出最终的 `error_during_execution` 结果并退出，在单次和流式输入模式中都是如此。该结果可能携带清零的 `usage`、`total_cost_usd` 和 `modelUsage`，因此从崩溃前到达的内容恢复调用的总计。步骤 1 在存在较早结果时恢复完整总计；步骤 2 中的回退仅恢复主循环的输入和缓存令牌。
+当 Claude Code 进程崩溃时，调用结束时要么没有最终结果，要么带有一个可能携带清零的 `usage`、`total_cost_usd` 和 `modelUsage` 的 `error_during_execution` 结果。请从崩溃前到达的内容中尽可能恢复。
 
-1. 使用崩溃前的转换结果。在流式输入模式中，它保存 [在流式输入模式下跟踪成本](#track-costs-in-streaming-input-mode) 中描述的运行总计。当该结果无法帮助您时，改为转到步骤 2：
-   * 调用是单次的，因此不存在较早的结果。
-   * 崩溃发生在第一个转换上。
-   * 崩溃前的转换是 `/clear` 本身，因此其结果仅涵盖重置。
+1. 使用崩溃前那一轮的结果。在流式输入模式中，它保存 [在流式输入模式下跟踪成本](#track-costs-in-streaming-input-mode) 中描述的运行总计。当该结果无法帮助您时，改为转到步骤 2：
+   * 崩溃前没有收到任何结果。
+   * 崩溃前的那一轮是 `/clear` 本身，因此其结果仅涵盖重置。
 2. 改为对助手消息上的 `usage` 求和，每个 API 响应计数一次，如 [跟踪每步使用情况](#track-per-step-usage) 示例所示。在单次模式中，对所有消息求和；在流式输入模式中，对最后一个结果之后到达的消息求和。这给您主循环的输入和缓存令牌。子代理使用情况无法通过这种方式恢复，输出令牌或美元成本也无法恢复，因为 [每步 `output_tokens` 是占位符](#read-output-tokens-from-the-result-message)。
 
-### 跟踪缓存令牌
+### 跟踪缓存 token
 
 Agent SDK 自动使用 [prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) 来减少重复内容的成本。您无需自己配置缓存。使用对象包括两个额外的字段用于缓存跟踪：
 
@@ -337,9 +359,9 @@ Agent SDK 自动使用 [prompt caching](https://platform.claude.com/docs/en/buil
 
 ### 将 prompt cache TTL 扩展到一小时
 
-您自己的转换落在 [主对话 TTL 存储桶](https://code.claude.com/docs/zh-CN/prompt-caching.md#which-ttl-each-request-gets) 中，与 Claude Code 与它们内联运行的助手一起。Claude Code 在该对话之外进行的请求，例如 [子代理](https://code.claude.com/docs/zh-CN/agent-sdk/subagents.md)，有 [单独的 TTL 控制](https://code.claude.com/docs/zh-CN/prompt-caching.md#choose-the-ttl-yourself)。
+您自己的轮次落在 [主对话 TTL 存储桶](https://code.claude.com/docs/zh-CN/prompt-caching.md#which-ttl-each-request-gets) 中，与 Claude Code 与它们内联运行的助手一起。Claude Code 在该对话之外进行的请求，例如 [子代理](https://code.claude.com/docs/zh-CN/agent-sdk/subagents.md)，有 [单独的 TTL 控制](https://code.claude.com/docs/zh-CN/prompt-caching.md#choose-the-ttl-yourself)。
 
-当您使用 API 密钥进行身份验证或在 Amazon Bedrock、Google Cloud 的 Agent Platform、Microsoft Foundry 或 [AWS 上的 Claude Platform](https://code.claude.com/docs/zh-CN/claude-platform-on-aws.md) 上运行时，您自己的转换的缓存条目默认使用 5 分钟 TTL。如果您的工作负载针对相同的系统提示和上下文运行许多短会话，且会话之间的间隔超过 5 分钟，缓存会在会话之间过期，每个新会话都需要支付完整的输入价格。
+当您使用 API 密钥进行身份验证或在 Amazon Bedrock、Google Cloud 的 Agent Platform、Microsoft Foundry 或 [Claude Platform on AWS](https://code.claude.com/docs/zh-CN/claude-platform-on-aws.md) 上运行时，您自己的轮次的缓存条目默认使用 5 分钟 TTL。如果您的工作负载针对相同的系统提示和上下文运行许多短会话，且会话之间的间隔超过 5 分钟，缓存会在会话之间过期，每个新会话都需要支付完整的输入价格。
 
 要请求缓存写入的 1 小时 TTL，请设置 [`ENABLE_PROMPT_CACHING_1H`](https://code.claude.com/docs/zh-CN/env-vars) 环境变量。您可以在 shell 或容器环境中导出它，或通过 `options.env` 传递它。
 
@@ -381,7 +403,7 @@ for await (const message of query({ prompt: "Summarize this project", options })
 }
 ```
 
-具有 1 小时 TTL 的缓存写入按比 5 分钟写入更高的费率计费，因此启用此功能会用更高的写入成本换取更多缓存读取。有关详细信息，请参阅 [prompt caching 定价](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)。在您计划内包含的使用范围内的 Claude 订阅上，您可以在自己的转换上获得 1 小时 TTL，以及在 Claude Code 在其旁边进行的某些助手请求上，无需设置此变量，一旦您开始使用 [使用额度](https://support.claude.com/en/articles/12429409-extra-usage-for-paid-claude-plans)，Claude Code 会将这些转换降低到 5 分钟 TTL。
+具有 1 小时 TTL 的缓存写入按比 5 分钟写入更高的费率计费，因此启用此功能会用更高的写入成本换取更多缓存读取。有关详细信息，请参阅 [prompt caching 定价](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)。在您计划内包含的使用范围内的 Claude 订阅上，您可以在自己的轮次上获得 1 小时 TTL，以及在 Claude Code 在其旁边进行的某些助手请求上，无需设置此变量，一旦您开始使用 [使用额度](https://support.claude.com/en/articles/12429409-extra-usage-for-paid-claude-plans)，Claude Code 会将这些轮次降低到 5 分钟 TTL。
 
 `ENABLE_PROMPT_CACHING_1H` 要求在两个存储桶中的每个请求上使用 1 小时 TTL。要为每个存储桶分别选择 TTL，请改用这些控制。每个接受 `5m` 或 `1h` 并优先于 `ENABLE_PROMPT_CACHING_1H`：
 

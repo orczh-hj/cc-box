@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -39,7 +47,7 @@ Claude Code GitHub Action 支持三个提供商，下面的设置步骤仅在云
 
 **1. 选择 GitHub 身份**
 
-Claude Code GitHub Action 通过 GitHub 身份推送提交和发布评论。[快速设置](https://code.claude.com/docs/zh-CN/github-actions.md#quick-setup) 为此安装了官方 Claude GitHub App。使用云提供商时，您可以自己选择身份：
+Claude Code GitHub Action 通过 GitHub 身份推送提交和发布评论。使用云提供商时，您可以自己选择身份：
 
 * **官方 [Claude GitHub App](https://github.com/apps/claude)**: 在存储库上安装它，或如果已经安装，请跳到下一步
 * **自定义 GitHub App**: 当您只想要 Claude Code GitHub Action 使用的三个权限而不是[官方应用的完整权限集](https://code.claude.com/docs/zh-CN/github-actions.md#github-app-permissions)时，创建您自己的应用
@@ -71,11 +79,11 @@ Claude Code GitHub Action 通过 GitHub 身份推送提交和发布评论。[快
 
 > [tab] Google Cloud 的 Agent Platform
 >
-> 在您的 Google Cloud 项目中创建联合资源，遵循 [Workload Identity Federation 文档](https://cloud.google.com/iam/docs/workload-identity-federation)：
+> 在专用于 Claude Code 的 Google Cloud 项目中设置信任配置，遵循 [Workload Identity Federation 文档](https://cloud.google.com/iam/docs/workload-identity-federation)：
 >
-> * 启用三个 API：IAM Credentials、Security Token Service (STS) 和 Agent Platform API，其服务名称为 `aiplatform.googleapis.com`
+> * 启用 IAM、Resource Manager、Service Account Credentials、Security Token Service 和 [Agent Platform](https://code.claude.com/docs/zh-CN/google-vertex-ai.md#1-enable-agent-platform-api) API。然后在该项目中[请求模型访问权限](https://code.claude.com/docs/zh-CN/google-vertex-ai.md#2-request-model-access)。
 > * 创建一个 Workload Identity Pool，其中包含一个 GitHub OIDC 提供商，其颁发者为 `https://token.actions.githubusercontent.com`，并添加一个属性条件，将池限制在您的存储库
-> * 创建一个仅具有 `Vertex AI User` 角色（即 `roles/aiplatform.user`）的专用服务账户，并允许池模拟它
+> * 创建一个专用服务账户，为其分配仅具有 `aiplatform.endpoints.predict` 权限的[自定义角色](https://code.claude.com/docs/zh-CN/google-vertex-ai.md#iam-configuration)，并允许池模拟它
 >
 > 记下提供商的完整资源名称和服务账户的电子邮件地址。您将在下一步中将它们添加为密钥。
 
@@ -83,8 +91,8 @@ Claude Code GitHub Action 通过 GitHub 身份推送提交和发布评论。[快
 >
 > 创建一个 Microsoft Entra 应用程序，其中包含您的存储库的联合凭证，遵循 [Microsoft 的 GitHub Actions 身份验证指南](https://learn.microsoft.com/en-us/azure/developer/github/connect-from-azure-openid-connect)：
 >
-> * 注册一个 Microsoft Entra 应用程序，并添加一个联合身份凭证，该凭证信任 GitHub 向您的存储库颁发的令牌。用户分配的托管身份可以代替应用程序。两者都有您在下面记下的客户端 ID
-> * 在您的 Foundry 资源上为应用程序分配 `Azure AI User` 角色。有关更窄的自定义角色，请参阅 [Azure RBAC 配置](https://code.claude.com/docs/zh-CN/microsoft-foundry.md#azure-rbac-configuration)
+> * 注册一个 Microsoft Entra 应用程序，并添加一个联合身份凭据，该凭据信任 GitHub 向您的仓库颁发的令牌。用户分配的托管身份可以代替应用程序。两者都有您在下面记下的客户端 ID
+> * 在您的 Foundry 资源上为应用程序分配 `Foundry User` 角色。有关另一个内置角色和自定义角色，请参阅 [Azure RBAC 配置](https://code.claude.com/docs/zh-CN/microsoft-foundry.md#azure-rbac-configuration)
 >
 > 记下应用程序的客户端 ID、您的租户 ID 和您的订阅 ID。您将在下一步中将它们添加为密钥。
 
@@ -285,7 +293,7 @@ Claude Code GitHub Action 通过 GitHub 身份推送提交和发布评论。[快
 >
 > > [!TIP]
 > >
-> > 使用与您的 Foundry 资源中的 Claude 部署相匹配的模型 ID。有关模型配置和版本固定，请参阅 [Microsoft Foundry 上的 Claude Code](https://code.claude.com/docs/zh-CN/microsoft-foundry.md)。
+> > 使用与您的 Foundry 资源中的 Claude 部署相匹配的模型 ID。有关模型配置和版本固定，请参阅 [Microsoft Foundry 上的 Claude Code](https://code.claude.com/docs/zh-CN/microsoft-foundry.md#4-pin-model-versions)。
 
 对于任何提供商，您可以通过将 `--max-turns` 添加到 `claude_args` 来限制运行长度和成本。请参阅 [管理成本](https://code.claude.com/docs/zh-CN/github-actions.md#manage-costs)。
 

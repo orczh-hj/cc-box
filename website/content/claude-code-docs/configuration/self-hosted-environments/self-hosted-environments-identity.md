@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -8,11 +16,15 @@
 
 > [!NOTE]
 >
-> 自托管环境在 Team 和 Enterprise 计划上处于公开测试阶段；[所有者](https://code.claude.com/docs/zh-CN/cloud-environments.md#organization-shared-environments)可以通过在[**云环境**管理页面](https://claude.ai/admin-settings/cloud-environments)上打开**允许自托管环境**来启用它们。本页面涵盖会话身份验证；有关设置，请参阅[快速入门](https://code.claude.com/docs/zh-CN/self-hosted-environments-quickstart.md)，有关舰队配方，请参阅[部署到生产](https://code.claude.com/docs/zh-CN/self-hosted-environments-deploy.md)。
+> 自托管环境在 Team 和 Enterprise 套餐上处于公开测试阶段；[Owner](https://code.claude.com/docs/zh-CN/cloud-environments.md#organization-shared-environments) 可以通过在 [**Cloud environments** 管理页面](https://claude.ai/admin-settings/cloud-environments)上打开 **Allow self-hosted environments** 来启用它们。本页面介绍如何验证会话身份；有关设置，请参阅[快速入门](https://code.claude.com/docs/zh-CN/self-hosted-environments-quickstart.md)，有关机群部署方案，请参阅[部署到生产](https://code.claude.com/docs/zh-CN/self-hosted-environments-deploy.md)。
 
 [自托管环境](https://code.claude.com/docs/zh-CN/self-hosted-environments)让 Claude Code [云会话](https://code.claude.com/docs/zh-CN/claude-code-on-the-web.md)在您运营的基础设施上运行，而不是在 Anthropic 的基础设施上运行。由于会话在您的网络内运行，Claude 可以直接调用您的内部服务。这些服务需要一种方式来确认请求来自您环境中的 Claude Code 会话，并识别创建该会话的用户或服务身份。
 
 自托管环境中的每个会话都会在 `CLAUDE_CODE_SESSION_ACCESS_TOKEN` 环境变量中收到一个签名的 JSON Web Token (JWT)。会话像任何持有者凭证一样呈现令牌；例如，Claude 运行的脚本可以使用 `curl -H "Authorization: Bearer $CLAUDE_CODE_SESSION_ACCESS_TOKEN"` 调用您的服务。Anthropic 对令牌进行签名，并在公开 JWKS 端点发布验证密钥。您的服务获取这些密钥，验证签名，并读取声明以决定授予什么访问权限。
+
+> [!NOTE]
+>
+> 默认情况下，位于[自托管 Agent Proxy](https://code.claude.com/docs/zh-CN/self-hosted-agent-proxy) 之后的会话获得的令牌只能通过该代理使用，因此您的服务无法验证它。要验证会话令牌，请[直接注册 runner](https://code.claude.com/docs/zh-CN/self-hosted-agent-proxy-deploy.md#register-a-runner-directly-with-anthropic)。
 
 ## 会话令牌
 
@@ -27,7 +39,7 @@
 
 对您的服务的两个后果：
 
-* 根据您的环境 ID（在[**云环境**管理页面](https://claude.ai/admin-settings/cloud-environments)上与您的环境一起显示的 `ccpool_...` 值）验证 `aud` 声明，以拒绝发布给任何其他组织环境的令牌。
+* 根据您的环境 ID（在[**Cloud environments**管理页面](https://claude.ai/admin-settings/cloud-environments)上与您的环境一起显示的 `ccpool_...` 值）验证 `aud` 声明，以拒绝签发给任何其他组织的环境的令牌。
 * 将从令牌派生的凭证范围限制在单个编码会话应该能够做的事情，而不是会话创建者能够做的一切。请参阅[范围派生凭证](#scope-derived-credentials)。
 
 ### 令牌格式
@@ -220,26 +232,26 @@ https://api.anthropic.com/v1/code/.well-known/jwks.json
 | `act.attested_by` | 保留用于上游身份提供程序对创建用户的证明。预期它不存在，请勿依赖它。根据 `act.sub` 确定身份。如果您需要地址，请在 `act.email` 存在时读取它。 |
 | `act.act` | 生成会话的运行程序。`act.act.sub` 是 `ccr:runner:<runner_id>`。 |
 | `act.act.act` | 环境。`act.act.act.sub` 是 `ccr:pool:<pool_id>`。 |
-| `act.act.act.act` | 创建运行程序注册的环境机密的身份。链在此处结束。 |
+| `act.act.act.act` | 创建了运行程序注册时所用环境机密的身份。链在此处结束。 |
 
 ## 范围派生凭证
 
 会话令牌标识创建会话的用户或服务身份，但不要将其视为等同于该创建者直接登录。令牌位于会话内的环境变量中，因此 Claude 运行的任何代码以及会话启动的任何工具或 MCP 服务器都可以读取并呈现它。
 
-验证也是离线的：根据 JWKS 验证的令牌在其 `exp` 之前保持有效，无论自那以后会话发生了什么，Anthropic 不为会话令牌发布撤销源。相应地绑定您从令牌派生的任何内容。
+验证也是离线的：根据 JWKS 验证的令牌在其 `exp` 之前保持有效，无论自那以后会话发生了什么，而且 Anthropic 不为会话令牌发布撤销源。请相应地限制您从令牌派生的任何内容。
 
 当您的服务将令牌交换为内部凭证时，发布范围限制在一个编码会话应该能够到达的凭证：
 
 * **限制功能**：授予对会话编码任务所需资源的读写访问权限，而不是创建者在其他地方持有的管理功能。
-* **限制生命周期**：将派生凭证绑定到令牌的 `exp` 或更短。
+* **限制生命周期**：将派生凭证的有效期限制为令牌的 `exp` 或更短。
 * **作为会话审计**：记录 `ccr:session_id` 和 `jti` 以及创建者身份，以便您可以将操作追踪回特定会话。
 
 ## 相关环境变量
 
 创建者身份也以纯环境变量的形式出现在两个从不验证令牌的表面上：
 
-* **[`spawn-runner` hook](https://code.claude.com/docs/zh-CN/self-hosted-environments-configuration#the-spawn-runner-hook)，在编排器上**：hook 在任何运行程序存在于排队会话之前运行，并在 `CLAUDE_RUNNER_ACCOUNT_EMAIL` 和 `CLAUDE_RUNNER_ACCOUNT_ID` 等变量中接收创建者身份。编排器从工作订单（授权生成一个运行程序的签名单次使用令牌）读取它们，而不验证工作订单的签名本身；声明是受信任的，因为工作订单通过编排器与 Anthropic 的连接到达，环境机密对其进行身份验证。
-* **[包装脚本](https://code.claude.com/docs/zh-CN/self-hosted-environments-configuration.md#wrapper-scripts)，在会话内**：包装脚本接收 `CCR_SESSION_ACCOUNT_EMAIL`，创建者的电子邮件从令牌中预提取，无需签名验证。该变量适合用于标记，例如提交预告片，而不是用于身份验证决定。
+* **[`spawn-runner` hook](https://code.claude.com/docs/zh-CN/self-hosted-environments-configuration#the-spawn-runner-hook)，在编排器上**：hook 在任何运行程序存在于排队会话之前运行，并在 `CLAUDE_RUNNER_ACCOUNT_EMAIL` 和 `CLAUDE_RUNNER_ACCOUNT_ID` 等变量中接收创建者身份。编排器从工作订单（授权生成一个运行程序的签名单次使用令牌）读取它们，而不验证工作订单的签名本身；声明是受信任的，因为工作订单通过编排器与 Anthropic 的连接到达，而该连接由环境机密进行身份验证。
+* **[包装脚本](https://code.claude.com/docs/zh-CN/self-hosted-environments-configuration.md#wrapper-scripts)，在会话内**：包装脚本接收 `CCR_SESSION_ACCOUNT_EMAIL`，创建者的电子邮件从令牌中预提取，未经签名验证。该变量适合用于标记，例如提交 trailer，而不是用于身份验证决定。
 
 使用纯变量进行编排器端决定，例如选择机器映像。当下游服务需要独立的加密证明而不是信任运行程序的环境时，使用 `CLAUDE_CODE_SESSION_ACCESS_TOKEN`。
 

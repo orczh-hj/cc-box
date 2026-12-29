@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -14,7 +22,7 @@
 
 > [!NOTE]
 >
-> 此集成基于 [Claude Code CLI and Agent SDK](https://code.claude.com/docs/zh-CN/agent-sdk/overview.md) 构建，可在您的 CI/CD 作业和自定义自动化工作流中以编程方式使用 Claude。
+> 此集成基于 [Claude Code CLI 和 Agent SDK](https://code.claude.com/docs/zh-CN/agent-sdk/overview.md) 构建，可在您的 CI/CD 作业和自定义自动化工作流中以编程方式使用 Claude。
 
 ## 为什么在 GitLab 中使用 Claude Code？
 
@@ -35,8 +43,6 @@ Claude Code 使用 GitLab CI/CD 在隔离的作业中运行 AI 任务，并通�
    * Claude API (SaaS)
    * Amazon Bedrock（基于 IAM 的访问、跨区域选项）
    * Google Cloud 的 Agent Platform（GCP 原生、Workload Identity Federation）
-
-3. **沙箱执行**：每次交互都在具有严格网络和文件系统规则的容器中运行。Claude Code 强制执行工作区范围的权限以限制写入。每项更改都通过 MR 流动，以便审查者可以看到差异，批准仍然适用。
 
 选择区域端点以降低延迟并满足数据主权要求，同时使用现有的云协议。
 
@@ -91,7 +97,7 @@ claude:
     - echo "$AI_FLOW_INPUT for $AI_FLOW_CONTEXT on $AI_FLOW_EVENT"
     - >
       claude
-      -p "${AI_FLOW_INPUT:-'Review this MR and implement the requested changes'}"
+      -p "Task: ${AI_FLOW_INPUT:-'Review this MR and implement the requested changes'}"
       --permission-mode acceptEdits
       --allowedTools "Bash Read Edit Write mcp__gitlab"
       --debug
@@ -101,7 +107,7 @@ claude:
 
 > [!NOTE]
 >
-> 要在 Amazon Bedrock 或 Google Cloud 的 Agent Platform 上运行而不是 Claude API，请参阅下面的 [Using with Amazon Bedrock and Google Cloud](#using-with-amazon-bedrock-and-google-cloud) 部分了解身份验证和环境设置。
+> 要在 Amazon Bedrock 或 Google Cloud 的 Agent Platform 上运行而不是 Claude API，请参阅下面的 [与 Amazon Bedrock 和 Google Cloud 配合使用](#using-with-amazon-bedrock-and-google-cloud) 部分了解身份验证和环境设置。
 
 ### 手动设置（建议用于生产环境）
 
@@ -116,7 +122,7 @@ claude:
    * 默认使用 `CI_JOB_TOKEN`，或创建具有 `api` 范围的项目访问令牌
    * 如果使用 PAT，将其存储为 `GITLAB_ACCESS_TOKEN`（掩码）
 
-3. **将 Claude 任务添加到 `.gitlab-ci.yml`**：对于 Claude API 使用 [Quick setup](#quick-setup) 任务，或从 [Configuration examples](#configuration-examples) 使用提供商任务
+3. **将 Claude 任务添加到 `.gitlab-ci.yml`**：对于 Claude API 使用 [快速设置](#quick-setup) 任务，或从 [配置示例](#configuration-examples) 使用提供商任务
 
 4. **（可选）启用提及驱动的触发器**：
    * 为"Comments (notes)"添加项目 webhook 到您的事件监听器（如果您使用的话）
@@ -173,7 +179,7 @@ Claude 定位错误，实现修复，并更新分支或打开新的 MR。
 >
 > ### 设置说明
 >
-> 配置 AWS 以允许 GitLab CI 作业通过 OIDC 假设 IAM 角色（无静态密钥）。
+> 配置 AWS 以允许 GitLab CI 作业通过 OIDC 承担 IAM 角色（无静态密钥）。
 >
 > **必需的设置：**
 >
@@ -246,9 +252,9 @@ claude-bedrock:
   before_script:
     - apk add --no-cache bash curl jq git aws-cli
     - curl -fsSL https://claude.ai/install.sh | bash
-    # The installer places claude in ~/.local/bin, which isn't on PATH in this image
+    # 安装程序将 claude 放在 ~/.local/bin 中，而该目录在此镜像中不在 PATH 上
     - export PATH="$HOME/.local/bin:$PATH"
-    # Exchange the job's OIDC token for AWS credentials
+    # 用任务的 OIDC 令牌换取 AWS 凭据
     - export AWS_WEB_IDENTITY_TOKEN_FILE="/tmp/oidc_token"
     - printf "%s" "$GITLAB_OIDC_TOKEN" > "$AWS_WEB_IDENTITY_TOKEN_FILE"
     - >
@@ -264,7 +270,7 @@ claude-bedrock:
     - /bin/gitlab-mcp-server || true
     - >
       claude
-      -p "${AI_FLOW_INPUT:-'Implement the requested changes and open an MR'}"
+      -p "Task: ${AI_FLOW_INPUT:-'Implement the requested changes and open an MR'}"
       --permission-mode acceptEdits
       --allowedTools "Bash Read Edit Write mcp__gitlab"
       --debug
@@ -309,11 +315,11 @@ claude-vertex:
   before_script:
     - apt-get update && apt-get install -y git && apt-get clean
     - curl -fsSL https://claude.ai/install.sh | bash
-    # The installer places claude in ~/.local/bin, which isn't on PATH in this image
+    # 安装程序将 claude 放在 ~/.local/bin 中，而该目录在此镜像中不在 PATH 上
     - export PATH="$HOME/.local/bin:$PATH"
-    # Write the job's OIDC token where credential_source expects it
+    # 将任务的 OIDC 令牌写入 credential_source 预期的位置
     - printf "%s" "$GITLAB_OIDC_TOKEN" > /tmp/oidc_token
-    # Write the WIF credential configuration to a file (no downloaded keys)
+    # 将 WIF 凭据配置写入文件（无需下载密钥）
     - |
       cat > /tmp/cred.json <<EOF
       {
@@ -327,9 +333,9 @@ claude-vertex:
         "service_account_impersonation_url": "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${GCP_SERVICE_ACCOUNT}:generateAccessToken"
       }
       EOF
-    # Expose the credentials to Claude Code via Application Default Credentials
+    # 通过应用默认凭据向 Claude Code 公开凭据
     - export GOOGLE_APPLICATION_CREDENTIALS=/tmp/cred.json
-    # Authenticate the gcloud CLI with the same credential configuration
+    # 使用相同的凭据配置对 gcloud CLI 进行身份验证
     - gcloud auth login --cred-file=/tmp/cred.json
     - gcloud config set project "$GCP_PROJECT_ID"
   script:
@@ -337,7 +343,7 @@ claude-vertex:
     - >
       CLOUD_ML_REGION="${CLOUD_ML_REGION:-us-east5}"
       claude
-      -p "${AI_FLOW_INPUT:-'Review and update code as requested'}"
+      -p "Task: ${AI_FLOW_INPUT:-'Review and update code as requested'}"
       --permission-mode acceptEdits
       --allowedTools "Bash Read Edit Write mcp__gitlab"
       --debug

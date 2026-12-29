@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -14,20 +22,16 @@
 
 在渲染吞吐量是瓶颈的终端模拟器中，如 VS Code 集成终端、tmux 和 iTerm2，差异最为明显。如果您的终端滚动位置在 Claude 工作时跳到顶部，或者工具输出流入时屏幕闪烁，此模式可以解决这些问题。
 
-> [!NOTE]
->
-> 术语"全屏"描述的是 Claude Code 如何接管终端的绘制表面，就像 `vim` 一样。它与最大化终端窗口无关，在任何窗口大小下都能工作。
-
 ## 启用全屏渲染
 
-在任何 Claude Code 对话中运行 `/tui fullscreen`。CLI 会保存 [`tui` 设置](https://code.claude.com/docs/zh-CN/settings-reference#tui)并以您的对话完整地重新启动到全屏模式，因此您可以在会话中途切换而不会丢失上下文。运行 `/tui default` 来切换回经典渲染器，或运行不带参数的 `/tui` 来打印当前活动的渲染器。
+在任何 Claude Code 对话中运行 `/tui fullscreen`。CLI 会保存 [`tui` 设置](https://code.claude.com/docs/zh-CN/settings-reference#tui)并重新启动到全屏模式。运行 `/tui default` 来切换回经典渲染器，或运行不带参数的 `/tui` 来打印当前活动的渲染器。
 
 在[屏幕阅读器模式](https://code.claude.com/docs/zh-CN/accessibility.md)中，Claude Code 始终使用经典渲染器，除了附加的[后台会话](https://code.claude.com/docs/zh-CN/agent-view.md)仍然以全屏渲染。如果您在任何其他会话中运行 `/tui fullscreen`，Claude Code 会打印说明而不是切换，并且不会更改保存的 `tui` 设置。
 
 Claude Code 将这些内容保留到重新启动的会话中：
 
 * 对话在屏幕上显示的样子。在 [`/rewind`](https://code.claude.com/docs/zh-CN/checkpointing#rewind-and-summarize) 之后，这意味着：
-  * 如果您在会话早期倒带，Claude Code 会从倒带点而不是保存在磁盘上的较长记录中重新启动。例如，如果您倒带过了最后三条消息，重新启动的会话会在没有它们的情况下打开
+  * 如果您之前在会话中倒带过，Claude Code 会从倒带点而不是保存在磁盘上的较长记录中重新启动。例如，如果您倒带过了最后三条消息，重新启动的会话会在没有它们的情况下打开
   * 如果您倒带到第一条消息之前，Claude Code 会以空对话重新启动
 * 您的[权限模式](https://code.claude.com/docs/zh-CN/permission-modes.md)和[努力级别](https://code.claude.com/docs/zh-CN/model-config.md#adjust-effort-level)
 * 您最后用 [`/model`](https://code.claude.com/docs/zh-CN/model-config#setting-your-model) 选择的模型
@@ -47,7 +51,7 @@ Claude Code 将这些内容保留到重新启动的会话中：
 CLAUDE_CODE_NO_FLICKER=1 claude
 ```
 
-有关 [`tui`](https://code.claude.com/docs/zh-CN/settings-reference#tui) 设置和变量在两者都设置时如何组合的信息，请参阅该设置的条目。在[失败的全屏启动](#fullscreen-renderer-didnt-finish-starting)之后，Claude Code 仍然遵守该变量但不遵守该设置。`/tui` 命令从重新启动的进程中清除 `CLAUDE_CODE_NO_FLICKER`，以便它写入的设置生效。
+有关 [`tui`](https://code.claude.com/docs/zh-CN/settings-reference#tui) 设置和变量在两者都设置时如何组合的信息，请参阅该设置的条目。在[失败的全屏启动](#fullscreen-renderer-didnt-finish-starting)之后，Claude Code 仍然遵守该变量但不遵守该设置。如果您在 shell 中设置了该变量，您仍然可以运行 `/tui default` 切换到经典渲染器。
 
 ### 默认全屏
 
@@ -70,7 +74,7 @@ CLAUDE_CODE_NO_FLICKER=1 claude
 如果您在经典渲染器中启动并且尚未保存 `tui` 设置，Claude Code 可能会在启动时打开一个对话框，提供切换选项：
 
 * 如果您接受，Claude Code 会以与 `/tui fullscreen` 相同的方式重新启动，保留相同的会话状态，并在重新启动的会话[成功启动](#fullscreen-renderer-didnt-finish-starting)后保存该设置。
-* 如果您选择**稍后**，Claude Code 不会在此机器上再次提供。
+* 如果您选择 **Not now**，Claude Code 不会在此机器上再次提供。
 * Claude Code 在显示对话框三次启动后停止提供，无论是否回答。
 
 ## 变化内容
@@ -93,27 +97,29 @@ CLAUDE_CODE_NO_FLICKER=1 claude
 
 * **在提示输入中单击**以在您正在输入的文本中的任何位置放置光标。
 * **在 `/` 命令或 `@` 文件列表中单击建议**以接受它。悬停会突出显示光标下的行。
-* **在选择菜单中单击选项**以选择它。这包括权限提示、`/model`、`/config` 和其他显示选项列表的对话框。
-* **在多选菜单中单击选项**以切换它，然后单击提交按钮以确认您的选择。单击自由文本行（例如多选题中的 `Other` 行）会聚焦其输入字段，以便您可以输入答案。
+* **在选择菜单中单击选项**以选择它，例如在 `/model` 或权限提示中。如果单击未能选中该选项，请再次单击或使用键盘。
+* **在多选菜单中单击选项**以切换它，然后单击提交按钮以确认您的选择。单击自由文本行以输入答案。
 * **单击 `/config` 面板中的设置值**以更改它，并使用鼠标滚轮滚动设置列表。需要 Claude Code v2.1.271 或更高版本。
 * **用鼠标滚轮滚动选择或多选菜单**当它显示的选项多于一次显示的选项时，例如短终端窗口中的 `/model` 列表。当指针悬停在其选项上时，滚轮会滚动列表。需要 Claude Code v2.1.280 或更高版本。
-* **用其滚动条滚动溢出的列表。** 在列表面板（例如 `/skills`、`/mcp` 和 `/plugin` 的已安装列表）中，当指针悬停在列表上时，滚动条会出现在有超过适应行数的列表旁边。单击轨道以跳转到该点，或拖动滑块。需要 Claude Code v2.1.281 或更高版本。
+* **用其滚动条滚动溢出的列表。** 在列表面板（例如 `/skills`、`/mcp` 和 `/plugin` 的 Installed 列表）中，当指针悬停在列表上时，滚动条会出现在有超过适应行数的列表旁边。单击轨道以跳转到该点，或拖动滑块。需要 Claude Code v2.1.281 或更高版本。
   * 当滚动条两端带有 `↑` 和 `↓` 箭头时，单击箭头可滚动一行，按住箭头可持续滚动。箭头需要 Claude Code v2.1.286 或更高版本。
 * **单击列表边缘的 `↑ N more` 或 `↓ N more` 行**以跳转到列表的该端，而不选择任何选项。需要 Claude Code v2.1.286 或更高版本。
 * **单击折叠的工具结果**以展开它并查看完整输出。再次单击以折叠。工具调用及其结果一起展开。只有有更多内容要显示的消息才可点击。
   * 单击也会展开 `!` shell 命令的输出，无论是较旧的截断结果还是命令运行时的实时进度行。需要 Claude Code v2.1.257 或更高版本。
   * 当发送者是[队友](https://code.claude.com/docs/zh-CN/agent-teams.md)或在您的会话中运行的另一个 Agent 时，单击也会展开暗淡的 `Message from @<sender>` 行。
-* **在 macOS 上按住 `Cmd`，或在 Linux 和 Windows 上按住 `Ctrl`，然后单击 URL 或文件路径**以打开它。纯 `http://` 和 `https://` URL 在您的浏览器中打开。当由 Claude Code 处理单击时，工具输出中的文件路径（如 Edit 或 Write 后打印的路径）会在您的文件管理器中打开并选中该文件。不带修饰符的纯单击不会打开链接，与本机终端行为相匹配。
+* **在 macOS 上按住 `Cmd`，或在 Linux 和 Windows 上按住 `Ctrl`，然后单击 URL 或文件路径**以打开它。当由 Claude Code 处理单击时，工具输出中的文件路径会在您的文件管理器中打开并选中该文件。
   * 在 Linux 和 WSL 上，单击文件路径需要一个提供 `org.freedesktop.FileManager1` D-Bus 接口的文件管理器。如果没有，则不会打开任何内容。
   * Claude Code 将网络 (UNC) 路径（例如 `\\server\share\file.ts`）呈现为纯文本，没有链接，因为打开网络路径可能会将您的 Windows 凭据发送到它命名的主机。
-  * 某些 macOS 终端会将 `Cmd`+单击转发给正在运行的应用程序，而不是自己打开链接，终端鼠标协议无法编码 `Cmd` 键，因此 Claude Code 收到纯单击。在 Ghostty 中，以及在 macOS 上的 Warp 中，Claude Code 检测到这一点，并让纯单击链接打开它，按住 `Cmd` 仍然有效。
+  * 在 macOS 上的 Ghostty 或 Warp 中，当 Claude Code 能够在[对话旁边](#view-a-file-beside-the-conversation)显示文件时，按住 `Cmd` 并单击文件路径即可在那里打开它。
   * 在 VS Code 集成终端和类似的基于 xterm.js 的终端中，Claude Code 遵循终端自己的链接处理程序，该处理程序使用相同的手势。
-* **单击并拖动**以在对话中的任何位置选择文本。双击选择一个单词，与 iTerm2 的单词边界相匹配，因此文件路径作为一个单元选择。双击 URL 会选择整个 URL，包括方案。三击选择该行。
+* **单击并拖动**以在对话中的任何位置选择文本。双击选择一个单词、文件路径或 URL。三击选择该行。
+  * 要在不拖动的情况下选择文本，请单击文本的起始位置，然后按住 `Shift` 并单击文本的结束位置。
+  * 如果按住 `Shift` 单击无法选择文本（在某些终端中会出现这种情况），请双击一个单词，然后使用 `Shift` 和箭头键扩展选择。然后按 `Ctrl+C` 复制所选内容。
 * **用鼠标滚轮滚动**以在对话中移动。
 
-选定的文本在鼠标释放时自动复制到您的剪贴板。要关闭此功能，请在 `/config` 中切换"选择时复制"。
+选定的文本在鼠标释放时自动复制到您的剪贴板。要关闭此功能，请在 `/config` 中切换"Copy on select"。
 
-关闭"选择时复制"后，按 `Ctrl+Shift+c` 手动复制。在支持 kitty 键盘协议的终端上，例如 kitty、WezTerm、Ghostty 和 iTerm2，`Cmd+c` 也有效。如果您有活动选择，`Ctrl+c` 会复制而不是取消。
+关闭"Copy on select"后，按 `Ctrl+Shift+c` 手动复制。在支持 kitty 键盘协议的终端上，例如 kitty、WezTerm、Ghostty 和 iTerm2，`Cmd+c` 也有效。如果您有活动选择，`Ctrl+c` 会复制而不是取消。
 
 选择活动时，按住 `Shift` 并按箭头键从键盘扩展它。`Shift+↑` 和 `Shift+↓` 在选择到达顶部或底部边缘时滚动视口。`Shift+Home` 和 `Shift+End` 扩展到当前行的开始或结束。
 
@@ -126,6 +132,10 @@ CLAUDE_CODE_NO_FLICKER=1 claude
 
 在[会话记录模式](#search-and-review-the-conversation)中，那里列出的导航键也会保持选择。
 
+### 在对话旁边查看文件
+
+要在对话旁边查看工作目录中的文件，请单击 Claude 回复中带下划线的文件路径或工具调用中的文件链接。您需要一个 git 仓库，以及一个至少 110 列宽的终端（不能是 VS Code 集成终端）。需要 Claude Code v2.1.335 或更高版本。
+
 ## 滚动对话
 
 全屏渲染处理应用内的滚动。使用这些快捷键进行导航：
@@ -136,8 +146,6 @@ CLAUDE_CODE_NO_FLICKER=1 claude
 | `Ctrl+Home` | 跳转到对话开始 |
 | `Ctrl+End` | 跳转到最新消息并重新启用自动跟随 |
 | 鼠标滚轮 | 一次滚动几行 |
-
-如果您关闭一个已[压缩](https://code.claude.com/docs/zh-CN/context-window.md#what-survives-compaction)的会话并[恢复](https://code.claude.com/docs/zh-CN/sessions.md#what-a-resumed-session-restores)它，向上滚动会停在 `Conversation compacted` 行，而您较早的消息仍保存在磁盘上的[会话记录文件](https://code.claude.com/docs/zh-CN/sessions.md#where-transcripts-are-stored)中。要获取这些消息中的某个细节，请让 Claude 在该文件中查找。
 
 在没有专用 `PgUp`、`PgDn`、`Home` 或 `End` 键的键盘上，例如 MacBook 键盘，按住 `Fn` 并使用箭头键：`Fn+↑` 发送 `PgUp`，`Fn+↓` 发送 `PgDn`，`Fn+←` 发送 `Home`，`Fn+→` 发送 `End`。`Ctrl+Fn+→` 在 macOS 上无法到达 Claude Code，因此 MacBook 键盘默认没有有效的跳转到底部快捷键。相反，使用以下选项之一：
 
@@ -157,9 +165,11 @@ CLAUDE_CODE_NO_FLICKER=1 claude
 
 按钮的键盘提示反映您的键盘可以发送的内容。在 macOS 上，它建议点击或 `Fn+↓` 滚动，因为 `Ctrl+End` 无法从 Mac 键盘到达 Claude Code。重新绑定 [`scroll:bottom`](https://code.claude.com/docs/zh-CN/keybindings#scroll-actions)，按钮会在每个平台上显示您的快捷键。
 
-在终端太窄而无法显示完整标签的情况下，按钮会缩短提示，而不是换行到记录行下方。
+在终端太窄而无法显示完整标签的情况下，按钮会缩短提示，而不是换行到下方的会话记录行上。
 
-要完全关闭自动跟随以使视图保持在您离开的位置，打开 `/config` 并将自动滚动设置为关闭。禁用自动滚动后，视图永远不会自动跳转到底部。权限提示和其他需要响应的对话框仍会根据此设置滚动到视图中。
+#### 关闭 Auto-scroll
+
+要在您发送消息或滚动到底部后仍保持自动跟随暂停，请打开 `/config` 并将 [Auto-scroll](https://code.claude.com/docs/zh-CN/settings-reference.md#autoscrollenabled) 设置为关闭。
 
 ### 鼠标滚轮滚动
 
@@ -185,7 +195,7 @@ export CLAUDE_CODE_SCROLL_SPEED=3
 
 在 JetBrains IDE 终端中，Claude Code 应用其自己的滚动处理并忽略 `CLAUDE_CODE_SCROLL_SPEED`。终端以比其他模拟器高得多的速率发送滚动事件，因此在其他地方调整的乘数会在这里超调。
 
-在 2025.2 中，终端还有滚动滚轮错误，会产生虚假的箭头键和错误方向的事件。Claude Code 在运行时检测这些并自动缓解它们，因此触控板和鼠标滚轮滚动无需配置即可工作。为了获得最佳滚动体验，升级到 2025.3 或更高版本。如果 Claude Code 检测到该错误，它会在您第一次滚动时显示提示。
+在 2025.2 中，终端还有滚动滚轮错误，会产生虚假的箭头键和错误方向的事件。Claude Code 在运行时检测这些并自动缓解它们。为了获得最佳滚动体验，升级到 2025.3 或更高版本。如果 Claude Code 检测到该错误，它会在您第一次滚动时显示提示。
 
 ## 搜索和查看对话
 
@@ -199,11 +209,11 @@ export CLAUDE_CODE_SCROLL_SPEED=3
 | :- | :- |
 | `/` | 打开搜索。输入以查找匹配项，按 `Enter` 接受，按 `Esc` 取消并恢复您的滚动位置 |
 | `n` / `N` | 跳转到下一个或上一个匹配项。在您关闭搜索栏后有效 |
-| `j` / `k` 或 `↑` / `↓` | 向下滚动一行 |
+| `j` / `k` 或 `↑` / `↓` | 滚动一行 |
 | `g` / `G` 或 `Home` / `End` | 跳转到顶部或底部 |
 | `{` / `}` | 跳转到上一个或下一个提示 |
-| `Ctrl+u` / `Ctrl+d` | 向下滚动半页 |
-| `Ctrl+b` / `Ctrl+f` 或 `Space` / `b` | 向下滚动整页 |
+| `Ctrl+u` / `Ctrl+d` | 滚动半页 |
+| `Ctrl+b` / `Ctrl+f` 或 `Space` / `b` | 滚动整页 |
 | `Ctrl+o`、`Esc` 或 `q` | 退出记录模式并返回提示 |
 
 您的终端的 `Cmd+f` 和 tmux 搜索看不到对话，因为它位于备用屏幕缓冲区中，而不是本机滚动返回。要将内容返回到您的终端，请按 `Ctrl+o` 首先进入记录模式，然后：
@@ -221,19 +231,17 @@ export CLAUDE_CODE_SCROLL_SPEED=3
 
 如果显示看起来混乱或部分空白，按 `Ctrl+L` 来重绘屏幕。重绘会保持对话和你的输入原位。
 
-`Cmd+K` 在你的终端将其传递给 Claude Code 时的作用与 `Ctrl+L` 相同。iTerm2 和 Terminal.app 自己处理 `Cmd+K` 并清除自己的屏幕，Claude Code 检测到清除的屏幕并重新绘制对话。在 v2.1.280 之前，从 v2.1.260 开始，按 `Ctrl+L` 或 `Cmd+K`（到达 Claude Code 的地方）会在全屏渲染中清除屏幕。在 v2.1.238 之前，在两秒内按两次 `Ctrl+L` 会运行 `/clear`。
+`Cmd+K` 在您的终端将其传递给 Claude Code 时的作用与 `Ctrl+L` 相同。iTerm2 自己处理 `Cmd+K` 并清除自己的屏幕，Claude Code 检测到清除的屏幕并重新绘制对话。在 v2.1.280 之前，从 v2.1.260 开始，按 `Ctrl+L` 或 `Cmd+K`（到达 Claude Code 的地方）会在全屏渲染中清除屏幕。在 v2.1.238 之前，在两秒内按两次 `Ctrl+L` 会运行 `/clear`。
 
 ## 与 tmux 一起使用
 
 全屏渲染在 tmux 内部可以工作，但有三个注意事项。
 
-鼠标滚轮滚动需要 tmux 的鼠标模式。如果你的 `~/.tmux.conf` 还没有启用它，请添加这一行并重新加载你的配置：
+要在另一个 tmux 窗格处于活动状态时使用鼠标滚轮滚动 Claude Code，请在 `~/.tmux.conf` 中启用 tmux 的鼠标模式并重新加载配置：
 
 ```bash theme={null}
 set -g mouse on
 ```
-
-没有鼠标模式，滚轮事件会发送到 tmux 而不是 Claude Code。使用 `PgUp` 和 `PgDn` 的键盘滚动在任何情况下都可以工作。如果 Claude Code 检测到 tmux 但鼠标模式关闭，它会在启动时打印一次性提示。
 
 全屏渲染与 iTerm2 的 tmux 集成模式不兼容，这是你使用 `tmux -CC` 进入的模式。在集成模式中，iTerm2 将每个 tmux 窗格渲染为本地分割，而不是让 tmux 绘制到终端。备用屏幕缓冲区和鼠标跟踪在那里无法正确工作：鼠标滚轮不起作用，双击可能会破坏终端状态。不要在 `tmux -CC` 会话中启用全屏渲染。在 iTerm2 内部的常规 tmux（不带 `-CC`）可以正常工作。
 
@@ -262,7 +270,7 @@ Claude Code 将选择内容写入您的系统剪贴板，它使用的路径取�
 
 按住该键同时点击和拖动。您的终端自己处理选择，而不是将其传递给 Claude Code，因此复制快捷键如 `Cmd+C` 可以作用于您选择的内容。Claude Code 也会在其屏幕提示中显示正确的键。
 
-通过 SSH 或在 tmux 内部，Claude Code 无法总是检测到您连接的终端，因此提示会列出候选键。
+通过 SSH 或在 tmux 内部，Claude Code 无法总是检测到您发起连接所用的终端，因此提示会列出候选键。
 
 如果您一直依赖原生选择，设置 `CLAUDE_CODE_DISABLE_MOUSE=1` 以选择退出鼠标捕获，同时保持无闪烁渲染和平坦内存：
 
@@ -297,7 +305,7 @@ claude
 CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT=1 claude
 ```
 
-在 Windows 上，Claude Code 已经为后台会话和 [agent view](https://code.claude.com/docs/zh-CN/agent-view.md) 自动启用了完整重绘，因此您只需要为直接启动的交互式全屏会话设置该变量。
+在 Windows 上，Claude Code 已经为后台会话和 [Agent 视图](https://code.claude.com/docs/zh-CN/agent-view.md)自动启用了完整重绘，因此您只需要为直接启动的交互式全屏会话设置该变量。
 
 ### 启动时出现 `Claude Code's fullscreen renderer didn't finish starting last time`
 
@@ -315,7 +323,7 @@ CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT=1 claude
 #### Claude Code 如何计算失败的启动
 
 * 计数的会话：仅限因您的 `tui` 设置而在全屏渲染中启动的会话、您接受了 [启动对话框](#fullscreen-by-default)，或 Claude Code 默认以全屏启动您的会话
-* `CLAUDE_CODE_NO_FLICKER=1`：如果您设置了它，Claude Code 会在失败的启动后以全屏方式渲染该会话，并且不计数
+* `CLAUDE_CODE_NO_FLICKER=1`：如果您设置了它，Claude Code 即使在失败的启动后也会以全屏方式渲染该会话，并且不计数
 * 计数重置：Claude Code 按 Claude Code 版本计算失败的启动，成功的全屏启动会重置计数
 * 启动对话框：如果您接受了对话框，重新启动的会话崩溃了，Claude Code 不会打印任何行，也不会在此 Claude Code 版本上再次显示对话框
 

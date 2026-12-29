@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -8,7 +16,7 @@
 
 Claude Code 具有屏幕阅读器模式，可将其视觉终端界面替换为纯文本、线性文本。该模式不使用框、进度动画和原地重绘，而是打印带标签的行，屏幕阅读器（如 VoiceOver 或 NVDA）按顺序读取这些行，因此您可以进行完整对话、批准工具权限并从头到尾查看输出。
 
-屏幕阅读器模式是可选的。如果您使用屏幕放大镜、减少动画或色盲友好主题而不是屏幕阅读器，请从[辅助功能设置](#accessibility-settings)表中设置 `CLAUDE_CODE_ACCESSIBILITY`、`prefersReducedMotion` 或 `theme`。屏幕阅读器模式仅调整终端界面，因此您不需要在 VS Code 扩展的聊天面板中使用它。在 Claude Code v2.1.236 或更高版本上，该扩展[在不需要任何设置的情况下向您的屏幕阅读器宣布对话活动](https://code.claude.com/docs/zh-CN/vs-code.md#use-a-screen-reader)。
+屏幕阅读器模式是可选的。如果您使用屏幕放大镜、减少动画或色盲友好主题而不是屏幕阅读器，请从[辅助功能设置](#accessibility-settings)表中设置 `CLAUDE_CODE_ACCESSIBILITY`、`prefersReducedMotion` 或 `theme`。在 VS Code 中，在 Claude Code v2.1.236 或更高版本上，该扩展的聊天面板无需此模式即可[与您的屏幕阅读器配合使用](https://code.claude.com/docs/zh-CN/vs-code-settings.md#use-a-screen-reader)。
 
 ## 打开屏幕阅读器模式
 
@@ -28,7 +36,7 @@ Claude Code 打印的第一行确认该模式：`[Screen Reader Mode: on via fla
 
 启动时显示的 `Screen reader mode is off: project settings can't turn it on` 这一行表示项目请求了屏幕阅读器模式，但没有其他方式将其打开。Claude Code 会忽略项目的 `.claude/settings.json` 和 `.claude/settings.local.json` 中的 `axScreenReader` 键以及 `env` 下的 `CLAUDE_AX_SCREEN_READER` 值，无论其值为何。
 
-* **要打开该模式**：使用 `--ax-screen-reader` 启动 Claude Code，在您的 shell 中将 `CLAUDE_AX_SCREEN_READER` 设置为 `1`，或将 `"axScreenReader": true` 添加到您的用户[设置文件](https://code.claude.com/docs/zh-CN/settings.md)并重新启动 Claude Code。您无需更改项目的文件。打开该模式后，启动时将改为显示[确认行](#turn-on-screen-reader-mode)。
+* **要打开该模式**：使用 `--ax-screen-reader` 启动 Claude Code，在您的 shell 中将 `CLAUDE_AX_SCREEN_READER` 设置为 `1`，或将 `"axScreenReader": true` 添加到您的用户[设置文件](https://code.claude.com/docs/zh-CN/settings.md)并重新启动 Claude Code。打开该模式后，启动时将改为显示[确认行](#turn-on-screen-reader-mode)。
 * **如果您不使用屏幕阅读器**：您无需执行任何操作。要阻止该行出现，请将 `"axScreenReader": false` 添加到您的用户设置文件，或从项目的设置文件中删除 `axScreenReader` 键和 `CLAUDE_AX_SCREEN_READER` 变量。
 
 ## 关闭屏幕阅读器模式
@@ -46,7 +54,8 @@ Claude Code 打印的第一行确认该模式：`[Screen Reader Mode: on via fla
 | [`axScreenReader`](https://code.claude.com/docs/zh-CN/settings-reference#axscreenreader) | 设置 | 当为 `true` 时，每个会话的屏幕阅读器模式。 |
 | [`CLAUDE_AX_STARTUP_QUIET_MS`](https://code.claude.com/docs/zh-CN/env-vars#variables) | 环境变量 | Claude Code 在确认行之后等待多长时间才能在屏幕阅读器模式下绘制第一个提示。需要 Claude Code v2.1.217 或更高版本。 |
 | [`CLAUDE_AX_PREPARK_MS`](https://code.claude.com/docs/zh-CN/env-vars#variables) | 环境变量 | 设置后，Claude Code 在屏幕阅读器模式下写入新行或更改的行之前，将终端光标停留在当前行行首的毫秒数。需要 Claude Code v2.1.233 或更高版本。 |
-| [`CLAUDE_CODE_ACCESSIBILITY`](https://code.claude.com/docs/zh-CN/env-vars#variables) | 环境变量 | 当您将其设置为 `1` 时，终端光标对屏幕放大镜（如 macOS Zoom）保持可见。光标跟随输入插入符号，在 Claude Code v2.1.218 或更高版本上，跟随菜单和面板（如 `/config` 和 `/plugin`）中的突出显示行。 |
+| [`CLAUDE_AX_ANNOUNCEMENT_HOLD_MS`](https://code.claude.com/docs/zh-CN/env-vars#variables) | 环境变量 | 在屏幕阅读器模式下批准计划后屏幕停止更新的毫秒数，以便屏幕阅读器能够播报新的权限模式。需要 Claude Code v2.1.288 或更高版本。 |
+| [`CLAUDE_CODE_ACCESSIBILITY`](https://code.claude.com/docs/zh-CN/env-vars#variables) | 环境变量 | 当您将其设置为 `1` 时，终端光标对屏幕放大镜（如 macOS Zoom）保持可见。光标跟随输入插入符号，以及菜单和面板（如 `/config` 和 `/plugin`）中的突出显示行。 |
 | [`prefersReducedMotion`](https://code.claude.com/docs/zh-CN/settings-reference#prefersreducedmotion) | 设置 | 当为 `true` 时，减少或没有旋转器、闪烁和其他动画。 |
 | [`theme`](https://code.claude.com/docs/zh-CN/settings-reference#theme) | 设置 | 界面颜色，包括色盲友好的 `dark-daltonized` 和 `light-daltonized` 主题。您也可以使用 [`/theme`](https://code.claude.com/docs/zh-CN/commands#all-commands) 选择一个。 |
 | [`preferredNotifChannel`](https://code.claude.com/docs/zh-CN/settings-reference#preferrednotifchannel) | 设置 | 当值为 `"terminal_bell"` 时，在屏幕阅读器模式外，当 Claude 等待您时发出终端铃声。 |

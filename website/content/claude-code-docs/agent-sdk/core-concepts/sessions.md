@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -18,7 +26,9 @@
 
 ## 选择一种方法
 
-您需要多少会话处理取决于应用的形状。当您发送应该共享上下文的多个提示时，会话管理就会发挥作用。在单个 `query()` 调用中，代理已经根据需要进行了尽可能多的轮次，权限提示和 `AskUserQuestion` 是[在循环中处理的](https://code.claude.com/docs/zh-CN/agent-sdk/user-input.md)（它们不会结束调用）。
+当您发送应该共享上下文的多个提示词时，就需要管理会话。
+
+下表列出了每种应用应使用的方法：
 
 | 您正在构建的内容 | 使用什么 |
 | :- | :- |
@@ -26,14 +36,14 @@
 | 在一个进程中进行多轮聊天 | [`ClaudeSDKClient`（Python）或 `continue: true`（TypeScript）](#automatic-session-management)。SDK 为您跟踪会话，无需 ID 处理。 |
 | 在进程重启后从中断处继续 | `continue_conversation=True`（Python）/ `continue: true`（TypeScript）。恢复目录中最近的会话，无需 ID。 |
 | 恢复特定的过去会话（不是最近的） | 捕获会话 ID 并将其传递给 `resume`。 |
-| 尝试替代方法而不丢失原始方法 | Fork 会话。 |
-| 无状态任务，不希望任何内容写入磁盘 | 设置 [`persistSession: false`](https://code.claude.com/docs/zh-CN/agent-sdk/typescript#options)（仅 TypeScript）。会话仅在调用期间存在于内存中。在 Python 中，在 `env` 选项中设置 [`CLAUDE_CODE_SKIP_PROMPT_HISTORY`](https://code.claude.com/docs/zh-CN/env-vars) 以改为抑制记录写入。 |
+| 尝试替代方法而不丢失原始方法 | [Fork 会话](#fork-to-explore-alternatives)。 |
+| 无本地会话记录的任务 | 要跳过会话记录，请在 TypeScript 中将 [`persistSession`](https://code.claude.com/docs/zh-CN/agent-sdk/typescript#options) 选项设置为 `false`，或在 Python 中于 `env` 选项里将 [`CLAUDE_CODE_SKIP_PROMPT_HISTORY`](https://code.claude.com/docs/zh-CN/env-vars) 变量设置为 `1`。之后您将无法恢复该会话，并且某些会话文件[仍会保存到磁盘](https://code.claude.com/docs/zh-CN/claude-directory.md#plaintext-storage)。 |
 
 ### Continue、resume 和 fork
 
 Continue、resume 和 fork 是您在 `query()` 上设置的选项字段（Python 中的 [`ClaudeAgentOptions`](https://code.claude.com/docs/zh-CN/agent-sdk/python#claudeagentoptions)，TypeScript 中的 [`Options`](https://code.claude.com/docs/zh-CN/agent-sdk/typescript#options)）。
 
-**Continue** 和 **resume** 都会选择现有会话并添加到其中。区别在于它们如何找到该会话：
+**Continue** 和 **resume** 都会接续现有会话并向其中添加内容。区别在于它们如何找到该会话：
 
 * **Continue** 在当前目录中查找最近的会话。您无需跟踪任何内容。当您的应用一次运行一个对话时效果很好。
 * **Resume** 采用特定的会话 ID。您跟踪 ID。当您有多个会话（例如，多用户应用中每个用户一个）或想要返回到不是最近的会话时需要。
@@ -159,7 +169,7 @@ async def main():
 
     try:
         async for message in query(
-            prompt="Analyze the auth module and suggest improvements",
+            prompt="Analyze the auth module and suggest how to refactor it to use JWT",
             options=ClaudeAgentOptions(
                 allowed_tools=["Read", "Glob", "Grep"],
             ),
@@ -188,7 +198,7 @@ let sessionId: string | undefined;
 
 try {
   for await (const message of query({
-    prompt: "Analyze the auth module and suggest improvements",
+    prompt: "Analyze the auth module and suggest how to refactor it to use JWT",
     options: { allowedTools: ["Read", "Glob", "Grep"] }
   })) {
     if (message.type === "result") {
@@ -391,7 +401,7 @@ try {
 
 ## 跨主机恢复
 
-会话文件是创建它们的机器的本地文件。要在不同的主机上恢复会话（CI 工作者、临时容器、无服务器），请选择适合的方法：
+会话文件是创建它们的机器的本地文件。要在不同的主机上恢复会话（CI 工作者、临时容器、无服务器），请传递会话存储或移动会话文件。您也可以将结果传递到新会话中：
 
 * **传递会话存储。** 附加一个 [`sessionStore` / `session_store` 适配器](https://code.claude.com/docs/zh-CN/agent-sdk/session-storage)，以便 SDK 将记录镜像到您自己的后端，另一个主机可以恢复它们。存储查找键来自工作目录，因此从与原始运行的 `cwd` 匹配的目录恢复。
 
@@ -408,6 +418,6 @@ try {
 ## 相关资源
 
 * [代理循环如何工作](https://code.claude.com/docs/zh-CN/agent-sdk/agent-loop.md)：了解会话中的轮次、消息和上下文累积
-* [文件检查点](https://code.claude.com/docs/zh-CN/agent-sdk/file-checkpointing.md)：快照和还原代理在会话中所做的文件更改
+* [文件检查点](https://code.claude.com/docs/zh-CN/agent-sdk/file-checkpointing.md)：快照和还原 Agent 在会话中所做的文件更改
 * [Python `ClaudeAgentOptions`](https://code.claude.com/docs/zh-CN/agent-sdk/python#claudeagentoptions)：Python 的完整会话选项参考
 * [TypeScript `Options`](https://code.claude.com/docs/zh-CN/agent-sdk/typescript#options)：TypeScript 的完整会话选项参考

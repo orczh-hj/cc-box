@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://code.claude.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://code.claude.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -15,11 +23,11 @@
 * 你在多个会话中工作，需要区分它们
 * 你希望 git 分支和状态始终可见
 
-状态行在其自己的行中呈现，位于内置页脚徽章上方，不会替换它们。配置自定义状态行后，Claude Code 会停止显示页脚中的大多数键盘提示，包括 `esc to interrupt`、`? for shortcuts` 回退和 `hold space to speak` [语音听写](https://code.claude.com/docs/zh-CN/voice-dictation.md)提示。要在对话中出现 ID 时向页脚添加可点击的链接徽章，而无需编写脚本，请改为配置 [`footerLinksRegexes`](https://code.claude.com/docs/zh-CN/settings-reference#footerlinksregexes)。
+状态栏在其自己的行中呈现，位于内置页脚徽章上方，不会替换它们。配置自定义状态栏后，Claude Code 会停止显示部分页脚提示，例如 `? for shortcuts` 和 `hold space to speak` [语音听写](https://code.claude.com/docs/zh-CN/voice-dictation.md)提示。要在对话中出现 ID 时向页脚添加可点击的链接徽章，而无需编写脚本，请改为配置 [`footerLinksRegexes`](https://code.claude.com/docs/zh-CN/settings-reference#footerlinksregexes)。
 
 这是一个[多行状态行](#display-multiple-lines)的示例，它在第一行显示 git 信息，在第二行显示颜色编码的上下文栏。
 
-![一个多行状态行，显示第一行上的模型名称、目录、git 分支，第二行上的上下文使用进度条、成本和持续时间](https://mintcdn.com/claude-code/HDAmBwgbrZVk0pOt/images/statusline-multiline.png?fit=max\&auto=format\&n=HDAmBwgbrZVk0pOt\&q=85\&s=a9d0a2fe8e446d80b1abc46da3f93270)
+![一个多行状态行，显示第一行上的模型名称、目录、git 分支，第二行上的上下文使用进度条、成本和持续时间](https://mintcdn.com/claude-code/DEDiQLmRznKLGtmF/images/statusline-multiline.png?fit=max\&auto=format\&n=DEDiQLmRznKLGtmF\&q=85\&s=2238cb200c8dfb9b9f8c83ef0f82fcf9)
 
 本页面介绍了[设置基本状态行](#set-up-a-status-line)，解释了[数据如何从 Claude Code 流向你的脚本](#how-status-lines-work)，列出了[你可以显示的所有字段](#available-data)，并提供了[常见模式的现成示例](#examples)，如 git 状态、成本跟踪和进度条。
 
@@ -82,7 +90,7 @@
 
 这些示例使用 Bash 脚本，在 macOS 和 Linux 上工作。在 Windows 上，请参阅[Windows 配置](#windows-configuration)了解 PowerShell 和 Git Bash 示例。
 
-![一个状态行，显示模型名称、目录和上下文百分比](https://mintcdn.com/claude-code/HDAmBwgbrZVk0pOt/images/statusline-quickstart.png?fit=max\&auto=format\&n=HDAmBwgbrZVk0pOt\&q=85\&s=88a7eab9c1038dd098ee8e284d96b7e6)
+![一个状态行，显示模型名称、目录和上下文百分比](https://mintcdn.com/claude-code/DEDiQLmRznKLGtmF/images/statusline-quickstart.png?fit=max\&auto=format\&n=DEDiQLmRznKLGtmF\&q=85\&s=4af036518bac34ca5af6e79cce14077d)
 
 **1. 创建一个读取 JSON 并打印输出的脚本**
 
@@ -138,7 +146,7 @@ Claude Code 运行您的脚本，通过 stdin 向其传输 [JSON 会话数据](#
 
 ### 状态栏何时更新
 
-脚本在会话启动时运行一次，包括恢复会话时。之后，它在以下情况下再次运行：
+脚本在会话启动时运行一次，包括恢复会话时。之后，Claude Code 会在出现更新触发条件时再次运行它，例如：
 
 * 新的助手消息到达
 * `/compact` 完成
@@ -163,7 +171,19 @@ Claude Code 以 300ms 对更新进行防抖，因此快速更改会批处理在�
 
 ### 调整输出大小以适应终端
 
-Claude Code 捕获脚本的输出而不是直接将其连接到终端，因此 `tput cols` 和语言级宽度检测无法从脚本内部读取终端大小。请改为读取 `COLUMNS` 和 `LINES` 环境变量。Claude Code 在运行脚本之前会将这些变量设置为当前终端尺寸。
+要使状态栏适应终端，请读取 Claude Code 传递给脚本的尺寸。Claude Code 将宽度放在 `COLUMNS` 环境变量中，将高度放在 `LINES` 中，并在每次[运行脚本](#when-the-status-line-updates)时更新这两个值。直接询问终端的调用（例如 `stty size`）可能会失败，因为脚本未连接到终端。
+
+为避免某一行被截断并显示 `…`，请使其宽度至少比终端窄四列。这四列为 Claude Code 在两侧添加的间距留出空间。
+
+以下 Bash 示例从终端宽度中减去这四列：
+
+```bash theme={null}
+max_width=$((COLUMNS - 4))
+```
+
+在 80 列的终端中，`max_width` 为 76。如果您设置了 [`padding`](#manually-configure-a-status-line)，还需从 `max_width` 中减去其值的两倍。
+
+测量某一行时，将 📁 等表情符号计为两列。
 
 ## 可用数据
 
@@ -176,15 +196,15 @@ Claude Code 通过 stdin 向您的脚本发送以下 JSON 字段：
 | `workspace.project_dir` | 启动 Claude Code 时所在的目录，如果会话期间工作目录发生变化，该值可能与 `cwd` 不同 |
 | `workspace.added_dirs` | 通过 `/add-dir` 或 `--add-dir` 添加的其他目录。如果未添加任何目录，则为空数组 |
 | `workspace.git_worktree` | 当前目录位于通过 `git worktree add` 创建的链接 worktree 中时的 Git worktree 名称。在主工作树中不存在。该字段对任何 git worktree 都会填充，这与 `worktree.*` 不同，后者仅在会话处于 [worktree 会话](https://code.claude.com/docs/zh-CN/worktrees.md)时存在 |
-| `workspace.repo.host`、`workspace.repo.owner`、`workspace.repo.name` | 从 `origin` 远程解析出的仓库标识，例如 `"github.com"`、`"anthropics"`、`"claude-code"`。在 git 仓库之外或未配置 `origin` 远程时不存在。对于嵌套在子组中的 gitlab.com 项目，`owner` 是带斜杠的完整命名空间路径，例如 `"group/subgroup"`。在 v2.1.260 之前，这些项目不存在 `workspace.repo` |
+| `workspace.repo.host`、`workspace.repo.owner`、`workspace.repo.name` | 从 `origin` 远程解析出的仓库标识，例如 `"github.com"`、`"anthropics"`、`"claude-code"`。在 git 仓库之外或未配置 `origin` 远程时不存在。对于嵌套在子组中的 gitlab.com 项目，`owner` 是带斜杠的完整命名空间路径，例如 `"group/subgroup"` |
 | `cost.total_cost_usd` | 以美元计的预估会话费用，除非有 [`modelPricing`](https://code.claude.com/docs/zh-CN/settings-reference#modelpricing) 表生效，否则在客户端按标价计算。可能与您的实际账单不同。当 `/clear` 开始新会话时重置为 \$0 |
 | `cost.total_duration_ms` | 会话已运行的总挂钟时间，以毫秒为单位。该值在多次恢复会话之间累计，且不包括会话未运行期间的时间 |
 | `cost.total_api_duration_ms` | 等待 API 响应所花费的总时间，以毫秒为单位 |
 | `cost.total_lines_added`、`cost.total_lines_removed` | 更改的代码行数 |
 | `context_window.total_input_tokens`、`context_window.total_output_tokens` | 当前上下文窗口中的 token 数，来自最近一次 API 响应。输入包括缓存读取和写入 |
-| `context_window.context_window_size` | 最大上下文窗口大小（以 token 为单位）。默认为 200000，对于具有扩展上下文的模型为 1000000。 |
-| `context_window.used_percentage` | 预先计算的上下文窗口已用百分比 |
-| `context_window.remaining_percentage` | 预先计算的上下文窗口剩余百分比 |
+| `context_window.context_window_size` | 最大上下文窗口大小（以 token 为单位） |
+| `context_window.used_percentage` | 预先计算的上下文已用百分比，详见[上下文窗口字段](#context-window-fields) |
+| `context_window.remaining_percentage` | `100` 减去 `used_percentage` |
 | `context_window.current_usage` | 上一次 API 调用的 token 数，详见[上下文窗口字段](#context-window-fields) |
 | `exceeds_200k_tokens` | 最近一次 API 响应的 token 总数（输入、缓存和输出 token 之和）是否超过 200k。这是一个固定阈值，与实际上下文窗口大小无关。 |
 | `fast_mode` | 会话是否启用了[快速模式](https://code.claude.com/docs/zh-CN/fast-mode.md) |
@@ -205,7 +225,7 @@ Claude Code 通过 stdin 向您的脚本发送以下 JSON 字段：
 | `agent.name` | 使用 `--agent` 标志运行或配置了 Agent 设置时的 Agent 名称 |
 | `pr.number`、`pr.url` | 当前分支的已打开 Pull Request。与页脚中的 PR 徽章一致。在具有 GitLab 远程的仓库中，Claude Code 会改用该分支已打开的 [merge request](https://code.claude.com/docs/zh-CN/interactive-mode.md#gitlab-merge-requests) 来填充这些字段，因此 `pr.number` 是 merge request 编号。merge request 数据需要 Claude Code v2.1.234 或更高版本。不在 git 仓库中时、在找到 Pull Request 或 merge request 之前，或者在其合并或关闭之后，此字段不存在 |
 | `pr.review_state` | 已打开 PR 的审查状态：`approved`、`pending`、`changes_requested` 或 `draft`。即使存在 `pr`，此字段也可能单独缺失 |
-| `pr.kind` | 当 `pr` 描述的是 [GitLab merge request](https://code.claude.com/docs/zh-CN/interactive-mode.md#gitlab-merge-requests) 时为 `mr`。对于 GitHub Pull Request 不存在，因此在此字段出现之前编写的脚本仍可正常工作。对于 merge request，当 GitLab 报告其可合并时，Claude Code 将 `review_state` 设置为 `approved`；任何其他打开状态设置为 `pending`；草稿设置为 `draft`。需要 Claude Code v2.1.234 或更高版本 |
+| `pr.kind` | 当 `pr` 描述的是 [GitLab merge request](https://code.claude.com/docs/zh-CN/interactive-mode.md#gitlab-merge-requests) 时为 `mr`。对于 GitHub Pull Request 不存在。对于 merge request，当 GitLab 报告其可合并时，Claude Code 将 `review_state` 设置为 `approved`；任何其他打开状态设置为 `pending`；草稿设置为 `draft`。需要 Claude Code v2.1.234 或更高版本 |
 | `worktree.name` | 活动 worktree 的名称。仅在会话处于 [worktree 会话](https://code.claude.com/docs/zh-CN/worktrees.md)时存在 |
 | `worktree.path` | worktree 目录的绝对路径 |
 | `worktree.branch` | worktree 的 Git 分支名称（例如 `"worktree-my-feature"`）。对于基于 hook 的 worktree 不存在 |
@@ -346,7 +366,7 @@ Claude Code 通过 stdin 向您的脚本发送以下 JSON 字段：
 >
 > **可能为 `null` 的字段**：
 >
-> * `context_window.current_usage`：在会话中第一次 API 调用之前为 `null`，在 `/compact` 之后也会再次为 `null`，直到下一次 API 调用重新填充它
+> * `context_window.current_usage`：请参阅[上下文窗口字段](#context-window-fields)
 > * `context_window.used_percentage`、`context_window.remaining_percentage`：在会话早期可能为 `null`
 >
 > 在脚本中，请使用条件访问处理缺失字段，并使用备用默认值处理 null 值。
@@ -356,7 +376,7 @@ Claude Code 通过 stdin 向您的脚本发送以下 JSON 字段：
 `context_window` 对象描述来自最近一次 API 响应的实时上下文窗口。
 
 * **合计总数**（`total_input_tokens`、`total_output_tokens`）：当前上下文窗口中的 token。`total_input_tokens` 是 `input_tokens`、`cache_creation_input_tokens` 和 `cache_read_input_tokens` 之和；`total_output_tokens` 是最近一次响应的输出 token。在第一次 API 响应之前，两者均为 `0`。
-* **按组成部分的用量**（`current_usage`）：按类别拆分的相同 token 数。当您需要将缓存命中与新输入分开时，请使用此项。
+* **按组成部分的用量**（`current_usage`）：按类别拆分的相同 token 数。当您需要将缓存命中与新输入分开时，请使用此项。`current_usage` 在对话获得 API 响应之前为 `null`，在 `/compact` 之后直到下一次 API 调用之前为 `null` 或全部为零。请将这两种情况都视为空。
 
 `current_usage` 对象包含：
 
@@ -367,11 +387,7 @@ Claude Code 通过 stdin 向您的脚本发送以下 JSON 字段：
 
 有关缓存字段的含义及其计费方式，请参阅[检查缓存性能](https://code.claude.com/docs/zh-CN/prompt-caching.md#check-cache-performance)。
 
-`used_percentage` 字段仅根据输入 token 计算：`input_tokens + cache_creation_input_tokens + cache_read_input_tokens`。它不包括 `output_tokens`。
-
-如果您根据 `current_usage` 手动计算上下文百分比，请使用相同的仅输入公式，以与 `used_percentage` 保持一致。
-
-`current_usage` 对象在会话中第一次 API 调用之前为 `null`，并且在 `/compact` 之后会立即再次变为 `null`，直到下一次 API 调用重新填充它。
+在本地会话中，`used_percentage` 是 `total_input_tokens` 占您的[自动压缩窗口](https://code.claude.com/docs/zh-CN/model-config.md#context-window-and-auto-compaction)的百分比；当自动压缩关闭时，则是占 `context_window_size` 的百分比。要按模型的完整上下文窗口跟踪用量，请计算 `total_input_tokens * 100 / context_window_size`。在 v2.1.336 之前，`used_percentage` 是占 `context_window_size` 的百分比。
 
 ### 支出限额字段
 
@@ -400,7 +416,7 @@ Claude Code 通过 stdin 向您的脚本发送以下 JSON 字段：
 | `misses` | 重新处理了缓存中已有内容的请求：超过该请求本可从缓存读取内容的 5% 且至少 2,000 个 token，并且没有压缩或工具结果清除可以解释缓存读取的不足 |
 | `expected_rebuilds` | 在压缩或清除旧工具结果之后发生的缓存重建次数 |
 | `hit_ratio` | 本次会话中缓存读取 token 占所有输入 token 的比例，范围为 0 到 1。分母包括缓存读取、缓存写入和未缓存的输入。当这些计数全部为零时为 `null` |
-| `cache_write_tokens` | 本次会话中写入缓存的所有 token，包括第一个请求的初始写入 |
+| `cache_write_tokens` | 本次会话中写入缓存的所有 token |
 | `miss_recache_tokens` | 被计为未命中的请求写入缓存的 token |
 | `last_miss_at` | 最后一次未命中发生的时间，以纪元秒表示。当会话中没有未命中时为 `null` |
 | `last_miss_cause` | Claude Code 判定的最后一次未命中的可能原因，详见[最后一次未命中原因](#last-miss-cause)。需要 Claude Code v2.1.260 或更高版本 |
@@ -426,25 +442,27 @@ Claude Code 在终端中的 [`/usage` 命令的 `Prompt cache (main)` 行](https
 2. 使其可执行：`chmod +x ~/.claude/statusline.sh`
 3. 将路径添加到你的[设置](#manually-configure-a-status-line)
 
-Bash 示例使用 [`jq`](https://jqlang.org/) 来解析 JSON。Python 和 Node.js 具有内置的 JSON 解析。
+Bash 示例使用 [`jq`](https://jqlang.org/) 来解析 JSON。
 
 ### 上下文窗口使用情况
 
-显示当前模型和上下文窗口使用情况，带有可视进度条。每个脚本从 stdin 读取 JSON，提取 `used_percentage` 字段，并构建一个 10 字符的栏，其中填充的块（▓）代表使用情况：
+显示当前模型和上下文使用情况，带有可视进度条。
 
-![一个状态行，显示模型名称和带有百分比的进度条](https://mintcdn.com/claude-code/HDAmBwgbrZVk0pOt/images/statusline-context-window-usage.png?fit=max\&auto=format\&n=HDAmBwgbrZVk0pOt\&q=85\&s=f3918a549912dc47e90f2b69e68bc847)
+每个脚本从 stdin 读取 JSON，提取 `used_percentage` 字段，并构建一个 10 字符的栏，其中填充的块（▓）代表使用情况：
+
+![一个状态行，显示模型名称和带有百分比的进度条](https://mintcdn.com/claude-code/DEDiQLmRznKLGtmF/images/statusline-context-window-usage.png?fit=max\&auto=format\&n=DEDiQLmRznKLGtmF\&q=85\&s=bb178ae4f89a1fcb328c91593c68ded4)
 
 ```bash Bash theme={null}
 #!/bin/bash
-# Read all of stdin into a variable
+# 将 stdin 的全部内容读入变量
 input=$(cat)
 
-# Extract fields with jq, "// 0" provides fallback for null
+# 用 jq 提取字段，"// 0" 为 null 提供备用值
 MODEL=$(echo "$input" | jq -r '.model.display_name')
 PCT=$(echo "$input" | jq -r '.context_window.used_percentage // 0' | cut -d. -f1)
 
-# Build progress bar: printf -v creates a run of spaces, then
-# ${var// /▓} replaces each space with a block character
+# 构建进度条：printf -v 生成一串空格，然后
+# ${var// /▓} 将每个空格替换为块字符
 BAR_WIDTH=10
 FILLED=$((PCT * BAR_WIDTH / 100))
 EMPTY=$((BAR_WIDTH - FILLED))
@@ -459,13 +477,13 @@ echo "[$MODEL] $BAR $PCT%"
 #!/usr/bin/env python3
 import json, sys
 
-# json.load reads and parses stdin in one step
+# json.load 一步完成 stdin 的读取和解析
 data = json.load(sys.stdin)
 model = data['model']['display_name']
-# "or 0" handles null values
+# "or 0" 处理 null 值
 pct = int(data.get('context_window', {}).get('used_percentage', 0) or 0)
 
-# String multiplication builds the bar
+# 字符串乘法构建进度条
 filled = pct * 10 // 100
 bar = '▓' * filled + '░' * (10 - filled)
 
@@ -474,16 +492,16 @@ print(f"[{model}] {bar} {pct}%")
 
 ```javascript Node.js theme={null}
 #!/usr/bin/env node
-// Node.js reads stdin asynchronously with events
+// Node.js 通过事件异步读取 stdin
 let input = '';
 process.stdin.on('data', chunk => input += chunk);
 process.stdin.on('end', () => {
     const data = JSON.parse(input);
     const model = data.model.display_name;
-    // Optional chaining (?.) safely handles null fields
+    // 可选链（?.）可安全处理 null 字段
     const pct = Math.floor(data.context_window?.used_percentage || 0);
 
-    // String.repeat() builds the bar
+    // String.repeat() 构建进度条
     const filled = Math.floor(pct * 10 / 100);
     const bar = '▓'.repeat(filled) + '░'.repeat(10 - filled);
 
@@ -495,7 +513,7 @@ process.stdin.on('end', () => {
 
 显示 git 分支，带有暂存和修改文件的颜色编码指示器。此脚本使用[ANSI 转义码](https://en.wikipedia.org/wiki/ANSI_escape_code#Colors)表示终端颜色：`\033[32m` 是绿色，`\033[33m` 是黄色，`\033[0m` 重置为默认值。
 
-![一个状态行，显示模型、目录、git 分支和暂存和修改文件的彩色指示器](https://mintcdn.com/claude-code/HDAmBwgbrZVk0pOt/images/statusline-git-context.png?fit=max\&auto=format\&n=HDAmBwgbrZVk0pOt\&q=85\&s=f13c190724d9ec7188c17cd2f98b7bf4)
+![一个状态行，显示模型、目录、git 分支和暂存和修改文件的彩色指示器](https://mintcdn.com/claude-code/DEDiQLmRznKLGtmF/images/statusline-git-context.png?fit=max\&auto=format\&n=DEDiQLmRznKLGtmF\&q=85\&s=13792de4192ad33a22ae8035462f636f)
 
 每个脚本检查当前目录是否是 git 存储库，计算暂存和修改文件，并显示颜色编码的指示器：
 
@@ -583,11 +601,11 @@ process.stdin.on('end', () => {
 
 ### 成本和持续时间跟踪
 
-跟踪你的会话的 API 成本和经过的时间。`cost.total_cost_usd` 字段累积当前会话中所有 API 调用的估计成本。`cost.total_duration_ms` 字段测量自会话开始以来的总经过时间，而 `cost.total_api_duration_ms` 仅跟踪等待 API 响应的时间。
+使用 `cost.total_cost_usd` 和 `cost.total_duration_ms` [字段](#available-data)跟踪会话的估计成本和经过的时间。
 
 每个脚本将成本格式化为货币并将毫秒转换为分钟和秒：
 
-![一个状态行，显示模型名称、会话成本和持续时间](https://mintcdn.com/claude-code/HDAmBwgbrZVk0pOt/images/statusline-cost-tracking.png?fit=max\&auto=format\&n=HDAmBwgbrZVk0pOt\&q=85\&s=925f7024c3b38be0f0eca63564bfb52f)
+![一个状态行，显示模型名称、会话成本和持续时间](https://mintcdn.com/claude-code/DEDiQLmRznKLGtmF/images/statusline-cost-tracking.png?fit=max\&auto=format\&n=DEDiQLmRznKLGtmF\&q=85\&s=7352e6b2a0593d8329efd784145667bf)
 
 ```bash Bash theme={null}
 #!/bin/bash
@@ -642,7 +660,7 @@ process.stdin.on('end', () => {
 
 你的脚本可以输出多行来创建更丰富的显示。
 
-![一个多行状态行，显示第一行上的模型名称、目录、git 分支，第二行上的上下文使用进度条、成本和持续时间](https://mintcdn.com/claude-code/HDAmBwgbrZVk0pOt/images/statusline-multiline.png?fit=max\&auto=format\&n=HDAmBwgbrZVk0pOt\&q=85\&s=a9d0a2fe8e446d80b1abc46da3f93270)
+![一个多行状态行，显示第一行上的模型名称、目录、git 分支，第二行上的上下文使用进度条、成本和持续时间](https://mintcdn.com/claude-code/DEDiQLmRznKLGtmF/images/statusline-multiline.png?fit=max\&auto=format\&n=DEDiQLmRznKLGtmF\&q=85\&s=2238cb200c8dfb9b9f8c83ef0f82fcf9)
 
 此示例结合了几种技术：基于阈值的颜色（70% 以下为绿色，70-89% 为黄色，90%+ 为红色）、进度条和 git 分支信息。每个 `print` 或 `echo` 语句创建单独的行：
 
@@ -658,7 +676,7 @@ DURATION_MS=$(echo "$input" | jq -r '.cost.total_duration_ms // 0')
 
 CYAN='\033[36m'; GREEN='\033[32m'; YELLOW='\033[33m'; RED='\033[31m'; RESET='\033[0m'
 
-# Pick bar color based on context usage
+# 根据上下文使用情况选择进度条颜色
 if [ "$PCT" -ge 90 ]; then BAR_COLOR="$RED"
 elif [ "$PCT" -ge 70 ]; then BAR_COLOR="$YELLOW"
 else BAR_COLOR="$GREEN"; fi
@@ -745,7 +763,7 @@ process.stdin.on('end', () => {
 
 此示例创建指向你的 GitHub 存储库的可点击链接。按住 Cmd（macOS）或 Ctrl（Windows/Linux）并单击以在浏览器中打开链接。
 
-![一个状态行，显示指向 GitHub 存储库的可点击链接](https://mintcdn.com/claude-code/HDAmBwgbrZVk0pOt/images/statusline-links.png?fit=max\&auto=format\&n=HDAmBwgbrZVk0pOt\&q=85\&s=4778a144a28cb498c99d5fa018bb374a)
+![一个状态行，显示指向 GitHub 存储库的可点击链接](https://mintcdn.com/claude-code/DEDiQLmRznKLGtmF/images/statusline-links.png?fit=max\&auto=format\&n=DEDiQLmRznKLGtmF\&q=85\&s=5e0c842e143c7edcc32fc92c39f5d4fb)
 
 每个脚本获取 git 远程 URL，将 SSH 格式转换为 HTTPS，并将存储库名称包装在 OSC 8 转义码中。Bash 版本使用 `printf '%b'`，它比 `echo -e` 更可靠地跨不同 shell 解释反斜杠转义：
 
@@ -755,13 +773,13 @@ input=$(cat)
 
 MODEL=$(echo "$input" | jq -r '.model.display_name')
 
-# Convert git SSH URL to HTTPS
+# 将 git SSH URL 转换为 HTTPS
 REMOTE=$(git remote get-url origin 2>/dev/null | sed 's/git@github.com:/https:\/\/github.com\//' | sed 's/\.git$//')
 
 if [ -n "$REMOTE" ]; then
     REPO_NAME=$(basename "$REMOTE")
-    # OSC 8 format: \e]8;;URL\a then TEXT then \e]8;;\a
-    # printf %b interprets escape sequences reliably across shells
+    # OSC 8 格式：\e]8;;URL\a，然后是 TEXT，然后是 \e]8;;\a
+    # printf %b 在各种 shell 中都能可靠地解释转义序列
     printf '%b' "[$MODEL] 🔗 \e]8;;${REMOTE}\a${REPO_NAME}\e]8;;\a\n"
 else
     echo "[$MODEL]"
@@ -775,17 +793,17 @@ import json, sys, subprocess, re, os
 data = json.load(sys.stdin)
 model = data['model']['display_name']
 
-# Get git remote URL
+# 获取 git 远程 URL
 try:
     remote = subprocess.check_output(
         ['git', 'remote', 'get-url', 'origin'],
         stderr=subprocess.DEVNULL, text=True
     ).strip()
-    # Convert SSH to HTTPS format
+    # 将 SSH 转换为 HTTPS 格式
     remote = re.sub(r'^git@github\.com:', 'https://github.com/', remote)
     remote = re.sub(r'\.git$', '', remote)
     repo_name = os.path.basename(remote)
-    # OSC 8 escape sequences
+    # OSC 8 转义序列
     link = f"\033]8;;{remote}\a{repo_name}\033]8;;\a"
     print(f"[{model}] 🔗 {link}")
 except:
@@ -805,10 +823,10 @@ process.stdin.on('end', () => {
 
     try {
         let remote = execSync('git remote get-url origin', { encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] }).trim();
-        // Convert SSH to HTTPS format
+        // 将 SSH 转换为 HTTPS 格式
         remote = remote.replace(/^git@github\.com:/, 'https://github.com/').replace(/\.git$/, '');
         const repoName = path.basename(remote);
-        // OSC 8 escape sequences
+        // OSC 8 转义序列
         const link = `\x1b]8;;${remote}\x07${repoName}\x1b]8;;\x07`;
         console.log(`[${model}] 🔗 ${link}`);
     } catch {
@@ -828,7 +846,7 @@ process.stdin.on('end', () => {
 input=$(cat)
 
 MODEL=$(echo "$input" | jq -r '.model.display_name')
-# "// empty" produces no output when rate_limits is absent
+# 当 rate_limits 缺失时，"// empty" 不产生任何输出
 FIVE_H=$(echo "$input" | jq -r '.rate_limits.five_hour.used_percentage // empty')
 WEEK=$(echo "$input" | jq -r '.rate_limits.seven_day.used_percentage // empty')
 
@@ -836,7 +854,7 @@ LIMITS=""
 [ -n "$FIVE_H" ] && LIMITS="5h: $(printf '%.0f' "$FIVE_H")%"
 [ -n "$WEEK" ] && LIMITS="${LIMITS:+$LIMITS }7d: $(printf '%.0f' "$WEEK")%"
 
-# Behind a Claude apps gateway: dollars when the gateway reports them, else the percentage
+# 在 Claude 应用网关后面时：网关报告美元金额时显示美元，否则显示百分比
 SPEND_PCT=$(echo "$input" | jq -r '.rate_limits.spend_limit.used_percentage // empty')
 SPEND_USD=$(echo "$input" | jq -r '.rate_limits.spend_limit | select(.used_usd != null) | "$\(.used_usd) / $\(.limit_usd)"')
 [ -n "$SPEND_PCT" ] && LIMITS="${LIMITS:+$LIMITS }spend: ${SPEND_USD:-$(printf '%.0f' "$SPEND_PCT")%}"
@@ -861,7 +879,7 @@ if five_h is not None:
 if week is not None:
     parts.append(f"7d: {week:.0f}%")
 
-# Behind a Claude apps gateway: dollars when the gateway reports them, else the percentage
+# 在 Claude 应用网关后面时：网关报告美元金额时显示美元，否则显示百分比
 spend = rate.get('spend_limit', {})
 if spend.get('used_percentage') is not None:
     if spend.get('used_usd') is not None:
@@ -890,7 +908,7 @@ process.stdin.on('end', () => {
     if (fiveH != null) parts.push(`5h: ${Math.round(fiveH)}%`);
     if (week != null) parts.push(`7d: ${Math.round(week)}%`);
 
-    // Behind a Claude apps gateway: dollars when the gateway reports them, else the percentage
+    // 在 Claude 应用网关后面时：网关报告美元金额时显示美元，否则显示百分比
     const spend = data.rate_limits?.spend_limit;
     if (spend?.used_percentage != null) {
         parts.push(spend.used_usd != null
@@ -919,14 +937,14 @@ DIR=$(echo "$input" | jq -r '.workspace.current_dir')
 SESSION_ID=$(echo "$input" | jq -r '.session_id')
 
 CACHE_FILE="/tmp/statusline-git-cache-$SESSION_ID"
-CACHE_MAX_AGE=5  # seconds
+CACHE_MAX_AGE=5  # 秒
 
 cache_is_stale() {
     [ ! -f "$CACHE_FILE" ] || \
-    # stat -c %Y (Linux) or stat -f %m (macOS) prints the file's last-modified
-    # time. The Linux form must run first: on Linux, the macOS form prints a
-    # filesystem report to stdout before failing, and that output would be
-    # captured by the command substitution and break the arithmetic.
+    # stat -c %Y（Linux）或 stat -f %m（macOS）打印文件的最后修改
+    # 时间。Linux 形式必须先运行：在 Linux 上，macOS 形式会在失败前
+    # 向 stdout 打印一份文件系统报告，该输出会被命令替换
+    # 捕获并破坏算术运算。
     [ $(($(date +%s) - $(stat -c %Y "$CACHE_FILE" 2>/dev/null || stat -f %m "$CACHE_FILE" 2>/dev/null || echo 0))) -gt $CACHE_MAX_AGE ]
 }
 
@@ -952,15 +970,15 @@ fi
 
 ```python Python theme={null}
 #!/usr/bin/env python3
-import json, sys, subprocess, os, time
+import json, sys, subprocess, os, tempfile, time
 
 data = json.load(sys.stdin)
 model = data['model']['display_name']
 directory = os.path.basename(data['workspace']['current_dir'])
 session_id = data['session_id']
 
-CACHE_FILE = f"/tmp/statusline-git-cache-{session_id}"
-CACHE_MAX_AGE = 5  # seconds
+CACHE_FILE = os.path.join(tempfile.gettempdir(), f"statusline-git-cache-{session_id}")
+CACHE_MAX_AGE = 5  # 秒
 
 def cache_is_stale():
     if not os.path.exists(CACHE_FILE):
@@ -994,6 +1012,7 @@ else:
 #!/usr/bin/env node
 const { execSync } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 let input = '';
@@ -1004,8 +1023,8 @@ process.stdin.on('end', () => {
     const dir = path.basename(data.workspace.current_dir);
     const sessionId = data.session_id;
 
-    const CACHE_FILE = `/tmp/statusline-git-cache-${sessionId}`;
-    const CACHE_MAX_AGE = 5; // seconds
+    const CACHE_FILE = path.join(os.tmpdir(), `statusline-git-cache-${sessionId}`);
+    const CACHE_MAX_AGE = 5; // 秒
 
     const cacheIsStale = () => {
         if (!fs.existsSync(CACHE_FILE)) return true;
@@ -1084,46 +1103,6 @@ model=$(echo "$input" | grep -o '"display_name":"[^"]*"' | cut -d'"' -f4)
 dirname="${cwd##*[/\\]}"
 echo "$dirname [$model]"
 ```
-
-## 子代理状态行
-
-`subagentStatusLine` 设置为代理面板中显示的每个[子代理](https://code.claude.com/docs/zh-CN/sub-agents.md)呈现自定义行体。使用它来替换默认的 `name · description · token count` 行为你自己的格式。
-
-```json theme={null}
-{
-  "subagentStatusLine": {
-    "type": "command",
-    "command": "~/.claude/subagent-statusline.sh"
-  }
-}
-```
-
-该命令在每个刷新周期运行一次，所有可见的子代理行作为单个 JSON 对象通过 stdin 传入。输入包括[基本 hook 字段](https://code.claude.com/docs/zh-CN/hooks.md#common-input-fields)、表示可用行宽的 `columns` 字段，以及每行对应一个条目的 `tasks` 数组，详见[任务字段](#task-fields)。
-
-将一个 JSON 行写入 stdout，用于你想覆盖的每一行，形式为 `{"id": "<task id>", "content": "<row body>"}` 。`content` 字符串按原样呈现，包括 ANSI 颜色和 OSC 8 超链接。省略任务的 `id` 以保持该行的默认呈现；发出空 `content` 字符串以隐藏它。
-
-适用于 `statusLine` 的相同信任、`disableAllHooks` 和 [`allowManagedHooksOnly`](https://code.claude.com/docs/zh-CN/settings-reference#allowmanagedhooksonly) 门控也适用于此处。插件可以在其[`settings.json`](https://code.claude.com/docs/zh-CN/plugins/manifest-reference#standard-layout)中提供默认的 `subagentStatusLine`，但与钩子不同，即使插件在托管设置 `enabledPlugins` 中被强制启用，插件值也不会在 `allowManagedHooksOnly` 下运行。
-
-### 任务字段
-
-`tasks` 数组中的每个条目使用以下字段描述一个子代理行。标记为可选的字段在没有值时会被省略，因此请在脚本中处理其缺失的情况。
-
-| 字段 | 类型 | 描述 |
-| :- | :- | :- |
-| `id` | string | 任务的标识符。在为该行写回的行中将其作为 `id` 原样返回 |
-| `name` | string，可选 | 子代理的[称呼名称](https://code.claude.com/docs/zh-CN/sub-agents.md#subagent-names)（如果有） |
-| `type` | string | 任务类型：`local_agent` |
-| `agentType` | string | 任务运行所用的子代理类型，例如内置的 [`Explore`](https://code.claude.com/docs/zh-CN/sub-agents#built-in-subagents) 或自定义的 `code-reviewer`。其值与 hook 接收到的 [`agent_type`](https://code.claude.com/docs/zh-CN/hooks#subagentstart) 相同。需要 Claude Code v2.1.293 或更高版本 |
-| `status` | string | 任务状态，例如 `running`、`completed`、`failed` 或 `killed` |
-| `description` | string | 任务的简短描述，例如 Claude 在生成该子代理时给出的描述 |
-| `label` | string | Claude Code 提供的任务简短进度摘要（如果有），否则与 `description` 文本相同 |
-| `startTime` | number | 任务开始时间，以自 Unix 纪元以来的毫秒数表示 |
-| `model` | string，可选 | 任务运行所用的已解析模型 ID。在模型解析之前省略 |
-| `effort` | string 或 number，可选 | 在子代理的[定义 frontmatter](https://code.claude.com/docs/zh-CN/sub-agents.md#supported-frontmatter-fields) 中或单次调用时为其设置的推理 effort：`low`、`medium`、`high`、`xhigh`、`max` 或数字 token 预算。这是所配置的值，当模型不支持该级别时，Claude Code 实际应用的 effort 可能会有所不同。未设置 effort 时省略 |
-| `contextWindowSize` | number，可选 | `model` 的上下文窗口（以 token 计），计算方式与主状态栏的 [`context_window.context_window_size`](#context-window-fields) 相同，因此您可以根据 `tokenCount` 渲染每行百分比。当 `model` 被省略时也会省略 |
-| `tokenCount` | number | 子代理的累计 token 数，即默认行中显示的数值 |
-| `tokenSamples` | array of numbers | 最近最多 16 个 `tokenCount` 读数，每个刷新周期一个，按从旧到新排列，最后一个为当前值 |
-| `cwd` | string | 子代理的工作目录：如果子代理在自己的目录（例如隔离的 worktree）中运行，则为该目录，否则为会话的工作目录 |
 
 ## 提示
 
@@ -1207,6 +1186,7 @@ Claude Code 仅在脚本以代码 0 退出后才显示其输出：
 
 在[全屏渲染](https://code.claude.com/docs/zh-CN/fullscreen.md)之外，Claude Code 在与您的状态栏相同的行上显示通知。在全屏渲染中，Claude Code 会为通知提供单独的一行。
 
-* 系统通知，如 MCP 服务器错误和自动更新，显示在该行的右侧。临时通知，如上下文不足警告，也会在此区域轮流显示。
+* 如果您可以运行 [`/notifications`](https://code.claude.com/docs/zh-CN/commands#all-commands) 命令，新通知会显示在您的状态栏下方
+* 系统通知，如自动更新，显示在该行的右侧。临时通知，如上下文不足警告，也会在此区域轮流显示。
 * 启用详细模式会向此区域添加 token 计数器，显示的是最后一次 API 响应所报告的上下文大小，而不是[旋转指示器旁边的每轮计数](https://code.claude.com/docs/zh-CN/costs.md#read-the-token-count-beside-the-spinner)
-* 在窄终端上，这些通知可能会截断您的状态栏输出
+* 当通知无法放在状态栏旁边时，该通知会移到下方的一行
