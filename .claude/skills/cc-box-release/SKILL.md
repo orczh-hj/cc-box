@@ -74,7 +74,7 @@ prepare（bump 三处版本号 → CHANGELOG → `git add -A` 提交）→ 分�
 
 - **构建机构建的是 tag 指向的 commit，不是 main HEAD**：调用方（`release.js` 的 `remoteBuildCmd`）先 `git fetch origin` + `git checkout --detach <sha>`，构建机平时停在 detached HEAD（上一轮留下的），所以是 fetch 不是 pull。main 在 tag 之后继续前进（如 Cargo.lock 补提交、发布脚本修复）不影响发布。checkout 放调用方而不是 runner 里——构建机执行的是 checkout 后工作树里的 runner，可能是旧版。取 tag 的 commit SHA 用 `rev-parse "vX.Y.Z^{commit}"`（annotated tag 对象 SHA ≠ commit SHA，且 Windows cmd 会吃掉裸的 `^`，必须带引号）
 - **统一构建入口** `scripts/remote-release-build.sh`（mac 与 WSL 共用）：校验 HEAD == Release commit（fetch/checkout 没落地或 Gitee 镜像滞后在此拦截，绝不构建错版本）→ `npm install` → 显式检查签名钥文件（不能靠 `cat` 失败兜底：`export` 内建会吞掉命令替换的退出码，`set -e` 拦不住）→ `tauri build --config scripts/tauri-updater-config.json`
-- **产物名**：mac updater 包是 Tauri `createUpdaterArtifacts` 的固定命名 `CC-Box.app.tar.gz`（无版本/架构后缀，位于 `bundle/` 根而非 `bundle/macos/`），与 GitHub 资产、OSS 历史版本同名；其余为 `产品_版本_架构` 命名
+- **产物名**：mac updater 包是 Tauri `createUpdaterArtifacts` 的固定命名 `CC-Box.app.tar.gz`（无版本/架构后缀，与 `.sig` 同在 `bundle/macos/`，dmg 在 `bundle/dmg/`），与 GitHub 资产、OSS 历史版本同名；其余为 `产品_版本_架构` 命名
 - **签名产物**：裸 `tauri:build` 不生成 `.sig`（`tauri.conf.json` 未启用 `createUpdaterArtifacts`）；发布构建统一加 `--config scripts/tauri-updater-config.json`（独立文件是为了绕开 cmd/bash/wsl 三层引号）。macOS/Linux 的打包目标由 `tauri.macos.conf.json` / `tauri.linux.conf.json` 提供
 - **顺序**：OSS 先上（更新通道先上线）→ GitHub Release。更新通道在 OSS，GitHub 产物只是存档镜像
 - **产物完整性**：mac 产物 scp 后字节数核对（`stat -f%z`，拦半截传输）；WSL 产物经 `/mnt/c/Users/orczh/cc-box-out/` 中转本地复制，`cp` 失败即非零退出；内容完整性由签名链兜底
