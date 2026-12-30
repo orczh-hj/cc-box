@@ -58,7 +58,7 @@ npm run release -- --local --bump <level> --notes "<notes>"
 prepare（bump 三处版本号 → CHANGELOG → `git add -A` 提交）→ 分仓库推送 main + tag → **三机并行本地构建**（不走 GitHub CI）→ OSS（产物 + 当版 `notes/<版本>.json` + `latest.json`）→ GitHub Release 建正式版（产物 best-effort 上传，失败仅告警）。全程开着代理即可一次跑完（脚本按命令分域）。
 
 - **断点续跑**：任何一步失败 → **重跑与首次完全相同的命令**（含 `--bump` 与 `--notes`），脚本幂等并自动锁定在途版本。不要改成 `--exact`。构建按机器粒度跳过：该机产物已就位（存在且非空）则不再构建
-- **构建机日志**：输出逐行带 `[mac]`/`[wsl]`/`[win]` 前缀实时回传；单机超时 60 分钟，超时只 kill 本机进程句柄，**wsl 内/远端构建可能仍在跑**，重跑前先确认已安静（并发构建会同抢 cargo 锁）
+- **构建机日志**：输出逐行带 `[mac]`/`[wsl]`/`[win]` 前缀实时回传；单机超时 60 分钟，超时只 kill 本机进程句柄——**任一机失败导致脚本退出时同理，wsl 内/远端构建会被孤儿化继续跑**（v0.17.32 实测发生两次），重跑前先确认已安静（`pgrep -f 'tauri build'`，并发构建会同抢 cargo 锁；产物判定只认本地 `releases/`，孤儿跑完也不会被收集，白烧电）
 - **网络域**：GitHub 走代理（默认 `127.0.0.1:33210`，`CC_BOX_PROXY` 可覆盖），Gitee/OSS 强制直连，局域网 ssh/scp 清代理。代理不可用但 GitHub 直连正常时，用 `NO_PROXY="github.com,githubusercontent.com,objects.githubusercontent.com"` 前缀直连续跑（`release.js` 只覆盖 `*_PROXY`，不碰 `NO_PROXY`）
 - **分仓库推送**：GitHub 失败阻断；Gitee 失败仅告警。**Gitee 滞后会让 WSL 构建机（remote 走 Gitee）SHA 校验失败**——报错先按提示补推 Gitee 再重跑
 
@@ -87,7 +87,7 @@ prepare（bump 三处版本号 → CHANGELOG → `git add -A` 提交）→ 分�
 4. `linuxdeploy-plugin-gtk.sh`（`raw.githubusercontent.com/tauri-apps/linuxdeploy-plugin-gtk/master/`）
 5. `linuxdeploy-plugin-gstreamer.sh`（`raw.githubusercontent.com/tauri-apps/linuxdeploy-plugin-gstreamer/master/`）
 
-在 Windows 侧经代理下载后放入 WSL 缓存即可（缓存名 = URL basename；`appimagetool-x86_64.AppImage` 是 v1 遗物，v2 不需要）。另需 `apt install libfuse2t64`（AppImage 工具运行时依赖；WSL 默认用户密码锁死，装包用 `wsl -d Ubuntu-24.04 -u root --`，带 sudo 会挂死）。代理只绑 Windows `127.0.0.1`，WSL 经宿主网关 IP（`172.27.0.1`）连不上，别绕这条路
+在 Windows 侧经代理下载后放入 WSL 缓存即可（`appimagetool-x86_64.AppImage` 是 v1 遗物，v2 不需要）。**缓存名 ≠ 一律 URL basename，有一个例外**：4 个按 basename 命中（实测：主工具带 `-x86_64`、AppRun、两个 .sh 均命中），唯独 plugin-appimage 要的是**无架构后缀**的 `linuxdeploy-plugin-appimage.AppImage`——按 URL basename 放会miss并触发重新下载（v0.17.32 实测）。另需 `apt install libfuse2t64`（AppImage 工具运行时依赖；WSL 默认用户密码锁死，装包用 `wsl -d Ubuntu-24.04 -u root --`，带 sudo 会挂死）。代理只绑 Windows `127.0.0.1`，WSL 经宿主网关 IP（`172.27.0.1`）连不上，别绕这条路。**WSL 直连 GitHub 非完全不通**：实测 16MB 文件数分钟可下完，只是慢且不可靠——缓存仍是正解，但一次下载没死不代表卡死，先看缓存目录有没有在长
 
 ### 特殊情况
 
