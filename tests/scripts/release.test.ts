@@ -5,13 +5,14 @@ import path from 'node:path'
 // release.js 是 CJS,module.exports 经 Vitest 互操作为默认导出
 import releaseModule from '../../scripts/release.js'
 
-const { generateLatestJson, changelogHasEntry, bumpVersion, changelogTopVersion, expectedArtifactNames, artifactsPresent } = releaseModule as {
+const { generateLatestJson, changelogHasEntry, bumpVersion, changelogTopVersion, expectedArtifactNames, artifactsPresent, winPathToWsl } = releaseModule as {
   generateLatestJson: (p: Record<string, unknown>) => Record<string, any>
   changelogHasEntry: (content: string, version: string) => boolean
   bumpVersion: (v: string, t: string) => string
   changelogTopVersion: (content: string) => string | null
   expectedArtifactNames: (v: string) => Record<'win' | 'mac' | 'wsl', string[]>
   artifactsPresent: (dir: string, names: string[]) => boolean
+  winPathToWsl: (p: string) => string
 }
 
 describe('changelogHasEntry（CHANGELOG 幂等查重,格式无 v 前缀）', () => {
@@ -171,5 +172,36 @@ describe('artifactsPresent（--local 断点续跑的"该机产物已就位"判�
     expect(artifactsPresent(dir, ['a.exe', 'a.exe.sig'])).toBe(false)
     fs.writeFileSync(path.join(dir, 'a.exe.sig'), '')
     expect(artifactsPresent(dir, ['a.exe', 'a.exe.sig'])).toBe(false)
+  })
+})
+
+describe('winPathToWsl（本机 WSL 产物中转路径换算）', () => {
+  // WSL 产物 cp 到 /mnt/c 中转目录,Node 按 C: 路径取回——两侧路径必须指向同一目录,
+  // 换算错 = collect 永远找不到文件
+  it('ReleaseScript_WinPathToWsl_001', () => {
+    expect(winPathToWsl('C:\\Users\\orczh\\cc-box-out')).toBe('/mnt/c/Users/orczh/cc-box-out')
+    expect(winPathToWsl('D:\\data\\x')).toBe('/mnt/d/data/x')
+  })
+
+  // 非 Windows 盘符路径直接报错(静态断言,比静默拼出坏路径好)
+  it('ReleaseScript_WinPathToWsl_002', () => {
+    expect(() => winPathToWsl('/usr/local/x')).toThrow()
+  })
+
+  // 累加 note 不进 latest.json:notes 字段照旧只有最新一版原文(老客户端零影响);
+  // 各版 notes 走独立文件 cc-box/notes/<版本>.json,latest.json 格式不变
+  it('ReleaseScript_LatestJsonNoHistory_003', () => {
+    const files = Object.values(expectedArtifactNames('0.17.32')).map((name) => ({ name, path: `d/${name}` }))
+    const json = generateLatestJson({
+      version: 'v0.17.32',
+      releaseNotes: '### 修复\n\n- **A**:修好 A',
+      files,
+      bucketName: 'cc-box',
+      endpoint: 'oss-cn-beijing.aliyuncs.com',
+      readFileContent: () => '',
+      getFileSize: () => 1,
+    })
+    expect(json.notes).toBe('### 修复\n\n- **A**:修好 A')
+    expect(json).not.toHaveProperty('notes_history')
   })
 })

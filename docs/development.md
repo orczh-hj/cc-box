@@ -287,7 +287,7 @@ UI 已浏览器化（一套 UI 走桌面 Tauri / 宽屏浏览器 / 手机浏览�
 - **Windows**：MSVC 工具链 + C++ Build Tools，`link.exe` 须为 MSVC 版本；首次打包下载 NSIS 组件需代理。
 - **mac 测试机（SSH 免密）**：`ssh wangdatong@192.168.5.119` 可直接执行拉取/构建/安装/读日志——源码在 `~/Desktop/czh/cc-box`，node 在 `/opt/homebrew/bin`（需加 PATH），安装 = 退出 CC-Box 后替换 `/Applications/CC-Box.app`；GUI 按键测试仍需用户配合。**mac 只是测试机：不在上面改代码或暂存**，新版本一律本地提交推送后 mac `git pull`，再 `npm run tauri:build`（增量约 2 分钟）
 - **Windows 测试机**：`F416-02@192.168.5.200`（编译产物发送目标，用户手测；SSH/共享方式按需探测）。
-- **F416-02 的 WSL2（Linux x64 构建机，发布用）**：`ssh F416-02@192.168.5.200` 后 `wsl -d <发行版>` 进入；仓库 `~/cc-box`（remote 走 Gitee 直连，镜像滞后由 `scripts/remote-release-build.sh` 的 SHA 校验拦截）；产物经 `/mnt/c/Users/F416-02/cc-box-out/` 中转再 scp。发行版名/依赖清单/安装步骤 → release-process.md「构建机一次性准备」。**状态：待装机**——装好并放签名钥后，`release.js --local` 的 linux 构建支路即启用。
+- **本机 WSL2（Linux x64 构建机，发布用）**：本机直接 `wsl -d Ubuntu-24.04` 调用（不经 ssh）；默认用户 `orczh`（密码锁定，root 走 `wsl -d Ubuntu-24.04 -u root`）；仓库 `~/cc-box`（remote 走 Gitee 直连，镜像滞后由 `scripts/remote-release-build.sh` 的 SHA 校验拦截）；产物经 `/mnt/c/Users/orczh/cc-box-out/` 中转（Windows 侧 = `%USERPROFILE%\cc-box-out`）。node/rust 装在用户 home，登录 shell（`bash -lc`）才带 PATH。环境清单/踩坑 → cc-box-release skill「构建拓扑」。**状态：就绪（2026-12-30，cargo check 全依赖编译通过，签名钥 + 密码已就位并验签通过）**，`release.js --local` 可用。钥与密码的备忘 → 仓库根 `SIGNING-KEY.local.md`（不入库）。
 - **发布签名私钥（updater）**：只在各构建机 `~/.cc-box/release/signing.key` + `signing.pwd`（win 本机 = `%USERPROFILE%\.cc-box\release\`），绝不入仓库——`--local` 发布的前提。
 - **双仓库**：GitHub（下载必须代理、推送偶尔直连）/ Gitee（直连）。
 

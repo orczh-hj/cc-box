@@ -27,6 +27,13 @@ Desktop.ini
 # OSS config (contains secrets)
 scripts/oss-config.json
 
+# updater 签名密钥本地备忘（含私钥密码）
+*.local.md
+
+# 宣传视频工作线（素材与生成物，不进仓库）
+video/
+.claude/skills/czh-ccbox-promo-video/
+
 # OSS tool (downloaded on demand)
 ossutil64.exe
 ossutil64

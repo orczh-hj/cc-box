@@ -28,6 +28,7 @@
 - **「同一条命令在 CC-Box 里失败、在终端里成功」：把失败进程的真实环境搬出来，只换一个变量做对照**：市场添加报 `Command 'git' not found or is in an unsafe location`，PATH 和 git 都正常，按报错字面查「git 在哪」没有出路。做法：读失败进程的环境块和 cwd（只读 PEB），原样灌给一次等价调用，先确认这样**不复现**，再逐个变量对照（这次换 cwd 一轮就定：主目录复现、项目目录不复现）。报错文案的判定逻辑从 `claude.exe` 里抽 JS 读（`dd` 定位字符串偏移），比猜它的查找规则可靠。机制与修法见 [docs/extensions.md](extensions.md)「CLI 输出实时呈现」。
 - **PowerShell 下发布命令绕过 npm 直接调 node**：`npm run release -- --bump patch --notes '...'` 经 PowerShell 时 `--bump` / `--notes` 被 npm 吞掉、带空格的 notes 被拆散（报「需要指定 --bump」），用 `node scripts/release.js --bump patch --notes '...'` 传参干净。skill 里的 npm 写法是给 bash 的。
 - **PowerShell 里逗号列表必须加引号**：`npm run download-deps -- --claude-versions 2.1.358,2.1.354,...` 经 PowerShell 时逗号列表被当成数组字面量展开成独立位置参数，`--claude-versions` 标志整个丢失，脚本只处理了第一个版本且 `--skip-git` 也没传到（2026-12 实际发生，白下载一半）。逗号列表加引号，或改用 Bash 工具跑。
+- **Git Bash 调 wsl 时 `/mnt/...` 参数会被 MSYS 改写成本机路径**：`wsl -d Ubuntu-24.04 -- bash /mnt/c/.../x.sh` 经 Bash 工具跑，`/mnt/c/...` 被 Git Bash 补上 MSYS 安装前缀变成 `.../PortableGit/mnt/c/...`，WSL 内报 No such file；且 wsl.exe 自身 exit 0 掩盖失败（2026-12-30 准备 WSL 构建机时实际发生，脚本根本没跑）。调 wsl 传 WSL 侧路径用 PowerShell 工具，或命令前缀 `MSYS_NO_PATHCONV=1`。
 - **代码注释和手测条目里对第三方库行为的断言，按当前版本核实**：阅读器横向滚动的根因是注释写着「长公式由 KaTeX 自带的 `.katex-display`（`overflow-x: auto`）滚动」，据此容器没开滚动——katex 0.19.1 的样式表里没有任何 `overflow-x` 规则（行内公式则是 0.19 起自己会在运算符处折行）。同一缺陷还被手测条目写成「只有公式长到溢出时才有横向滚动条」的预期。排查时直接在 `node_modules/<库>/dist/*.css` 和构建产物里搜那条规则，再用真实组件渲染量 `scrollWidth`（临时 Vite 入口挂载组件 + Playwright 手机视口，别手抄 scoped CSS）。
 - **全量测试偶发红、单跑稳定绿，先按「并行窗口竞争」排查再谈代码回归**（2026-12，`ProxyServer_PortLifecycle_009` 发布前两次全量红、单跑绿、第三次全量又全绿）：该测试故意探测端口生命周期（squatter 占住持久化端口 → 期望启动被拒 → 释放后重启复用同端口），释放与重启之间有窗口，并行测试或本机真实 CC-Box 的 provider-proxy 恰好绑走同端口就翻车。判断依据是「同一测试、失败点在端口绑定、三次运行结果不稳定」——这是环境竞争不是回归，不阻塞发布，报告里写明即可；发布前全量再跑一次取绿作为基线。
 - **编辑面板的「视图合成」要以面板内的开关意图为准，不能直接传落盘 meta**（2026-12，Q Zhipu GLM 勾选「应用通用配置」没反应）：该 Provider 的 `meta.commonConfigEnabled` 已落盘为 `false`（曾被取消勾选），面板勾选后 `effectiveFrom` 把 `props.provider.meta` 原样传给 `resolveEffective`，过期 `false` 把本次勾选挡回覆盖层——JSON 一个字不变；保存路径不看 meta 反而正常，症状成了「勾选无即时反馈，保存重开才生效」。外部 common 更新触发的重算分支同理。对策：合并分支用 `viewMeta()` 强制 `commonConfigEnabled: true`（UI 意图就是「应用」）；以持久化数据为准的调用点（激活合成、Key 预检）继续用落盘 meta，不动。附带认知：覆盖层已物化通用配置内容的 Provider，勾选瞬间 JSON 不会有可见变化（物化值与 common 相同，合并结果一致），可见信号是保存后覆盖层被剔除、common 后续修改跟着生效。
@@ -150,7 +151,7 @@
 
 - GitHub 下载/克隆必须代理，推送偶尔可直连；代理经 `set_proxy` 开关，偶尔崩溃、不定时恢复；开代理后 Gitee/OSS 可能无法访问，用完及时关。
 - 上传 OSS 不需要代理（国内站点）。
-- 发布脚本按命令分域，全程开代理可一次跑完（见 docs/release-process.md）。
+- 发布脚本按命令分域，全程开代理可一次跑完（见 cc-box-release skill「标准流程」）。
 - `cargo test` 必须在 `src-tauri/` 下执行：`.cargo/config.toml` 按当前目录发现，其中的 `runner`（test-runner.ps1）负责给链接了 tauri 的 lib 测试 exe 放外挂 manifest。从项目根用 `--manifest-path` 跑不会加载它，测试程序启动即 `0xC0000139`（找不到 `TaskDialogIndirect`），cargo 只报 `test failed` 且没有任何用例输出；PowerShell 子进程继承了「严重错误不弹窗」的错误模式，系统弹窗也看不到。
 - 本机 PortableGit 的状态不等于新用户首装：本机 `etc\gitconfig` 的 `credential.helper` 早已是 GCM，新解压的仍是包内 `helper-selector`。「只在用户机器出现」时先对比这类落盘状态。
 - mac 打 DMG 时不要在 Finder 里拖动刚生成的卷，否则 `hdiutil detach` 失败。

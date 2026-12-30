@@ -44,9 +44,10 @@ CC-Box 有 **6 个相互独立的发布对象**。桌面版本发布 ≠ 其他�
 
 1. **测试全绿**：`cd src-tauri && cargo test` + `npm test`（`remote/web-assets` 改动时另跑 `cd remote/web-assets && cargo test`）
 2. **协议改动**：确认四处同步（crate 定义 / protocol.ts / samples / remote/docs/protocol.md）
-3. **敏感文件与无关改动**：`git status` 不应有 oss-config.json、截图、日志、本地测试安装包（`*-setup-local.exe` 已在 .gitignore）。**release.js 提交是 `git add -A`**——无关改动会一并进 Release commit，发现时先单独提交或暂存
-4. **版本号一致性**：`package.json` 与 `src-tauri/tauri.conf.json` 由脚本统一 bump；手工本地试构建不要只改其中一个（`APP_VERSION` 取 `package.json`，包版本取 `tauri.conf.json`，二者不一致会让更新标记 `fromVersion` 判等失效）
-5. **构建机就位（`--local` 前提）**：三台构建机（win 本机 / mac 测试机 / F416-02 WSL）的 `~/.cc-box/release/signing.key + signing.pwd` 在位且 mac、F416-02 可 ssh；一次性准备见 docs/release-process.md「构建机一次性准备」
+3. **敏感文件与无关改动**：`git status` 不应有 oss-config.json、截图、日志、本地测试安装包（`*-setup-local.exe` 已在 .gitignore）。**release.js 提交是 `git add -A`**——无关改动会一并进 Release commit，发现时先单独提交或暂存；新增 Rust crate 时必须把它的 `target/` 加进 `.gitignore`（否则数百个 .o/.pdb 进 Release commit）
+4. **版本号一致性**：`package.json` / `src-tauri/tauri.conf.json` / `Cargo.toml` 三处由脚本统一 bump；手工本地试构建不要只改其中一个（`APP_VERSION` 取 `package.json`，包版本取 `tauri.conf.json`，二者不一致会让更新标记 `fromVersion` 判等失效）
+5. **构建机就位（`--local` 前提）**：三台构建机（win 本机 / mac 测试机 / 本机 WSL2）的 `~/.cc-box/release/signing.key + signing.pwd` 在位（WSL 侧指 WSL 内 home）且 mac 可 ssh。私钥文件、密码、各机路径记在仓库根 `SIGNING-KEY.local.md`（`.gitignore` 的 `*.local.md` 忽略，`git add -A` 捞不到）——**丢了密码只能换钥、存量用户自动更新断一次**，找密码先看它
+6. **先开代理**：代理不通时 `gh release view <上次版本>` 查询失败，脚本会把**已发布完的上一版**误判为「未完成的发布」——不 bump、不写 CHANGELOG，却把全部改动 `git add -A` 提交成一个与上一版同名的 `Release` commit。症状：首次运行就打印 `检测到未完成的发布 vX.Y.Z`。处置：确认该 commit 未推送后 `git reset --soft HEAD~1` 撤销，开代理再重跑
 
 ### 标准流程
 
@@ -54,12 +55,30 @@ CC-Box 有 **6 个相互独立的发布对象**。桌面版本发布 ≠ 其他�
 npm run release -- --local --bump <level> --notes "<notes>"
 ```
 
-自动更新版本号 → CHANGELOG → 提交推送 → **三机并行本地构建**（win 本机 + ssh mac + ssh F416-02 WSL，不走 GitHub CI）→ OSS（产物 + `latest.json`）→ GitHub Release 建正式版（产物 best-effort 上传，失败仅告警）。
+prepare（bump 三处版本号 → CHANGELOG → `git add -A` 提交）→ 分仓库推送 main + tag → **三机并行本地构建**（不走 GitHub CI）→ OSS（产物 + 当版 `notes/<版本>.json` + `latest.json`）→ GitHub Release 建正式版（产物 best-effort 上传，失败仅告警）。全程开着代理即可一次跑完（脚本按命令分域）。
 
-- **断点续跑**：任何一步失败 → **重跑与首次完全相同的命令**（含 `--bump` 与 `--notes`），脚本幂等并自动锁定在途版本。不要改成 `--exact`。构建按机器粒度跳过：该机产物已就位（存在且非空）则不再构建，失败的机器修复后重跑只补缺的机器
-- **构建机日志**：远端输出逐行带 `[mac]`/`[wsl]`/`[win]` 前缀实时回传；单机超时 60 分钟，超时只 kill 本机 ssh，**远端进程可能仍在跑**，重跑前先确认该机安静
-- **网络域**：GitHub 走代理（默认 `127.0.0.1:33210`，`CC_BOX_PROXY` 可覆盖），Gitee/OSS 强制直连，局域网 ssh/scp 清代理（`lan` 域，含 ALL_PROXY）。代理不可用但 GitHub 直连正常时，用 `NO_PROXY="github.com,githubusercontent.com,objects.githubusercontent.com"` 前缀直连续跑（`release.js` 只覆盖 `*_PROXY`，不碰 `NO_PROXY`）
+- **断点续跑**：任何一步失败 → **重跑与首次完全相同的命令**（含 `--bump` 与 `--notes`），脚本幂等并自动锁定在途版本。不要改成 `--exact`。构建按机器粒度跳过：该机产物已就位（存在且非空）则不再构建
+- **构建机日志**：输出逐行带 `[mac]`/`[wsl]`/`[win]` 前缀实时回传；单机超时 60 分钟，超时只 kill 本机进程句柄，**wsl 内/远端构建可能仍在跑**，重跑前先确认已安静（并发构建会同抢 cargo 锁）
+- **网络域**：GitHub 走代理（默认 `127.0.0.1:33210`，`CC_BOX_PROXY` 可覆盖），Gitee/OSS 强制直连，局域网 ssh/scp 清代理。代理不可用但 GitHub 直连正常时，用 `NO_PROXY="github.com,githubusercontent.com,objects.githubusercontent.com"` 前缀直连续跑（`release.js` 只覆盖 `*_PROXY`，不碰 `NO_PROXY`）
 - **分仓库推送**：GitHub 失败阻断；Gitee 失败仅告警。**Gitee 滞后会让 WSL 构建机（remote 走 Gitee）SHA 校验失败**——报错先按提示补推 Gitee 再重跑
+
+### 构建拓扑（为什么是这三台机器）
+
+**Linux x64 只能在 x86_64 上原生构建**——mac 是 Apple Silicon，装 Linux 虚拟机只能出 aarch64 包（现有 linux-x64 用户的更新通道会断），因此 Linux 包固定放本机 WSL2（原生 x64、零模拟、`wsl` 直调），mac 只出 mac 包：
+
+| 构建机 | 产物 | 调用方式 |
+|---|---|---|
+| win 开发机（本机） | `CC-Box_x.y.z_x64-setup.exe` + `.sig` | 本机 `npm run tauri:build` |
+| mac 测试机（192.168.5.119） | `..._aarch64.dmg`、`..._aarch64.app.tar.gz` + `.sig` | ssh，仓库 `/Users/wangdatong/Desktop/czh/cc-box` |
+| 本机 WSL2（Ubuntu-24.04） | `..._amd64.AppImage` + `.sig` | `wsl -d Ubuntu-24.04`，仓库 `~/cc-box`（remote 走 Gitee 直连） |
+
+- **统一构建入口** `scripts/remote-release-build.sh`（mac 与 WSL 共用）：校验 HEAD == Release commit（Gitee 镜像滞后在此拦截，绝不构建错版本）→ `npm install` → 显式检查签名钥文件（不能靠 `cat` 失败兜底：`export` 内建会吞掉命令替换的退出码，`set -e` 拦不住）→ `tauri build --config scripts/tauri-updater-config.json`
+- **签名产物**：裸 `tauri:build` 不生成 `.sig`（`tauri.conf.json` 未启用 `createUpdaterArtifacts`）；发布构建统一加 `--config scripts/tauri-updater-config.json`（独立文件是为了绕开 cmd/bash/wsl 三层引号）。macOS/Linux 的打包目标由 `tauri.macos.conf.json` / `tauri.linux.conf.json` 提供
+- **顺序**：OSS 先上（更新通道先上线）→ GitHub Release。更新通道在 OSS，GitHub 产物只是存档镜像
+- **产物完整性**：mac 产物 scp 后字节数核对（`stat -f%z`，拦半截传输）；WSL 产物经 `/mnt/c/Users/orczh/cc-box-out/` 中转本地复制，`cp` 失败即非零退出；内容完整性由签名链兜底
+- **目标可覆盖**：`CC_BOX_MAC_SSH` / `CC_BOX_WSL_DISTRO` 环境变量临时改 mac 目标 / WSL 发行版
+
+**WSL 构建机环境**（2026-12-30 已就绪，记备查）：Ubuntu-24.04 默认用户 `orczh`（密码锁定，root 走 `-u root`）；apt 清单 `build-essential curl file git xz-utils pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev`（**libssl-dev 必装**，干净系统没有它 `openssl-sys` 编译失败）；node 20 在 `~/.local/node`、PATH 写进 `~/.profile`（runner 的 `bash -lc` 靠它）；rustup + cargo 走 rsproxy 镜像；npm registry npmmirror。全链路国内直连免代理。
 
 ### 特殊情况
 
@@ -69,31 +88,21 @@ npm run release -- --local --bump <level> --notes "<notes>"
 | 单个构建机失败 | 修复该机后重跑同一命令（已完成平台自动跳过）；SHA 校验失败 = 构建机代码没同步到 Release commit，先补同步 |
 | 仅补传 OSS | `npm run release -- --oss-only vX.Y.Z`（GitHub 产物没传齐时自动回退本机 `releases/<ver>/` 产物，全程免代理） |
 | GitHub Release 产物上传失败 | 不阻断（更新通道在 OSS）；重跑同一命令自动补传 |
-| CI 兜底重发 | 三台构建机全不可用时：Actions 手动 dispatch（ref 选 tag）→ `--exact --skip-ci` 收尾，见 release-process.md「CI 兜底」 |
+| Gitee 推送告警 | 不阻断；补推：`git -c http.sslVerify=false push https://gitee.com/orczh/cc-box.git main --tags`。**始终分 URL 推送**（多 URL origin 下 `git push origin` 会连推两仓库，代理环境 Gitee 必失败） |
+| Release commit 误入文件 | 先确认 GitHub 未收到（`git ls-remote` 对比本地 HEAD），未收到才可 `git rm -r --cached <target>` 后 amend |
+| CI 兜底重发 | 见下文「CI 兜底」 |
 | 指定级别 | `--bump patch/minor/major`（**major/minor 仅在用户明确要求时使用**） |
 | 没有变更 | 提示用户，中止 |
 | 撤回某版本后重发下一版 | **先清 CHANGELOG 顶部段 + 三处 tag**，见「删除/回滚已发布版本」 |
-| 产物下载失败（CDN `PROTOCOL_ERROR` / 代理不通，仅 CI 兜底路径） | 手动断点续传预下载到 `releases/vX.Y.Z/`，再 `--oss-only`（脚本按 size+digest 校验，完整即跳过下载） |
+| 产物下载失败（仅 CI 兜底路径） | 手动断点续传预下载到 `releases/vX.Y.Z/`，再 `--oss-only`。逐个文件 `curl -sSL --http1.1 -C - --max-time 120 --speed-time 20 --speed-limit 1024 -o "$f" <GitHub 资产 URL>` 循环重试；资产名用 `gh api repos/orczh-hj/cc-box/releases/tags/vX.Y.Z --jq '.assets[] | "\(.name) \(.size)"'` 对照 |
 
-**产物下载失败时的补救**（代理长期不可用、CDN 间歇性中断）：
+### CI 兜底（本地机器全不可用时）
 
-```bash
-mkdir -p releases/vX.Y.Z && cd releases/vX.Y.Z
-# 逐个文件断点续传循环，直连 + HTTP/1.1 比 HTTP/2 稳
-for f in <资产名...>; do
-  for i in $(seq 1 40); do
-    curl -sSL --http1.1 -C - --max-time 120 --speed-time 20 --speed-limit 1024 \
-      -o "$f" "https://github.com/orczh-hj/cc-box/releases/download/vX.Y.Z/$f" && break
-    sleep 2
-  done
-done
-```
-
-资产名与大小用 `gh api repos/orczh-hj/cc-box/releases/tags/vX.Y.Z --jq '.assets[] | "\(.name) \(.size)"'` 对照。下全后回到仓库根执行 `npm run release -- --oss-only vX.Y.Z`。
+标准路径是 `--local`。release.yml 已改为**仅手动触发**（`--local` 推 tag 不排队 CI）。兜底步骤：GitHub → Actions → Release → **Run workflow，ref 选已推送的 `vX.Y.Z` tag**（必须选 tag ref，Release job 才建 draft）→ 等 CI 完成 → 本地 `npm run release -- --exact --notes "<同首次>" --skip-ci`（幂等跳过已完成部分，draft 转正、下载产物、传 OSS）。CI 路径的产物下载做 size + sha256 digest 双校验。
 
 ### Notes 格式（**用 Markdown 子集**）
 
-设置页自 v0.17.5 起按 **Markdown 子集**渲染发布说明（`6790aa6`）：支持 `#` 标题、`-` 列表、`**加粗**`、`` `行内代码` ``，先转义再解析（无注入风险）。超出子集的语法（代码块、链接、表格、图片）不支持，不要写。
+设置页按 **Markdown 子集**渲染发布说明：支持 `#` 标题、`-` 列表、`**加粗**`、`` `行内代码` ``，先转义再解析（无注入风险）。超出子集的语法（代码块、链接、表格、图片）不支持，不要写。
 
 正确写法 = `### 分组标题` + 每条一行 `- **关键词**：描述`：
 
@@ -107,10 +116,24 @@ done
 ```
 
 - 分组标题用 `### 新增` / `### 修复` / `### 调整`（与 CHANGELOG 各段格式一致）
-- 每条 `- **关键词**：` 开头，从用户可感知角度描述（不写模块/实现细节）
+- 每条 `- **关键词**：` 开头，一句话说清影响，大致描述即可
 - 提示行（如「手机/浏览器请刷新页面」）放在末尾，不进列表
 
-**传参必须用单行 + `\n` 转义**（`--notes '本次更新\n\n新增\n...'`）：多行字符串经 `npm run` 传参只会保留首行，其余行被丢弃——CHANGELOG 与 Release notes 会变成只有标题的空段。若已发生：补全 CHANGELOG 后 `git commit --amend --no-edit`（未推送时），再用正确的单行 notes 重跑即可，`updateChangelog` 会跳过已存在的段、只补用 Release notes。
+**尺度红线**：只写**由这一版安装包带来的、用户能在界面上察觉的**产品改动。发布流程、构建链、文档、测试、CI、内部重构——**一律不进 notes**，哪怕工作量大；不写模块名、机制名、根因分析、CLI 版本号。
+
+写每条前问三个问题，都「是」才写：
+
+1. 用户能不能在界面上察觉？不能 → 不写
+2. **是不是由装上这一版带来的？** 不是 → 不写。热更新数据（推荐市场清单 `deploy:data`）、手机端页面（`deploy:web`）、relay（`deploy:relay`）、官网——这些变化用户可见，但不经发版就生效：没升级的用户已经有了，写进 notes 会让 TA 误以为是升级带来的；`deploy:*` 还没跑的话，升级了也没有。**一条 note 的隐含承诺是「装上这版就有」**
+3. 单独看这一条，用户看得懂吗？看不懂 → 改写，不堆实现细节
+
+第 2 条最容易漏：市场源从 Gitee 切到 OSS 直链是实实在在的插件安装稳定性改进，但它靠 `deploy:data` 推给所有版本，**不进任何一版的 notes**——归宿是市场自己的渠道（市场描述、插件市场页说明）。写 notes 前先按生效途径把改动分两堆：随安装包的进 notes，靠 `deploy:*` 生效的走各自渠道。
+
+反例（0.17.29）：「原因是新版 Claude CLI 会为开启了内置插件特性的账号返回特殊插件条目，导致解析失败……」整段删掉，只留「修复部分账号下 Skills / Agents / Plugins 面板显示为空」。
+
+**累加 note**：用户落后多个版本时，设置页显示从当前版本到最新版之间各版的 notes（**最新在前**），所以**每版 notes 要自成一体**，不写「同上」「见上版」。机制：发布脚本把当版 notes 原文传到 OSS `cc-box/notes/<版本>.json`（`latest.json` 的 `notes` 字段不变，老客户端零影响）；客户端 `fetchAccumulatedNotes` 在 `check()` 发现更新后列出中间版本号、并发拉各文件（**404 跳过**，跳号如 0.17.2→0.17.6 属正常），按版本降序拼接、每段加 `### 版本` 标题。**回溯上限 10 版**（超出只留靠近最新的）；跨 major 不回溯旧 major；中间 minor 的 patch 枚举到 `max(起点, 终点)+20`（客户端不知道该 minor 在哪结束，多出的都是 404）。全部 404 / 网络失败 → 回退 `latest.json` 的 notes，检查更新永不因此失败。机制上线前的旧版本没有 notes 文件，自动跳过。
+
+**传参必须用单行 + `\n` 转义**（`--notes '本次更新\n\n新增\n...'`）：多行字符串经 `npm run` 传参只会保留首行，其余行被丢弃——CHANGELOG 与 Release notes 会变成只有标题的空段。若已发生：补全 CHANGELOG 后 `git commit --amend --no-edit`（未推送时），再用正确的单行 notes 重跑即可，`updateChangelog` 会跳过已存在的段。
 
 ### 已发布后修正 notes
 

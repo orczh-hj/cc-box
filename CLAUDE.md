@@ -143,7 +143,7 @@ npm run dev:relay          # 本地中继全链路（relay + tauri dev，改远�
 | [docs/startup-checks.md](docs/startup-checks.md)             | 启动先决条件检查、路径检测与自动保存、检查文案双语                            |
 | [docs/logging.md](docs/logging.md)                           | 日志文件路径、级别策略、轮转与清理机制                                   |
 | [docs/network.md](docs/network.md)                           | **出站网关**：对外 HTTP 的唯一出口、直连 / 系统代理选路规则、调用方式、踩坑         |
-| [docs/release-process.md](docs/release-process.md)           | 版本号管理、自动化发布、远程组件发布清单、Claude CLI 版本存档、ccbox-market 发布、OSS、故障恢复 |
+| [docs/release-process.md](docs/release-process.md)           | **发布外围正本**：OSS 配置、Claude CLI 版本存档、ccbox-market 发布、官网 OSS/证书、ConPTY 随包；**桌面发布流程正本在 `cc-box-release` skill** |
 | [docs/website.md](docs/website.md)                           | **产品官网正本**：渲染/虚拟模块/排序/SEO/全文搜索/手机适配、部署命令与安全红线        |
 | [remote/README.md](remote/README.md)                         | **远程连接设计文档**：双模式架构、统一管理、消息协议、中继部署、实施阶段 |
 | [remote/docs/deploy.md](remote/docs/deploy.md)               | **中继部署指南**：构建、systemd、nginx 反代、桌面接入、本地测试、日常更新部署 |
@@ -171,7 +171,8 @@ npm run dev:relay          # 本地中继全链路（relay + tauri dev，改远�
 | Hook 监控、Provider、扩展/插件市场、环境变量注入、启动检查、日志 | 各自正本（hook-monitor / provider-management / extensions / env-injection / startup-checks / logging.md） | 机制 + 数据结构 + 踩坑 |
 | 快捷键 | 架构 → docs/interaction.md；清单 → docs/shortcuts.md | 架构写机制，清单写表格 |
 | 权限、数据存储、布局/组件 | docs/capabilities.md / data-persistence.md / layout-design.md + components.md | 补对应条目 |
-| 发布、官网、证书 | docs/release-process.md、docs/website.md | 步骤 + 红线 |
+| 桌面发布流程、构建机、notes、回滚 | `.claude/skills/cc-box-release/SKILL.md`（正本） | 步骤 + 红线 |
+| OSS 配置、CLI 存档、插件市场发布、官网、证书 | docs/release-process.md、docs/website.md | 步骤 + 红线 |
 | 新增手动测试场景（自动化覆盖不了） | docs/manual-test-cases.md、remote/docs/manual-test-cases.md | 条目式：前置 + 步骤 + 预期 |
 | 测试原则层面变化 | docs/测试编写原则.md | 原则 + 正反例 |
 | 长期不变的跨会话红线 | CLAUDE.md「开发约定」 | 一条一句 + 指针到正本；只有在确认不会再变时才写入 |

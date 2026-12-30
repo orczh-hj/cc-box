@@ -18,7 +18,7 @@
  *
  * 阶段划分(逻辑分组):
  *   --local(标准,2026-12 本地化):prepare(bump/CHANGELOG/commit,逐项幂等)
- *            → push → 三机并行本地构建(win 本机 / ssh mac / ssh F416-02 WSL)
+ *            → push → 三机并行本地构建(win 本机 / 本机 WSL2 / ssh mac)
  *            → OSS 上传 → GitHub Release 建正 + 产物 best-effort 上传
  *   旧 CI 模式(兜底):prepare → push → CI 监控 → Release(draft 转正)
  *            → 下载产物 → OSS 上传。release.yml 已改 workflow_dispatch 手动触发,
@@ -29,7 +29,7 @@
  *   npm run release -- --oss-only v0.16.0   # 补传 OSS(产物完整时免代理)
  *
  * 环境变量:CC_BOX_PROXY 覆盖默认代理地址(127.0.0.1:33210)
- *          CC_BOX_MAC_SSH / CC_BOX_WSL_SSH / CC_BOX_WSL_DISTRO 覆盖构建机
+ *          CC_BOX_MAC_SSH / CC_BOX_WSL_DISTRO 覆盖构建目标
  */
 
 const fs = require('fs')
@@ -61,20 +61,27 @@ const NULL_DEVICE = process.platform === 'win32' ? 'NUL' : '/dev/null'
 
 // —— 本地化发布:三机构建(--local 模式)——
 // 机器事实见 docs/development.md「测试机与环境事实」;一次性准备(签名钥、
-// WSL 环境)见 docs/release-process.md「构建机一次性准备」
+// WSL 环境)见 cc-box-release skill「构建拓扑」
 const LAN_VARS = [...PROXY_VARS, 'ALL_PROXY', 'all_proxy']
 const MAC_SSH = process.env.CC_BOX_MAC_SSH || 'wangdatong@192.168.5.119'
 const MAC_HOME = '/Users/wangdatong'
 const MAC_REPO = `${MAC_HOME}/Desktop/czh/cc-box`
-const WSL_SSH = process.env.CC_BOX_WSL_SSH || 'F416-02@192.168.5.200'
-const WSL_DISTRO = process.env.CC_BOX_WSL_DISTRO || 'Ubuntu'
+// Linux x64 构建机 = 本机 WSL2(原生 x64 零模拟):不经 ssh,直接 wsl 调用。
+// 发行版名以实际安装为准,默认按推荐安装名,不符时 CC_BOX_WSL_DISTRO 覆盖
+const WSL_DISTRO = process.env.CC_BOX_WSL_DISTRO || 'Ubuntu-24.04'
 const WSL_REPO = '~/cc-box'
-// WSL 文件系统无法直接 scp:产物先经 /mnt/c 中转目录,再按 Windows 路径 scp
-const WSL_USER = WSL_SSH.split('@')[0]
-const WSL_OUT_LINUX = `/mnt/c/Users/${WSL_USER}/cc-box-out`
-const WSL_OUT_WIN = `C:/Users/${WSL_USER}/cc-box-out`
-// 单个构建机任务上限(首跑含依赖安装;超时后远端进程可能仍在跑,重跑前先确认该机安静)
+// WSL ext4 文件系统不经 scp:产物先 cp 到 /mnt/c 中转目录,Node 从 C: 路径直接复制
+const WSL_OUT_WIN = path.join(os.homedir(), 'cc-box-out')
+const WSL_OUT_LINUX = winPathToWsl(WSL_OUT_WIN)
+// 单个构建任务上限(首跑含依赖安装;超时后 wsl 内进程可能仍在跑,重跑前先确认已安静)
 const BUILD_TIMEOUT_MS = 60 * 60 * 1000
+
+/** Windows 路径 → WSL 侧 /mnt/ 路径(C:\Users\orczh\x → /mnt/c/Users/orczh/x) */
+function winPathToWsl(p) {
+  const m = p.match(/^([A-Za-z]):[\\/](.*)$/)
+  if (!m) throw new Error(`无法转换为 WSL 路径: ${p}`)
+  return `/mnt/${m[1].toLowerCase()}/${m[2].replace(/\\/g, '/')}`
+}
 
 // ============================================
 // 日志与断点提示
@@ -545,6 +552,15 @@ function uploadToOSS(version, versionDir, releaseNotes) {
     logSuccess(`已上传: ${file.name}`)
   }
 
+  // 累加 note:当版 notes 单独一个文件,客户端按用户当前版本区间拉取(最多回溯 10 版)。
+  // 文件名 = 无 v 的版本号;内容 = 本版 release notes 原文(与 CHANGELOG 该段一致),不可变,可长缓存。
+  // 放临时目录,不进 versionDir(那里只放安装包,--oss-only 的完整性检查按它算)
+  const versionNoV = version.replace(/^v/, '')
+  const notesPath = path.join(os.tmpdir(), `cc-box-notes-${versionNoV}.json`)
+  fs.writeFileSync(notesPath, releaseNotes)
+  run(`"${ossUtilPath}" cp "${notesPath}" "oss://${bucketName}/cc-box/notes/" -f`, 'direct')
+  logSuccess(`已上传: notes/${versionNoV}.json`)
+
   const readFileContent = (filePath) => {
     if (!filePath || !fs.existsSync(filePath)) return ''
     return fs.readFileSync(filePath, 'utf-8')
@@ -633,7 +649,7 @@ async function runWinBuild(version, versionDir) {
   const keyPath = path.join(keyDir, 'signing.key')
   const pwdPath = path.join(keyDir, 'signing.pwd')
   if (!fs.existsSync(keyPath) || !fs.existsSync(pwdPath)) {
-    throw new Error(`win 签名钥缺失: ${keyDir} 下需 signing.key 与 signing.pwd(准备见 docs/release-process.md「构建机一次性准备」)`)
+    throw new Error(`win 签名钥缺失: ${keyDir} 下需 signing.key 与 signing.pwd(准备见 cc-box-release skill「构建拓扑」)`)
   }
   const env = {
     ...process.env,
@@ -652,28 +668,25 @@ async function runWinBuild(version, versionDir) {
   logSuccess('win 产物已收集(本机 NSIS)')
 }
 
-/** 远端构建机命令:同步代码(sync 域,清代理)→ 校验 SHA → 构建。阻塞式 ssh,输出实时回传 */
+/** 构建机命令:同步代码 → 校验 SHA → 构建。阻塞执行,输出实时回传 */
 function remoteBuildCmd(key, sha) {
-  const sshOpts = '-o BatchMode=yes -o ConnectTimeout=10'
   if (key === 'mac') {
-    return `ssh ${sshOpts} ${MAC_SSH} "cd ${MAC_REPO} && git pull --ff-only -q && bash scripts/remote-release-build.sh ${sha}"`
+    return `ssh -o BatchMode=yes -o ConnectTimeout=10 ${MAC_SSH} "cd ${MAC_REPO} && git pull --ff-only -q && bash scripts/remote-release-build.sh ${sha}"`
   }
-  // F416-02 远端默认 shell 是 cmd:双引号保护 &&,单引号整体交给 wsl 内的 bash;
-  // bash -lc(登录 shell)加载 nvm/rust 的 PATH
-  return `ssh ${sshOpts} ${WSL_SSH} "wsl -d ${WSL_DISTRO} -- bash -lc 'cd ${WSL_REPO} && git pull --ff-only -q && bash scripts/remote-release-build.sh ${sha}'"`
+  // 本机 WSL:不经 ssh 直接 wsl 调用。整段双引号包住——cmd.exe 对引号内 && 不拆,
+  // wsl.exe 剥引号后交 WSL 内 bash;bash -lc(登录 shell)加载 nvm/rust 的 PATH
+  return `wsl -d ${WSL_DISTRO} -- bash -lc "cd ${WSL_REPO} && git pull --ff-only -q && bash scripts/remote-release-build.sh ${sha}"`
 }
 
-/** 远端产物字节数核对(mac 为 BSD stat,WSL 为 GNU stat)——拦半截 scp(v0.13.7 教训) */
-async function verifyRemoteSize(key, remotePath, localFile) {
-  const sshOpts = '-o BatchMode=yes -o ConnectTimeout=10'
-  const cmd = key === 'mac'
-    ? `ssh ${sshOpts} ${MAC_SSH} "stat -f%z '${remotePath}'"`
-    : `ssh ${sshOpts} ${WSL_SSH} "wsl -d ${WSL_DISTRO} -- bash -lc 'stat -c%s ${remotePath}'"`
+/** 跨机 scp 产物字节数核对(mac BSD stat)——拦半截传输(v0.13.7 教训);
+ * 本机 WSL 走本地复制,不需要(cp 失败即非零退出) */
+async function verifyRemoteSizeMac(remotePath, localFile) {
+  const cmd = `ssh -o BatchMode=yes -o ConnectTimeout=10 ${MAC_SSH} "stat -f%z '${remotePath}'"`
   const out = String(execQuiet(cmd, 'lan') || '').trim()
   const remoteSize = Number(out.split('\n').pop())
   const localSize = fs.statSync(localFile).size
   if (!Number.isFinite(remoteSize) || remoteSize !== localSize) {
-    throw new Error(`${key} 产物字节数不一致(远端 ${remoteSize} vs 本地 ${localSize}): ${path.basename(localFile)}——删除后重跑同一命令`)
+    throw new Error(`mac 产物字节数不一致(远端 ${remoteSize} vs 本地 ${localSize}): ${path.basename(localFile)}——删除后重跑同一命令`)
   }
 }
 
@@ -684,24 +697,23 @@ async function collectMacArtifacts(version, versionDir) {
     const sub = name.endsWith('.dmg') ? 'dmg' : 'macos'
     const local = path.join(versionDir, name)
     run(`scp -q -o BatchMode=yes "${MAC_SSH}:${bundle}/${sub}/${name}" "${local}"`, 'lan')
-    await verifyRemoteSize('mac', `${bundle}/${sub}/${name}`, local)
+    await verifyRemoteSizeMac(`${bundle}/${sub}/${name}`, local)
   }
   logSuccess('mac 产物已收集(scp + 字节数核对)')
 }
 
 async function collectWslArtifacts(version, versionDir) {
   const { wsl } = expectedArtifactNames(version)
-  // WSL → /mnt/c 中转(先清旧文件防版本混入),再按 Windows 路径 scp 回本机
+  // WSL ext4 不走 scp:产物 cp 到 /mnt/c 中转目录(先清旧文件防版本混入),
+  // Node 从 C: 路径直接复制——cp 失败即非零退出,本地复制无需再核字节数
   run(
-    `ssh -o BatchMode=yes -o ConnectTimeout=10 ${WSL_SSH} "wsl -d ${WSL_DISTRO} -- bash -lc 'rm -f ${WSL_OUT_LINUX}/CC-Box_*; mkdir -p ${WSL_OUT_LINUX}; cp ${WSL_REPO}/src-tauri/target/release/bundle/appimage/CC-Box_* ${WSL_OUT_LINUX}/'"`,
+    `wsl -d ${WSL_DISTRO} -- bash -lc "rm -f ${WSL_OUT_LINUX}/CC-Box_*; mkdir -p ${WSL_OUT_LINUX}; cp ${WSL_REPO}/src-tauri/target/release/bundle/appimage/CC-Box_* ${WSL_OUT_LINUX}/"`,
     'lan',
   )
   for (const name of wsl) {
-    const local = path.join(versionDir, name)
-    run(`scp -q -o BatchMode=yes "${WSL_SSH}:${WSL_OUT_WIN}/${name}" "${local}"`, 'lan')
-    await verifyRemoteSize('wsl', `${WSL_OUT_LINUX}/${name}`, local)
+    fs.copyFileSync(path.join(WSL_OUT_WIN, name), path.join(versionDir, name))
   }
-  logSuccess('linux 产物已收集(scp 经 /mnt/c 中转 + 字节数核对)')
+  logSuccess('linux 产物已收集(WSL → /mnt/c 中转 → 本地复制)')
 }
 
 /**
@@ -713,7 +725,7 @@ async function buildLocalArtifacts(version, sha, tag) {
   fs.mkdirSync(versionDir, { recursive: true })
   const names = expectedArtifactNames(version)
 
-  logStep(`本地三机构建 v${version}(commit ${sha.slice(0, 8)}):win 本机 / mac 测试机 / F416-02 WSL...`)
+  logStep(`本地三机构建 v${version}(commit ${sha.slice(0, 8)}):win 本机 / 本机 WSL2 / mac 测试机...`)
   const jobs = []
   if (artifactsPresent(versionDir, names.win)) logSuccess('win 产物已就位,跳过本机构建')
   else jobs.push(runWinBuild(version, versionDir))
@@ -722,7 +734,7 @@ async function buildLocalArtifacts(version, sha, tag) {
     await spawnLogged('mac', remoteBuildCmd('mac', sha), lanEnv())
     await collectMacArtifacts(version, versionDir)
   })())
-  if (artifactsPresent(versionDir, names.wsl)) logSuccess('linux 产物已就位,跳过远程构建')
+  if (artifactsPresent(versionDir, names.wsl)) logSuccess('linux 产物已就位,跳过本机 WSL 构建')
   else jobs.push((async () => {
     await spawnLogged('wsl', remoteBuildCmd('wsl', sha), lanEnv())
     await collectWslArtifacts(version, versionDir)
@@ -802,7 +814,9 @@ function publishReleaseLocal(version, releaseNotes, versionDir) {
 // ============================================
 
 /**
- * 生成双格式 latest.json(同时兼容 Tauri 官方插件和旧版本自定义 updater)
+ * 生成双格式 latest.json(同时兼容 Tauri 官方插件和旧版本自定义 updater)。
+ * `notes` 只放最新一版,格式与过去完全一致——老客户端原样显示它,零影响。
+ * 累加 note 走另一条路:各版 notes 单独存 OSS `cc-box/notes/<版本>.json`,客户端按自己版本拉取。
  */
 function generateLatestJson({ version, releaseNotes, files, bucketName, endpoint, readFileContent, getFileSize }) {
   const winFile = files.find(f => /-setup\.exe$/i.test(f.name))
@@ -849,7 +863,7 @@ function generateLatestJson({ version, releaseNotes, files, bucketName, endpoint
   }
 }
 
-module.exports = { generateLatestJson, changelogHasEntry, bumpVersion, changelogTopVersion, expectedArtifactNames, artifactsPresent }
+module.exports = { generateLatestJson, changelogHasEntry, bumpVersion, changelogTopVersion, expectedArtifactNames, artifactsPresent, winPathToWsl }
 
 // ============================================
 // 独立 OSS 上传命令(断点续跑友好:产物完整时全程免代理)
@@ -981,14 +995,14 @@ CC-Box 自动化发布脚本(本地化构建 + 断点续跑)
   npm run release -- --oss-only <version>                     仅上传 OSS(产物完整时免代理)
 
 设计:
-  - --local:win 本机 / ssh mac 测试机 / ssh F416-02 WSL 三机并行构建,
+  - --local:win 本机 / 本机 WSL2(Linux x64) / ssh mac 测试机 三机并行构建,
     不再依赖 GitHub CI 排队;产物收齐后传 OSS,最后建 GitHub Release(产物 best-effort)
   - 每个阶段幂等:任何一步失败后重跑同一命令,自动跳过已完成部分
     (构建按机器粒度跳过:该机产物已就位则不再构建)
   - 网络域路由:GitHub 走代理(默认 ${PROXY},CC_BOX_PROXY 可覆盖),
     Gitee/OSS/阿里云强制直连,局域网 ssh 清代理——全程开着代理可一次跑完
   - 签名私钥:各构建机 ~/.cc-box/release/signing.key + signing.pwd,
-    绝不入仓库(准备见 docs/release-process.md「构建机一次性准备」)
+    绝不入仓库(准备见 cc-box-release skill「构建拓扑」)
 
 参数:
   --local            本地三机构建(标准路径,不再触发/等待 GitHub CI)

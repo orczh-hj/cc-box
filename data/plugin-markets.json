@@ -1,11 +1,11 @@
 {
   "version": 2,
-  "updatedAt": "2026-10-30",
+  "updatedAt": "2026-12-29",
   "markets": [
     {
       "name": "ccbox-market",
-      "source": "https://gitee.com/orczh/ccbox-market.git",
-      "description": "CC-Box 精选插件市场：中文说明、精选置顶、国内直连（Gitee）",
+      "source": "https://ccbox.orczh.top/market/marketplace.json",
+      "description": "CC-Box 精选插件市场：中文说明、精选置顶、国内直连、无需 git",
       "pinned": true,
       "order": 1,
       "icon": "🧩",

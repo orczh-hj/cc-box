@@ -12,6 +12,7 @@ const listen = <T,>(event: string, cb: (payload: T) => void): Promise<Unlisten> 
 import { open } from '@tauri-apps/plugin-dialog';
 import { check } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
+import { fetchAccumulatedNotes } from '@/utils/release-notes';
 
 export const isTauriEnv = transport.env.isTauri;
 export const remoteTransportRef = transport;
@@ -795,11 +796,14 @@ export const checkForUpdates = async (): Promise<UpdateInfo> => {
       platformAsset: null,
     };
   }
+  // 累加 note：跨多版本更新的用户看到中间各版变化（最新在前，最多回溯 10 版）。
+  // 各版 notes 在 OSS 的 notes/<版本>.json，按当前版本区间拉取；全部失败回退 body（只有最新一版）
+  const releaseNotes = await fetchAccumulatedNotes(__APP_VERSION__, update.version, update.body || '');
   return {
     version: update.version,
     currentVersion: __APP_VERSION__,
     hasUpdate: true,
-    releaseNotes: update.body || '',
+    releaseNotes,
     downloadUrl: '',
     platformAsset: null,
   };
