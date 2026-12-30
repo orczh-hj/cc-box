@@ -80,14 +80,26 @@ prepare（bump 三处版本号 → CHANGELOG → `git add -A` 提交）→ 分�
 - **产物完整性**：mac 产物 scp 后字节数核对（`stat -f%z`，拦半截传输）；WSL 产物经 `/mnt/c/Users/orczh/cc-box-out/` 中转本地复制，`cp` 失败即非零退出；内容完整性由签名链兜底
 - **目标可覆盖**：`CC_BOX_MAC_SSH` / `CC_BOX_WSL_DISTRO` 环境变量临时改 mac 目标 / WSL 发行版
 
-**WSL 构建机环境**（2026-12-30 已就绪，记备查）：Ubuntu-24.04 默认用户 `orczh`（密码锁定，root 走 `-u root`）；apt 清单 `build-essential curl file git xz-utils pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev`（**libssl-dev 必装**，干净系统没有它 `openssl-sys` 编译失败）；node 20 在 `~/.local/node`、PATH 写进 `~/.profile`（runner 的 `bash -lc` 靠它）；rustup + cargo 走 rsproxy 镜像；npm registry npmmirror。全链路国内直连免代理。**例外：首次 AppImage 打包 tauri 要从 GitHub 下载 5 个文件到 `~/.cache/tauri/`（之后有缓存不再下载），WSL 直连 GitHub 会永久卡死**。全集（2026-12-30 从 `node_modules/@tauri-apps/cli-linux-x64-gnu` 二进制抽 URL 枚举——**要搜 `github.com` 和 `raw.githubusercontent.com` 两个域**；Windows 版二进制没有 Linux 打包代码，只能去 WSL 抽）：
-1. `linuxdeploy-x86_64.AppImage`（`github.com/linuxdeploy/linuxdeploy`，continuous）
-2. `linuxdeploy-plugin-appimage-x86_64.AppImage`（`github.com/linuxdeploy/linuxdeploy-plugin-appimage`，continuous）
-3. `AppRun-x86_64`（`github.com/tauri-apps/binary-releases`，tag `apprun-old`）
-4. `linuxdeploy-plugin-gtk.sh`（`raw.githubusercontent.com/tauri-apps/linuxdeploy-plugin-gtk/master/`）
-5. `linuxdeploy-plugin-gstreamer.sh`（`raw.githubusercontent.com/tauri-apps/linuxdeploy-plugin-gstreamer/master/`）
+**WSL 构建机环境**（2026-12-30 已就绪，记备查）：Ubuntu-24.04 默认用户 `orczh`（密码锁定，root 走 `-u root`）；apt 清单 `build-essential curl file git xz-utils pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libfuse2t64`（**libssl-dev 必装**，干净系统没有它 `openssl-sys` 编译失败；**libfuse2t64** 是 AppImage 工具运行时依赖）；node 20 在 `~/.local/node`、PATH 写进 `~/.profile`（runner 的 `bash -lc` 靠它）；rustup + cargo 走 rsproxy 镜像；npm registry npmmirror。全链路国内直连免代理。装包用 `wsl -d Ubuntu-24.04 -u root --`（默认用户带 sudo 会挂死）。
 
-在 Windows 侧经代理下载后放入 WSL 缓存即可（`appimagetool-x86_64.AppImage` 是 v1 遗物，v2 不需要）。**缓存名 ≠ 一律 URL basename，有一个例外**：4 个按 basename 命中（实测：主工具带 `-x86_64`、AppRun、两个 .sh 均命中），唯独 plugin-appimage 要的是**无架构后缀**的 `linuxdeploy-plugin-appimage.AppImage`——按 URL basename 放会miss并触发重新下载（v0.17.32 实测）。另需 `apt install libfuse2t64`（AppImage 工具运行时依赖；WSL 默认用户密码锁死，装包用 `wsl -d Ubuntu-24.04 -u root --`，带 sudo 会挂死）。代理只绑 Windows `127.0.0.1`，WSL 经宿主网关 IP（`172.27.0.1`）连不上，别绕这条路。**WSL 直连 GitHub 非完全不通**：实测 16MB 文件数分钟可下完，只是慢且不可靠——缓存仍是正解，但一次下载没死不代表卡死，先看缓存目录有没有在长
+### WSL 打包工具缓存（一次性，防 GitHub 下载拖死构建）
+
+tauri 首次 AppImage 打包要从 GitHub 下载 5 个文件到 WSL 的 `~/.cache/tauri/`，**命中即跳过**。WSL 直连 GitHub 慢且不可靠（16MB 数分钟~更久，还可能停住），是本地发布最常见卡点——**预置缓存 = 一次投入，之后每次发布免下载**，出错面大幅缩小。
+
+| # | 缓存文件名 | 来源 |
+|---|---|---|
+| 1 | `linuxdeploy-x86_64.AppImage` | `github.com/linuxdeploy/linuxdeploy`（continuous） |
+| 2 | `linuxdeploy-plugin-appimage.AppImage` | `github.com/linuxdeploy/linuxdeploy-plugin-appimage`（continuous） |
+| 3 | `AppRun-x86_64` | `github.com/tauri-apps/binary-releases`（tag `apprun-old`） |
+| 4 | `linuxdeploy-plugin-gtk.sh` | `raw.githubusercontent.com/tauri-apps/linuxdeploy-plugin-gtk/master/` |
+| 5 | `linuxdeploy-plugin-gstreamer.sh` | `raw.githubusercontent.com/tauri-apps/linuxdeploy-plugin-gstreamer/master/` |
+
+- **缓存名不全是 URL basename**：#2 没有 `-x86_64` 后缀（v0.17.32 实测：按 basename 放 miss，tauri 重新下载了一份无后缀的），其余 4 个按 basename 放即命中。文件都要 `chmod +x`
+- **现成恢复源**：Windows 中转目录 `C:\Users\orczh\cc-box-out\tauri-cache\` 已存全套（2026-12-30 经代理下载）。WSL 缓存丢失/换机时直接恢复，**不需要再走网络**：`wsl -d Ubuntu-24.04 -- bash -lc "cp /mnt/c/Users/orczh/cc-box-out/tauri-cache/* ~/.cache/tauri/ && chmod +x ~/.cache/tauri/*"`（cp 后把 #2 重命名去掉 `-x86_64`）
+- **命中判定**：构建日志出现 `Downloading https://...` = 该文件缓存 miss；`Bundling CC-Box_*_amd64.AppImage` 出现且没有新的 Downloading 行 = 全部命中
+- **疑似卡住时先分辨**：`ls -la ~/.cache/tauri/` 看目标文件字节数是否在长——在长就是慢不是死，等；不动才是真卡（杀进程→恢复缓存→重跑）
+- **枚举方法**（tauri 升级后清单可能变）：从 WSL 的 `node_modules/@tauri-apps/cli-linux-x64-gnu` 二进制抽 URL——`grep -a -o -E https://[A-Za-z0-9_./-]+ <二进制>`，**要同时搜 `github.com` 和 `raw.githubusercontent.com` 两个域**（gtk 插件就漏在后者过）；Windows 版二进制没有 Linux 打包代码，只能去 WSL 抽。字符串可能相邻拼接，读的时候留意还原
+- 代理只绑 Windows `127.0.0.1`，WSL 经宿主网关 IP（`172.27.0.1`）连不上代理，别绕这条路；Windows 侧下载用 `-x http://127.0.0.1:33210`（配 `--http1.1` + 重试更稳）
 
 ### 特殊情况
 
