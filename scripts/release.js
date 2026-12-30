@@ -590,7 +590,9 @@ function expectedArtifactNames(version) {
   const v = version.replace(/^v/, '')
   return {
     win: [`CC-Box_${v}_x64-setup.exe`, `CC-Box_${v}_x64-setup.exe.sig`],
-    mac: [`CC-Box_${v}_aarch64.dmg`, `CC-Box_${v}_aarch64.app.tar.gz`, `CC-Box_${v}_aarch64.app.tar.gz.sig`],
+    // mac updater 包是 Tauri createUpdaterArtifacts 的固定命名(产品名.app.tar.gz,
+    // 无版本/架构后缀),与 GitHub 资产、OSS 历史版本的名字一致——v0.17.32 本地首跑实测
+    mac: [`CC-Box_${v}_aarch64.dmg`, 'CC-Box.app.tar.gz', 'CC-Box.app.tar.gz.sig'],
     wsl: [`CC-Box_${v}_amd64.AppImage`, `CC-Box_${v}_amd64.AppImage.sig`],
   }
 }
@@ -696,8 +698,10 @@ async function verifyRemoteSizeMac(remotePath, localFile) {
 async function collectMacArtifacts(version, versionDir) {
   const bundle = `${MAC_REPO}/src-tauri/target/release/bundle`
   const { mac } = expectedArtifactNames(version)
+  // dmg 在 bundle/dmg/,updater 包 CC-Box.app.tar.gz 在 bundle/ 根(本地构建无 --target,
+  // 与 CI 的 bundle/macos/ 路径不同)
   for (const name of mac) {
-    const sub = name.endsWith('.dmg') ? 'dmg' : 'macos'
+    const sub = name.endsWith('.dmg') ? 'dmg/' : ''
     const local = path.join(versionDir, name)
     run(`scp -q -o BatchMode=yes "${MAC_SSH}:${bundle}/${sub}/${name}" "${local}"`, 'lan')
     await verifyRemoteSizeMac(`${bundle}/${sub}/${name}`, local)

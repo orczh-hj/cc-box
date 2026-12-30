@@ -110,11 +110,9 @@ describe('expectedArtifactNames（--local 三平台产物命名契约,共 7 个�
   it('ReleaseScript_ArtifactNames_001', () => {
     const n = expectedArtifactNames('0.16.0')
     expect(n.win).toEqual(['CC-Box_0.16.0_x64-setup.exe', 'CC-Box_0.16.0_x64-setup.exe.sig'])
-    expect(n.mac).toEqual([
-      'CC-Box_0.16.0_aarch64.dmg',
-      'CC-Box_0.16.0_aarch64.app.tar.gz',
-      'CC-Box_0.16.0_aarch64.app.tar.gz.sig',
-    ])
+    // mac updater 包是 Tauri createUpdaterArtifacts 的固定命名(无版本/架构后缀),
+    // 与本文件 GitHub 资产名、OSS url 用的真名一致
+    expect(n.mac).toEqual(['CC-Box_0.16.0_aarch64.dmg', 'CC-Box.app.tar.gz', 'CC-Box.app.tar.gz.sig'])
     expect(n.wsl).toEqual(['CC-Box_0.16.0_amd64.AppImage', 'CC-Box_0.16.0_amd64.AppImage.sig'])
     expect([...n.win, ...n.mac, ...n.wsl]).toHaveLength(7)
   })
