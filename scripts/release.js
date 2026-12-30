@@ -698,10 +698,9 @@ async function verifyRemoteSizeMac(remotePath, localFile) {
 async function collectMacArtifacts(version, versionDir) {
   const bundle = `${MAC_REPO}/src-tauri/target/release/bundle`
   const { mac } = expectedArtifactNames(version)
-  // dmg 在 bundle/dmg/,updater 包 CC-Box.app.tar.gz 在 bundle/ 根(本地构建无 --target,
-  // 与 CI 的 bundle/macos/ 路径不同)
+  // dmg 在 bundle/dmg/,updater 包 CC-Box.app.tar.gz(固定名)与 .sig 在 bundle/macos/
   for (const name of mac) {
-    const sub = name.endsWith('.dmg') ? 'dmg/' : ''
+    const sub = name.endsWith('.dmg') ? 'dmg' : 'macos'
     const local = path.join(versionDir, name)
     run(`scp -q -o BatchMode=yes "${MAC_SSH}:${bundle}/${sub}/${name}" "${local}"`, 'lan')
     await verifyRemoteSizeMac(`${bundle}/${sub}/${name}`, local)
