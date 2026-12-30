@@ -1094,8 +1094,9 @@ async function main() {
     // ===== 本地模式(标准):三机并行构建 → OSS → GitHub Release =====
     const tag = `v${newVersion}`
     // 取 tag 指向的 commit(不是 annotated tag 对象本身):构建机 rev-parse HEAD 得到的是
-    // commit SHA,拿 tag 对象 SHA 比对永远不等——2026-12-30 v0.17.32 首跑实测被拦
-    const sha = localRefSha(`${tag}^{commit}`)
+    // commit SHA,拿 tag 对象 SHA 比对永远不等——2026-12-30 v0.17.32 首跑实测被拦。
+    // 必须带引号:Windows 下 execSync 走 cmd.exe,裸的 ^ 是 cmd 转义符会被吃掉
+    const sha = localRefSha(`"${tag}^{commit}"`)
     if (!sha) {
       logError(`tag ${tag} 不存在——推送阶段异常,请人工检查`)
       process.exit(1)
