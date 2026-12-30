@@ -80,7 +80,14 @@ prepare（bump 三处版本号 → CHANGELOG → `git add -A` 提交）→ 分�
 - **产物完整性**：mac 产物 scp 后字节数核对（`stat -f%z`，拦半截传输）；WSL 产物经 `/mnt/c/Users/orczh/cc-box-out/` 中转本地复制，`cp` 失败即非零退出；内容完整性由签名链兜底
 - **目标可覆盖**：`CC_BOX_MAC_SSH` / `CC_BOX_WSL_DISTRO` 环境变量临时改 mac 目标 / WSL 发行版
 
-**WSL 构建机环境**（2026-12-30 已就绪，记备查）：Ubuntu-24.04 默认用户 `orczh`（密码锁定，root 走 `-u root`）；apt 清单 `build-essential curl file git xz-utils pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev`（**libssl-dev 必装**，干净系统没有它 `openssl-sys` 编译失败）；node 20 在 `~/.local/node`、PATH 写进 `~/.profile`（runner 的 `bash -lc` 靠它）；rustup + cargo 走 rsproxy 镜像；npm registry npmmirror。全链路国内直连免代理。**例外：首次 AppImage 打包 tauri 要从 GitHub 下载 3 个工具到 `~/.cache/tauri/`（之后有缓存不再下载），WSL 直连 GitHub 会永久卡死**。全集（2026-12-30 从 `node_modules/@tauri-apps/cli-linux-x64-gnu` 二进制抽 URL 枚举，Windows 版二进制没有 Linux 打包代码，只能去 WSL 抽）：`linuxdeploy-x86_64.AppImage`（仓库 `linuxdeploy/linuxdeploy`）、`linuxdeploy-plugin-appimage-x86_64.AppImage`（仓库 `linuxdeploy/linuxdeploy-plugin-appimage`）、`AppRun-x86_64`（仓库 `tauri-apps/binary-releases` tag `apprun-old`）。在 Windows 侧经代理下载后放入 WSL 缓存即可。另需 `apt install libfuse2t64`（AppImage 工具运行时依赖；WSL 默认用户密码锁死，装包用 `wsl -d Ubuntu-24.04 -u root --`）。代理只绑 Windows `127.0.0.1`，WSL 经宿主网关 IP（`172.27.0.1`）连不上，别绕这条路
+**WSL 构建机环境**（2026-12-30 已就绪，记备查）：Ubuntu-24.04 默认用户 `orczh`（密码锁定，root 走 `-u root`）；apt 清单 `build-essential curl file git xz-utils pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev`（**libssl-dev 必装**，干净系统没有它 `openssl-sys` 编译失败）；node 20 在 `~/.local/node`、PATH 写进 `~/.profile`（runner 的 `bash -lc` 靠它）；rustup + cargo 走 rsproxy 镜像；npm registry npmmirror。全链路国内直连免代理。**例外：首次 AppImage 打包 tauri 要从 GitHub 下载 5 个文件到 `~/.cache/tauri/`（之后有缓存不再下载），WSL 直连 GitHub 会永久卡死**。全集（2026-12-30 从 `node_modules/@tauri-apps/cli-linux-x64-gnu` 二进制抽 URL 枚举——**要搜 `github.com` 和 `raw.githubusercontent.com` 两个域**；Windows 版二进制没有 Linux 打包代码，只能去 WSL 抽）：
+1. `linuxdeploy-x86_64.AppImage`（`github.com/linuxdeploy/linuxdeploy`，continuous）
+2. `linuxdeploy-plugin-appimage-x86_64.AppImage`（`github.com/linuxdeploy/linuxdeploy-plugin-appimage`，continuous）
+3. `AppRun-x86_64`（`github.com/tauri-apps/binary-releases`，tag `apprun-old`）
+4. `linuxdeploy-plugin-gtk.sh`（`raw.githubusercontent.com/tauri-apps/linuxdeploy-plugin-gtk/master/`）
+5. `linuxdeploy-plugin-gstreamer.sh`（`raw.githubusercontent.com/tauri-apps/linuxdeploy-plugin-gstreamer/master/`）
+
+在 Windows 侧经代理下载后放入 WSL 缓存即可（缓存名 = URL basename；`appimagetool-x86_64.AppImage` 是 v1 遗物，v2 不需要）。另需 `apt install libfuse2t64`（AppImage 工具运行时依赖；WSL 默认用户密码锁死，装包用 `wsl -d Ubuntu-24.04 -u root --`，带 sudo 会挂死）。代理只绑 Windows `127.0.0.1`，WSL 经宿主网关 IP（`172.27.0.1`）连不上，别绕这条路
 
 ### 特殊情况
 
