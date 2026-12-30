@@ -153,7 +153,7 @@ tauri 首次 AppImage 打包要从 GitHub 下载 5 个文件到 WSL 的 `~/.cach
 
 反例（0.17.29）：「原因是新版 Claude CLI 会为开启了内置插件特性的账号返回特殊插件条目，导致解析失败……」整段删掉，只留「修复部分账号下 Skills / Agents / Plugins 面板显示为空」。
 
-**累加 note**：用户落后多个版本时，设置页显示从当前版本到最新版之间各版的 notes（**最新在前**），所以**每版 notes 要自成一体**，不写「同上」「见上版」。机制：发布脚本把当版 notes 原文传到 OSS `cc-box/notes/<版本>.json`（`latest.json` 的 `notes` 字段不变，老客户端零影响）；客户端 `fetchAccumulatedNotes` 在 `check()` 发现更新后列出中间版本号、并发拉各文件（**404 跳过**，跳号如 0.17.2→0.17.6 属正常），按版本降序拼接、每段加 `### 版本` 标题。**回溯上限 10 版**（超出只留靠近最新的）；跨 major 不回溯旧 major；中间 minor 的 patch 枚举到 `max(起点, 终点)+20`（客户端不知道该 minor 在哪结束，多出的都是 404）。全部 404 / 网络失败 → 回退 `latest.json` 的 notes，检查更新永不因此失败。机制上线前的旧版本没有 notes 文件，自动跳过。
+**累加 note**：用户落后多个版本时，设置页显示从当前版本到最新版之间各版的 notes（**最新在前**），所以**每版 notes 要自成一体**，不写「同上」「见上版」。机制：发布脚本把当版 notes 原文传到 OSS `cc-box/notes/<版本>.json`（`latest.json` 的 `notes` 字段不变，老客户端零影响）；客户端 `fetchAccumulatedNotes` 在 `check()` 发现更新后列出中间版本号、并发拉各文件（**404 跳过**，跳号如 0.17.2→0.17.6 属正常），按版本降序拼接、每段加 `### 版本` 标题。**回溯上限 10 版**（超出只留靠近最新的）；跨 major 不回溯旧 major；中间 minor 的 patch 枚举到 `max(起点, 终点)+20`（客户端不知道该 minor 在哪结束，多出的都是 404）。全部 404 / 网络失败 → 回退 `latest.json` 的 notes，检查更新永不因此失败。机制上线前的旧版本没有 notes 文件，自动跳过。**notes 上传的目标必须写完整 key**（`oss://…/notes/<版本>.json`）：cp 到目录前缀 `notes/` 会保留临时文件原名 `cc-box-notes-<版本>.json`，客户端按版本号取就 404——而 404 被静默跳过、用户端表现为「累加 note 缺这一版」，很难发现（v0.17.32 实测；验收时 `curl …/notes/<版本>.json` 应返回 notes 原文而非 HTML 回退）。
 
 **传参必须用单行 + `\n` 转义**（`--notes '本次更新\n\n新增\n...'`）：多行字符串经 `npm run` 传参只会保留首行，其余行被丢弃——CHANGELOG 与 Release notes 会变成只有标题的空段。若已发生：补全 CHANGELOG 后 `git commit --amend --no-edit`（未推送时），再用正确的单行 notes 重跑即可，`updateChangelog` 会跳过已存在的段。
 
