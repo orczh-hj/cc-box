@@ -554,11 +554,13 @@ function uploadToOSS(version, versionDir, releaseNotes) {
 
   // 累加 note:当版 notes 单独一个文件,客户端按用户当前版本区间拉取(最多回溯 10 版)。
   // 文件名 = 无 v 的版本号;内容 = 本版 release notes 原文(与 CHANGELOG 该段一致),不可变,可长缓存。
-  // 放临时目录,不进 versionDir(那里只放安装包,--oss-only 的完整性检查按它算)
+  // 放临时目录,不进 versionDir(那里只放安装包,--oss-only 的完整性检查按它算)。
+  // 目标必须写完整 key:cp 到目录前缀会保留临时文件原名(cc-box-notes-x.y.z.json),
+  // 客户端按 notes/<版本>.json 取就 404——v0.17.32 实测,返回官网 HTML
   const versionNoV = version.replace(/^v/, '')
   const notesPath = path.join(os.tmpdir(), `cc-box-notes-${versionNoV}.json`)
   fs.writeFileSync(notesPath, releaseNotes)
-  run(`"${ossUtilPath}" cp "${notesPath}" "oss://${bucketName}/cc-box/notes/" -f`, 'direct')
+  run(`"${ossUtilPath}" cp "${notesPath}" "oss://${bucketName}/cc-box/notes/${versionNoV}.json" -f`, 'direct')
   logSuccess(`已上传: notes/${versionNoV}.json`)
 
   const readFileContent = (filePath) => {
