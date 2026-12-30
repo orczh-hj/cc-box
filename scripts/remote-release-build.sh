@@ -18,12 +18,13 @@ fi
 
 cd "$(dirname "$0")/.."
 
-# 代码同步由调用方（ssh 命令里的 git pull）完成；此处校验 HEAD 确实是本次
-# Release commit——构建机 pull 失败或 Gitee 镜像滞后时在此拦截，绝不构建错版本
+# 代码同步由调用方（ssh 命令里的 git fetch + git checkout --detach）完成；此处校验
+# HEAD 确实是本次 Release commit——fetch 失败、Gitee 镜像滞后或工作区冲突导致
+# checkout 没落地时在此拦截，绝不构建错版本
 ACTUAL_SHA="$(git rev-parse HEAD)"
 if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
   echo "SHA 不一致: HEAD=${ACTUAL_SHA} 期望=${EXPECTED_SHA}" >&2
-  echo "构建机代码不是本次 Release commit（pull 失败或镜像滞后）——先同步再重跑" >&2
+  echo "构建机代码不是本次 Release commit（fetch/checkout 失败或镜像滞后）——先同步再重跑" >&2
   exit 2
 fi
 

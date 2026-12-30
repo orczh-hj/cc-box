@@ -668,14 +668,17 @@ async function runWinBuild(version, versionDir) {
   logSuccess('win 产物已收集(本机 NSIS)')
 }
 
-/** 构建机命令:同步代码 → 校验 SHA → 构建。阻塞执行,输出实时回传 */
+/** 构建机命令:fetch → checkout 到 Release commit（detached）→ runner 校验 SHA → 构建。阻塞执行,输出实时回传。
+ *  checkout 放这里而不是 runner 里:构建机跑的是 checkout 后工作树里的 runner,可能是旧版;
+ *  构建的是 tag 指向的提交而非 main HEAD,main 后续提交(Cargo.lock 补提交等)不影响发布。
+ *  构建机平时处于 detached HEAD,所以用 fetch 而不是 pull */
 function remoteBuildCmd(key, sha) {
   if (key === 'mac') {
-    return `ssh -o BatchMode=yes -o ConnectTimeout=10 ${MAC_SSH} "cd ${MAC_REPO} && git pull --ff-only -q && bash scripts/remote-release-build.sh ${sha}"`
+    return `ssh -o BatchMode=yes -o ConnectTimeout=10 ${MAC_SSH} "cd ${MAC_REPO} && git fetch -q origin && git checkout -q --detach ${sha} && bash scripts/remote-release-build.sh ${sha}"`
   }
   // 本机 WSL:不经 ssh 直接 wsl 调用。整段双引号包住——cmd.exe 对引号内 && 不拆,
   // wsl.exe 剥引号后交 WSL 内 bash;bash -lc(登录 shell)加载 nvm/rust 的 PATH
-  return `wsl -d ${WSL_DISTRO} -- bash -lc "cd ${WSL_REPO} && git pull --ff-only -q && bash scripts/remote-release-build.sh ${sha}"`
+  return `wsl -d ${WSL_DISTRO} -- bash -lc "cd ${WSL_REPO} && git fetch -q origin && git checkout -q --detach ${sha} && bash scripts/remote-release-build.sh ${sha}"`
 }
 
 /** 跨机 scp 产物字节数核对(mac BSD stat)——拦半截传输(v0.13.7 教训);
@@ -1090,7 +1093,9 @@ async function main() {
   if (args.local) {
     // ===== 本地模式(标准):三机并行构建 → OSS → GitHub Release =====
     const tag = `v${newVersion}`
-    const sha = localRefSha(tag)
+    // 取 tag 指向的 commit(不是 annotated tag 对象本身):构建机 rev-parse HEAD 得到的是
+    // commit SHA,拿 tag 对象 SHA 比对永远不等——2026-12-30 v0.17.32 首跑实测被拦
+    const sha = localRefSha(`${tag}^{commit}`)
     if (!sha) {
       logError(`tag ${tag} 不存在——推送阶段异常,请人工检查`)
       process.exit(1)
