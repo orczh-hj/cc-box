@@ -69,23 +69,26 @@ prepare（bump 三处版本号 → CHANGELOG → `git add -A` 提交）→ 分�
 | 构建机 | 产物 | 调用方式 |
 |---|---|---|
 | win 开发机（本机） | `CC-Box_x.y.z_x64-setup.exe` + `.sig` | 本机 `npm run tauri:build` |
-| mac 测试机（192.168.5.119） | `..._aarch64.dmg`、`..._aarch64.app.tar.gz` + `.sig` | ssh，仓库 `/Users/wangdatong/Desktop/czh/cc-box` |
+| mac 测试机（192.168.5.119） | `..._aarch64.dmg`、`CC-Box.app.tar.gz` + `.sig` | ssh，仓库 `/Users/wangdatong/Desktop/czh/cc-box` |
 | 本机 WSL2（Ubuntu-24.04） | `..._amd64.AppImage` + `.sig` | `wsl -d Ubuntu-24.04`，仓库 `~/cc-box`（remote 走 Gitee 直连） |
 
-- **统一构建入口** `scripts/remote-release-build.sh`（mac 与 WSL 共用）：校验 HEAD == Release commit（Gitee 镜像滞后在此拦截，绝不构建错版本）→ `npm install` → 显式检查签名钥文件（不能靠 `cat` 失败兜底：`export` 内建会吞掉命令替换的退出码，`set -e` 拦不住）→ `tauri build --config scripts/tauri-updater-config.json`
+- **构建机构建的是 tag 指向的 commit，不是 main HEAD**：调用方（`release.js` 的 `remoteBuildCmd`）先 `git fetch origin` + `git checkout --detach <sha>`，构建机平时停在 detached HEAD（上一轮留下的），所以是 fetch 不是 pull。main 在 tag 之后继续前进（如 Cargo.lock 补提交、发布脚本修复）不影响发布。checkout 放调用方而不是 runner 里——构建机执行的是 checkout 后工作树里的 runner，可能是旧版。取 tag 的 commit SHA 用 `rev-parse "vX.Y.Z^{commit}"`（annotated tag 对象 SHA ≠ commit SHA，且 Windows cmd 会吃掉裸的 `^`，必须带引号）
+- **统一构建入口** `scripts/remote-release-build.sh`（mac 与 WSL 共用）：校验 HEAD == Release commit（fetch/checkout 没落地或 Gitee 镜像滞后在此拦截，绝不构建错版本）→ `npm install` → 显式检查签名钥文件（不能靠 `cat` 失败兜底：`export` 内建会吞掉命令替换的退出码，`set -e` 拦不住）→ `tauri build --config scripts/tauri-updater-config.json`
+- **产物名**：mac updater 包是 Tauri `createUpdaterArtifacts` 的固定命名 `CC-Box.app.tar.gz`（无版本/架构后缀，位于 `bundle/` 根而非 `bundle/macos/`），与 GitHub 资产、OSS 历史版本同名；其余为 `产品_版本_架构` 命名
 - **签名产物**：裸 `tauri:build` 不生成 `.sig`（`tauri.conf.json` 未启用 `createUpdaterArtifacts`）；发布构建统一加 `--config scripts/tauri-updater-config.json`（独立文件是为了绕开 cmd/bash/wsl 三层引号）。macOS/Linux 的打包目标由 `tauri.macos.conf.json` / `tauri.linux.conf.json` 提供
 - **顺序**：OSS 先上（更新通道先上线）→ GitHub Release。更新通道在 OSS，GitHub 产物只是存档镜像
 - **产物完整性**：mac 产物 scp 后字节数核对（`stat -f%z`，拦半截传输）；WSL 产物经 `/mnt/c/Users/orczh/cc-box-out/` 中转本地复制，`cp` 失败即非零退出；内容完整性由签名链兜底
 - **目标可覆盖**：`CC_BOX_MAC_SSH` / `CC_BOX_WSL_DISTRO` 环境变量临时改 mac 目标 / WSL 发行版
 
-**WSL 构建机环境**（2026-12-30 已就绪，记备查）：Ubuntu-24.04 默认用户 `orczh`（密码锁定，root 走 `-u root`）；apt 清单 `build-essential curl file git xz-utils pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev`（**libssl-dev 必装**，干净系统没有它 `openssl-sys` 编译失败）；node 20 在 `~/.local/node`、PATH 写进 `~/.profile`（runner 的 `bash -lc` 靠它）；rustup + cargo 走 rsproxy 镜像；npm registry npmmirror。全链路国内直连免代理。
+**WSL 构建机环境**（2026-12-30 已就绪，记备查）：Ubuntu-24.04 默认用户 `orczh`（密码锁定，root 走 `-u root`）；apt 清单 `build-essential curl file git xz-utils pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev`（**libssl-dev 必装**，干净系统没有它 `openssl-sys` 编译失败）；node 20 在 `~/.local/node`、PATH 写进 `~/.profile`（runner 的 `bash -lc` 靠它）；rustup + cargo 走 rsproxy 镜像；npm registry npmmirror。全链路国内直连免代理。**例外：首次 AppImage 打包要从 GitHub 下载 linuxdeploy/appimagetool 到 `~/.cache/tauri/`（之后有缓存不再下载），WSL 直连 GitHub 会永久卡死**——在 Windows 侧经代理下载两个文件（注意 linuxdeploy 的仓库是 `linuxdeploy/linuxdeploy` 不是 `AppImage/linuxdeploy`）放进 WSL 缓存即可；代理只绑 Windows `127.0.0.1`，WSL 经宿主网关 IP（`172.27.0.1`）连不上，别绕这条路
 
 ### 特殊情况
 
 | 场景 | 处理 |
 |------|------|
 | 脚本中断/失败 | 重跑同一命令（首选） |
-| 单个构建机失败 | 修复该机后重跑同一命令（已完成平台自动跳过）；SHA 校验失败 = 构建机代码没同步到 Release commit，先补同步 |
+| 单个构建机失败 | 修复该机后重跑同一命令（已完成平台自动跳过）；SHA 校验失败 = 构建机没 checkout 到 Release commit（fetch/checkout 失败、工作区有冲突改动、Gitee 镜像滞后），先看 `[mac]`/`[wsl]` 日志里的 git 报错 |
+| 发布中途要改发布脚本/文档 | **先单独 `git commit` 再重跑**：重跑的 `gitCommit` 是 `git add -A` + `Release vX.Y.Z` 消息，不单独提交会被当成 Release commit推走（v0.17.32 实测：Cargo.lock 补提交就是这样被推上 main 的）。main 领先 tag 不影响构建 |
 | 仅补传 OSS | `npm run release -- --oss-only vX.Y.Z`（GitHub 产物没传齐时自动回退本机 `releases/<ver>/` 产物，全程免代理） |
 | GitHub Release 产物上传失败 | 不阻断（更新通道在 OSS）；重跑同一命令自动补传 |
 | Gitee 推送告警 | 不阻断；补推：`git -c http.sslVerify=false push https://gitee.com/orczh/cc-box.git main --tags`。**始终分 URL 推送**（多 URL origin 下 `git push origin` 会连推两仓库，代理环境 Gitee 必失败） |
